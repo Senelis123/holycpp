@@ -74,6 +74,9 @@ pub enum Symbol {
 }
 
 pub struct Sema {
+    /// Names whose only definition so far came from the rest of the tree, so the
+    /// file's own definition replaces them instead of colliding with them.
+    from_prelude: std::collections::HashSet<String>,
     symbols: HashMap<String, Symbol>,
     errors: Vec<SemaError>,
     stats: Stats,
@@ -105,6 +108,7 @@ impl Sema {
             switches: 0,
             locals: HashMap::new(),
             current: Span::default(),
+            from_prelude: std::collections::HashSet::new(),
         }
     }
 
@@ -143,6 +147,9 @@ impl Sema {
         for p in prelude {
             for item in &p.items {
                 self.collect(item);
+                if let Item::Function(f) = item {
+                    self.from_prelude.insert(f.name.clone());
+                }
             }
         }
         for item in &program.items {
@@ -194,7 +201,10 @@ impl Sema {
                 if let Some(Symbol::Function(existing)) = self.symbols.get(&f.name) {
                     // Two definitions with the same name are only a problem when they
                     // are both definitions, which the parser has already decided.
-                    if f.body.is_some() && existing.params.len() != sig.params.len() {
+                    if f.body.is_some()
+                        && existing.params.len() != sig.params.len()
+                        && !self.from_prelude.contains(&f.name)
+                    {
                         self.error(
                             f.span,
                             format!(
@@ -218,6 +228,7 @@ impl Sema {
                             .push((existing.params.len(), existing.optional));
                     }
                 }
+                self.from_prelude.remove(&f.name);
                 self.symbols.insert(f.name.clone(), Symbol::Function(sig));
             }
             Item::Class(c) => {
