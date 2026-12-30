@@ -327,6 +327,14 @@ impl Codegen {
         }
         let total = ((offset + align - 1) / align) * align;
         if !class.name.is_empty() {
+            if std::env::var("HOLYC_DEBUG_LAYOUT").is_ok() {
+                eprintln!(
+                    "layout {} fields={} size={}",
+                    class.name,
+                    fields.len(),
+                    total
+                );
+            }
             self.sizes.insert(class.name.clone(), total);
             self.layouts.insert(class.name.clone(), fields);
             self.parents
@@ -397,7 +405,15 @@ impl Codegen {
                 if base_type.pointers > 0 {
                     return None;
                 }
-                self.field(&base_type.base, name).map(|(_, ty)| ty)
+                match self.field(&base_type.base, name) {
+                    Some((_, ty)) => Some(ty),
+                    None => {
+                        if std::env::var("HOLYC_DEBUG_MEMBERS").is_ok() {
+                            eprintln!("field miss: class={} field={}", base_type.base, name);
+                        }
+                        None
+                    }
+                }
             }
             Expr::Index { base, .. } => {
                 let t = self.expr_type(base)?;
