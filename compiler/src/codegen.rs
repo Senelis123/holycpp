@@ -860,16 +860,18 @@ impl Codegen {
                 let mut labels: Vec<usize> = Vec::new();
                 let mut default_label: Option<usize> = None;
                 for s in list {
-                    match s {
-                        Stmt::Case(_) | Stmt::CaseRange(_, _) => labels.push(self.next_label()),
-                        Stmt::Default => default_label = Some(self.next_label()),
+                    match case_behind(s) {
+                        Some(Stmt::Case(_)) | Some(Stmt::CaseRange(_, _)) => {
+                            labels.push(self.next_label())
+                        }
+                        Some(Stmt::Default) => default_label = Some(self.next_label()),
                         _ => {}
                     }
                 }
                 let mut next = 0usize;
                 for s in list {
-                    match s {
-                        Stmt::Case(value) => {
+                    match case_behind(s) {
+                        Some(Stmt::Case(value)) => {
                             let label = labels[next];
                             next += 1;
                             self.expr(value);
@@ -880,7 +882,7 @@ impl Codegen {
                         // `case 1...5:` is one arm for a whole range. Subtracting
                         // the low end and comparing unsigned against the width tests
                         // both ends in two instructions.
-                        Stmt::CaseRange(low, high) => {
+                        Some(Stmt::CaseRange(low, high)) => {
                             let label = labels[next];
                             next += 1;
                             self.expr(low);
@@ -909,17 +911,22 @@ impl Codegen {
                 self.breaks.push(end);
                 let mut next = 0usize;
                 for s in list {
-                    match s {
-                        Stmt::Case(_) | Stmt::CaseRange(_, _) => {
+                    if let Stmt::Label(name, _) = s {
+                        if case_behind(s).is_some() {
+                            let _ = writeln!(self.out, ".Luser_{}:", name);
+                        }
+                    }
+                    match case_behind(s) {
+                        Some(Stmt::Case(_)) | Some(Stmt::CaseRange(_, _)) => {
                             let _ = writeln!(self.out, ".Lcase{}:", labels[next]);
                             next += 1;
                         }
-                        Stmt::Default => {
+                        Some(Stmt::Default) => {
                             if let Some(l) = default_label {
                                 let _ = writeln!(self.out, ".Lcase{}:", l);
                             }
                         }
-                        other => self.stmt(other),
+                        _ => self.stmt(s),
                     }
                 }
                 self.breaks.pop();
@@ -1579,6 +1586,17 @@ fn kind_name(stmt: &Stmt) -> &'static str {
         Stmt::Asm(_) => "asm",
         Stmt::Directive { .. } => "a directive",
         _ => "this statement",
+    }
+}
+
+/// A label may sit right before a `case`, which TempleOS does in its own source:
+/// `start:` then `case 'π':`. The switch has to treat that pair as one arm, or the
+/// case falls through to the general statement emitter and refuses.
+fn case_behind(stmt: &Stmt) -> Option<&Stmt> {
+    match stmt {
+        Stmt::Case(_) | Stmt::CaseRange(_, _) | Stmt::Default => Some(stmt),
+        Stmt::Label(_, inner) => case_behind(inner),
+        _ => None,
     }
 }
 
