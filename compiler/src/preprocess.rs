@@ -65,6 +65,21 @@ fn resolve(written: &str, from: &Path, search: &[PathBuf]) -> Option<PathBuf> {
             candidates.push(dir.join(written));
         }
     }
+    // TempleOS writes `#include "SpriteEd"` and lets the compiler find the file, so
+    // a name with no extension is tried with the two source extensions before it is
+    // called missing.
+    if Path::new(written).extension().is_none() {
+        let mut with_ext = Vec::new();
+        for base in &candidates {
+            for ext in ["HC", "HH"] {
+                let mut p = base.clone().into_os_string();
+                p.push(".");
+                p.push(ext);
+                with_ext.push(PathBuf::from(p));
+            }
+        }
+        candidates.extend(with_ext);
+    }
     candidates.into_iter().find(|p| p.is_file())
 }
 
