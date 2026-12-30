@@ -54,18 +54,20 @@ honest way to find out what the parser actually covers:
 ```
 $ holycpp corpus corpus/files
 lexed 99/99 files, 136584 tokens, 0 failed
-parsed 96/99 files, 1486 items, 18049 statements, 3 failed
+parsed 99/99 files, 1486 items, 18045 statements, 0 failed
 ```
 
-So 96 of 99 files become a syntax tree and 3 do not yet. One decision is already made and it moved
+All 99 files in the sample now lex and parse. One decision is already made and it moved
 the number: `match`, `throw` and `const` are contextual keywords, not reserved words,
 because TempleOS uses all three as ordinary names (`I64 match=1`, `U0 throw(I64 ch)`,
 `s.const=10000`) and old code compiling unchanged wins over keyword purity. The parser
 accepts a keyword wherever a field name can appear for the same reason.
 
-The remaining three are one pattern: a statement that begins with `name=`, which the
-parser reads as the start of a declaration. That is the cost of a heuristic that has to
-guess whether an unknown name is a type, and it is the next thing to make exact.
+The last three failures were one bug, and it is worth naming because it is the kind that
+hides: the parser recorded every name it saw in type position as a type definition, so
+one mis-parse made that name a type for the rest of the file, and a later `i=0;` read as
+a declaration. Only `typedef`, `class` and `enum` register a name now, and a regression
+test holds the TempleOS line that found it (`while (*buf=*st++)`).
 
 `expected.txt` lists the files the front end is known to handle. The test runs over
 that list, so it is a regression guard rather than a claim about the whole sample: a
