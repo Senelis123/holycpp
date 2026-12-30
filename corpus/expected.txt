@@ -1,4 +1,6 @@
 ACInit.HC
+ACTask.HC
+AsmAndC1.HC
 BSpline.HC
 BackB.HC
 BackFA.HC
@@ -9,6 +11,7 @@ BgtMain.HC
 BlackDiamond.HC
 BomberGolf.HC
 Box.HC
+CExcept.HC
 CExts.HC
 ClickCallBack.HC
 Collision.HC
@@ -23,6 +26,7 @@ DocExt.HC
 DocFile.HC
 DocFind.HC
 DocForm.HC
+DocHighlight.HC
 DocLink.HC
 DocNew.HC
 DocPopUp.HC
@@ -38,8 +42,10 @@ Elephant.HC
 FlapBat.HC
 GlblVars.HC
 GodBible.HC
+GodDoodle.HC
 GrExt.HC
 GrSpritePlot.HC
+HeapLog.HC
 HomeKeyPlugIns.HC
 HomeKeyPlugIns__2.HC
 Install.HC
@@ -52,9 +58,11 @@ MakeCtrls.HC
 MakeGr.HC
 ManGen.HC
 Merge.HC
+MultiProc.HC
 NumBible.HC
 Once.HC
 OnceDemo.HC
+OptPass4.HC
 OptPass5.HC
 OptPass6.HC
 Optimization.HC
@@ -74,8 +82,11 @@ SpriteSideBar.HC
 Stadium.HC
 StrA.HC
 TOSCfg.HC
+TOSDistro.HC
 TicTacToe.HC
 TimeClk.HC
+Titanium.HC
+ToHtml.HC
 ToTXT.HC
 UnusedSpaceRep.HC
 Varoom.HC
