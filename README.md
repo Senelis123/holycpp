@@ -88,17 +88,20 @@ compiler file that never includes it. A name is shared only when every file that
 it agrees, no file declares it as anything of its own, and its body is a literal or a
 parenthesised expression of literals and other shared constants; a shared name is also
 never pasted next to a string literal, where it would stop being text, and never after a
-dot, where it names a field rather than a macro. On the full mirror that is 507 files,
-1,295,182 tokens, 10,418 top-level items, 6,332 functions, 606 classes, 39,973 checked
-calls and 71,450 checked member accesses, in about two seconds. One file of the 507 still
-fails to parse, 1,956 semantic errors are reported, and the backend refuses 3,318
-constructs; every one of those numbers is printed by the tool rather than claimed here.
+dot, where it names a field rather than a macro. A file also sees the classes written next to it before the rest of the tree, because
+several programs define the same class name differently: `Unit` is a checkers piece in one
+app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
+that is 507 files, 1,296,968 tokens, 10,417 top-level items, 6,332 functions, 606 classes,
+39,973 checked calls and 71,582 checked member accesses, in about two seconds. One file of
+the 507 still fails to parse, 1,946 semantic errors are reported, and the backend refuses
+3,235 constructs; every one of those numbers is printed by the tool rather than claimed
+here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 506 parsed, 494 type-checked and
-332 compiled to assembly with no refusal at all. The gap between 494 and 332 is where the
+341 compiled to assembly with no refusal at all. The gap between 494 and 341 is where the
 backend work is, and it is the number to watch: the parser and the checker are close to
 done on this corpus, the code generator is not.
 
