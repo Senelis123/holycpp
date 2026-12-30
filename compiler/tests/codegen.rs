@@ -133,3 +133,14 @@ fn sizeof_is_a_constant_and_an_array_index_scales_by_the_element() {
     assert!(a.contains("mov rax, 8"), "{}", a);
     assert!(a.contains("imul rax, rcx"), "{}", a);
 }
+
+#[test]
+fn a_global_has_storage_and_is_addressed_through_rip() {
+    // `gr.dc2->body = 5` needs an object behind the name. Before this, a global
+    // was only a type the backend knew about, with no address.
+    let src = "class CInner { I64 body; };\nclass CGr { CInner *dc2; };\nCInner inner;\nCGr gr;\nI64 Main()\n{\n  gr.dc2=&inner;\n  gr.dc2->body=5;\n  return gr.dc2->body;\n}\n";
+    let asm = asm(src);
+    assert!(asm.contains(".globl gr"), "{}", asm);
+    assert!(asm.contains("gr:"), "{}", asm);
+    assert!(asm.contains("[rip+inner]"), "{}", asm);
+}
