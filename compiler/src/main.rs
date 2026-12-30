@@ -179,6 +179,18 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         println!("  {} x{}", text, count);
     }
     let (_, codegen_errors) = codegen::compile(&merged);
+    let mut backend_kinds: Vec<(String, usize)> = Vec::new();
+    for e in &codegen_errors {
+        let text = e.message.clone();
+        match backend_kinds.iter_mut().find(|(k, _)| *k == text) {
+            Some((_, n)) => *n += 1,
+            None => backend_kinds.push((text, 1)),
+        }
+    }
+    backend_kinds.sort_by(|a, b| b.1.cmp(&a.1));
+    for (text, count) in backend_kinds.iter().take(5) {
+        println!("  backend: {} x{}", text, count);
+    }
     println!(
         "{} files, {} tokens, {} items: {} functions, {} classes, {} globals, {} calls, {} members, {} unresolved names",
         files.len(),
