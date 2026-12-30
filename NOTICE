@@ -1,0 +1,14 @@
+HolyC++ includes material from other projects.
+
+Benchmark workloads
+  bench/workloads/c/*.c and bench/workloads/go/**
+  Copied verbatim from anomalyco/blood-benchmarks (benches/compile-time),
+  MIT License, Copyright (c) the Blood contributors.
+  https://github.com/anomalyco/blood-benchmarks
+
+Nothing else in this repository is third-party code. The compiler, the harness
+around those workloads and the scale ladder generator are written for this project.
+
+Minecraft is a trademark of Mojang Synergies AB. This project is not affiliated
+with or endorsed by Mojang or Microsoft. The game's own code and data are not
+included here.
