@@ -91,14 +91,14 @@ never pasted next to a string literal, where it would stop being text, and never
 dot, where it names a field rather than a macro. On the full mirror that is 507 files,
 1,295,182 tokens, 10,418 top-level items, 6,332 functions, 606 classes, 39,973 checked
 calls and 71,450 checked member accesses, in about two seconds. One file of the 507 still
-fails to parse, 1,956 semantic errors are reported, and the backend refuses 3,453
+fails to parse, 1,956 semantic errors are reported, and the backend refuses 3,416
 constructs; every one of those numbers is printed by the tool rather than claimed here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 506 parsed, 494 type-checked and
-324 compiled to assembly with no refusal at all. The gap between 494 and 324 is where the
+332 compiled to assembly with no refusal at all. The gap between 494 and 332 is where the
 backend work is, and it is the number to watch: the parser and the checker are close to
 done on this corpus, the code generator is not.
 
