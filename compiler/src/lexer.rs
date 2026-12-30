@@ -260,6 +260,23 @@ impl<'a> Lexer<'a> {
                     self.bump();
                     self.escape()?;
                 }
+                // A `$...$` DolDoc command inside a string. It may contain quotes
+                // and commas, which is why a string scanner that stops at the next
+                // quote mangles lines like `"Requires $TX,"512Meg"$ of RAM"`.
+                // `$$` is a literal dollar sign and is left alone.
+                Some('$') => {
+                    self.bump();
+                    if self.peek() == Some('$') {
+                        self.bump();
+                        continue;
+                    }
+                    while let Some(c) = self.peek() {
+                        self.bump();
+                        if c == '$' {
+                            break;
+                        }
+                    }
+                }
                 Some(_) => {
                     self.bump();
                 }
@@ -395,6 +412,8 @@ impl<'a> Lexer<'a> {
         }
         let two = match (c, self.peek()) {
             ('+', Some('=')) => Some(Kind::PlusEq),
+            ('+', Some('+')) => Some(Kind::PlusPlus),
+            ('-', Some('-')) => Some(Kind::MinusMinus),
             ('-', Some('=')) => Some(Kind::MinusEq),
             ('-', Some('>')) => Some(Kind::Arrow),
             ('*', Some('=')) => Some(Kind::StarEq),
