@@ -54,7 +54,10 @@ binary exits with 30. `examples/structs.HC` builds a two-field struct, takes its
 edits a field through the pointer and sums the fields: the binary exits with 43.
 `examples/switch.HC` classifies numbers through a switch and sums the answers: the binary
 exits with 159. `examples/floats.HC` halves a float, compares it, adds to it and casts the
-result to an integer: the binary exits with 80. Those are the first HolyC programs this project compiles to
+result to an integer: the binary exits with 80. `examples/hello.HC` prints through HolyC's
+print statement, `"HolyC++ says %d\n",a+b;`, and the program prints `HolyC++ says 42` and
+exits with 42. Printing bridges to the host's own printf, which has the same calling shape;
+that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
 The backend's own score is measured, not claimed: `holycpp corpus corpus/files` reports
