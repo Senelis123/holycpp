@@ -290,6 +290,12 @@ fn is_constant_body(
         return true;
     }
 
+    // `#define FILEMASK_TXT FILEMASK_DD ";*.TXT*"` builds text out of another text
+    // constant and a literal. HolyC joins a run of string literals, so the value is
+    // a string, and pasting it where a string belongs is exactly right.
+    if body.len() >= 2 && body.iter().all(|t| is_text_token(t, shared, 0)) {
+        return true;
+    }
     let parenthesised = body.first().map(|t| t.kind) == Some(token::Kind::LParen)
         && body.last().map(|t| t.kind) == Some(token::Kind::RParen);
     if !parenthesised {
@@ -328,6 +334,24 @@ fn is_constant_body(
                     | "."
             )
     })
+}
+
+/// Whether a token is text, or a constant whose body is only text.
+fn is_text_token(
+    token: &token::Token,
+    shared: &std::collections::HashMap<String, Vec<token::Token>>,
+    depth: usize,
+) -> bool {
+    if token.kind == token::Kind::Str {
+        return true;
+    }
+    if token.kind != token::Kind::Ident || depth > 4 {
+        return false;
+    }
+    match shared.get(&token.text) {
+        Some(body) if !body.is_empty() => body.iter().all(|t| is_text_token(t, shared, depth + 1)),
+        _ => false,
+    }
 }
 
 /// Whether a token is one of the types the language starts with.
