@@ -272,3 +272,19 @@ fn a_function_name_in_a_value_position_is_its_address() {
     );
     assert!(a.contains("lea rax, [rip+F]"), "{}", a);
 }
+
+#[test]
+fn sizeof_of_a_type_name_uses_the_layout() {
+    // `sizeof(CD3I32)` names a type with no value to take the type of; the class is
+    // laid out, so the size is known.
+    let a = asm("class C { I64 a; I64 b; U8 c; };\nI64 Main()\n{\n  return sizeof(C);\n}\n");
+    assert!(a.contains("mov rax, 24"), "{}", a);
+}
+
+#[test]
+fn two_floats_combine_with_a_truth_test() {
+    // `f && g` on floats is a truth test, not a bit operation.
+    let a = asm("I64 Main()\n{\n  F64 a=1.5,b=0.0;\n  if (a && b) return 1;\n  return 0;\n}\n");
+    assert!(a.contains("ucomisd"), "{}", a);
+    assert!(a.contains("and rax, rcx"), "{}", a);
+}
