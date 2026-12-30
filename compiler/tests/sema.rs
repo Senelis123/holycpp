@@ -87,3 +87,18 @@ fn calling_a_global_as_a_function_is_reported() {
     assert_eq!(e.len(), 1, "{:?}", e);
     assert!(e[0].contains("not a function"), "{:?}", e);
 }
+
+#[test]
+fn a_file_may_define_a_function_the_tree_already_has() {
+    // Compiler/CMain.HC defines `U0 CInit()` while another program in the corpus
+    // has a CInit with parameters. The file's own definition is the one that
+    // counts; reporting a collision stopped the file before the backend saw it.
+    let tokens = lex("U0 CInit(I64 a)\n{\n}\n").expect("lex");
+    let (prelude, errors) = parse(&tokens, "");
+    assert!(errors.is_empty(), "{:?}", errors);
+    let tokens = lex("U0 CInit()\n{\n}\n").expect("lex");
+    let (program, errors) = parse(&tokens, "");
+    assert!(errors.is_empty(), "{:?}", errors);
+    let (_, sema_errors) = holycpp::sema::check_with(&program, &[&prelude]);
+    assert!(sema_errors.is_empty(), "{:?}", sema_errors);
+}
