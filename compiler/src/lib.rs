@@ -9,9 +9,11 @@ pub mod ast;
 pub mod decode;
 pub mod lexer;
 pub mod parser;
+pub mod sema;
 pub mod token;
 
 pub use decode::{decode, Encoding};
 pub use lexer::{lex, LexError};
 pub use parser::{parse, ParseError, Parser};
+pub use sema::{check, Sema, SemaError, Stats};
 pub use token::{Kind, Pos, Span, Token};
