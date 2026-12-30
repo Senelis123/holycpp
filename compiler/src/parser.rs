@@ -507,20 +507,16 @@ impl<'a> Parser<'a> {
     fn parse_type(&mut self) -> Option<Type> {
         let span = self.span();
         let base = match self.peek() {
-            Kind::Ident => {
-                let tok = self.bump();
-                self.type_names.insert(tok.text.clone());
-                tok.text
-            }
+            // A name in type position is not a definition. It used to be recorded
+            // here, and one mis-parse then made that name a "type" for the rest of
+            // the file, so a later `i=0;` read as a declaration. Only typedef, class
+            // and enum definitions register a name now.
+            Kind::Ident => self.bump().text,
             kind if self.is_type_start(kind) => self.bump().text,
             Kind::KwClass | Kind::KwUnion => {
                 self.bump();
                 match self.peek() {
-                    Kind::Ident => {
-                        let tok = self.bump();
-                        self.type_names.insert(tok.text.clone());
-                        tok.text
-                    }
+                    Kind::Ident => self.bump().text,
                     _ => {
                         self.error("expected a type name after class or union");
                         return None;
