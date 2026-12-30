@@ -331,6 +331,14 @@ impl Codegen {
                 // the FS base points at the CTask and the GS base at the CCPU.
                 .or_else(|| segment_builtin(name)),
             Expr::Member { base, name, arrow } => {
+                // `CDirEntry.start` names a field of a class, not a value: HolyC
+                // uses it as the field's offset, and `offset(CDirEntry.start)` is
+                // the same number written as a call.
+                if let Expr::Ident(class) = &**base {
+                    if !*arrow && self.layouts.contains_key(class) {
+                        return Some(Type::named("I64", Span::default()));
+                    }
+                }
                 let t = self.expr_type(base)?;
                 let base_type = if *arrow {
                     if t.pointers == 0 {
@@ -825,7 +833,20 @@ impl Codegen {
                     _ => {}
                 }
             }
-            Expr::Member { .. } => {
+            // `CDirEntry.start` is a constant offset, not a load.
+            Expr::Member { base, name, arrow } => {
+                if let Expr::Ident(class) = &**base {
+                    if !*arrow && self.layouts.contains_key(class) {
+                        match self.field(class, name) {
+                            Some((off, _)) => {
+                                let _ = writeln!(self.out, "  mov rax, {}", off);
+                            }
+                            None => self
+                                .error(Span::default(), format!("{} has no field {}", class, name)),
+                        }
+                        return;
+                    }
+                }
                 let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
                 if self.lvalue_addr(expr) {
                     if size == 1 {
@@ -859,7 +880,10 @@ impl Codegen {
                 }
                 None => self.error(
                     Span::default(),
-                    "sizeof of this expression needs a type the backend cannot resolve yet",
+                    format!(
+                        "sizeof of this expression needs a type the backend cannot resolve yet: {}",
+                        expr_shape(inner)
+                    ),
                 ),
             },
             Expr::Index { .. } => {
@@ -1083,6 +1107,12 @@ impl Codegen {
                     self.error(Span::default(), "indirect calls are not supported yet");
                     return;
                 };
+                // `offset(CSprite.start)` is the field's offset, which the member
+                // expression already computes.
+                if name == "offset" && args.len() == 1 {
+                    self.expr(&args[0]);
+                    return;
+                }
                 const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
                 let n = args.len();
                 if n <= ARG_REGS.len() {
