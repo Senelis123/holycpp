@@ -130,6 +130,22 @@ fn collect_declared(program: &ast::Program, out: &mut std::collections::HashSet<
     }
 }
 
+/// `DefinePrint("NAME", ...)` makes NAME mean something in the file that calls it,
+/// at run time. TempleOS uses it for the constants a file sets up for itself, and a
+/// name defined that way belongs to its file: sharing a `#define` of the same name
+/// from elsewhere pastes a number where that file means a string.
+fn defineprint_names(tokens: &[token::Token], out: &mut std::collections::HashSet<String>) {
+    for window in tokens.windows(3) {
+        if window[0].kind == token::Kind::Ident
+            && window[0].text == "DefinePrint"
+            && window[1].kind == token::Kind::LParen
+            && window[2].kind == token::Kind::Str
+        {
+            out.insert(window[2].text.clone());
+        }
+    }
+}
+
 /// Every name a statement declares, including inside nested blocks and loops.
 fn collect_locals(stmt: &ast::Stmt, out: &mut std::collections::HashSet<String>) {
     match stmt {
@@ -366,6 +382,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         if errors.is_empty() {
             collect_declared(&program, &mut declared);
         }
+        defineprint_names(&tokens, &mut declared);
         for (name, body) in preprocess::defines_in(&tokens, &src) {
             let text: Vec<String> = body.iter().map(|t| t.text.clone()).collect();
             match defined.get(&name) {
@@ -834,6 +851,7 @@ fn tree_context(
         let (program, errors) = parser::parse(&own, &src);
         if errors.is_empty() {
             collect_declared(&program, &mut declared);
+            defineprint_names(&tokens, &mut declared);
             // The rest of the tree is what this file is allowed to know about: its
             // classes, its globals and its signatures.
             prelude
