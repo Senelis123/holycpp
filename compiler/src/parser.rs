@@ -176,7 +176,7 @@ impl<'a> Parser<'a> {
                     span,
                 })
             }
-            kind if self.is_type_start(kind) || self.looks_like_decl() => {
+            kind if self.is_type_start(kind) || self.looks_like_decl(true) => {
                 self.skip_modifiers();
                 let ty = self.parse_type()?;
                 let decls = self.parse_declarators(ty, true)?;
@@ -229,14 +229,16 @@ impl<'a> Parser<'a> {
             return (name, tokens, span);
         }
         let mut last_end = span.end.offset;
+        let mut cur_line = span.start.line;
         while !self.at(Kind::Eof) {
             let tok = self.peek_token();
-            let same_line = tok.span.start.line == span.start.line;
+            let same_line = tok.span.start.line == cur_line;
             let continued = self.has_continuation(last_end, tok.span.start.offset);
             if !same_line && !continued {
                 break;
             }
             last_end = tok.span.end.offset;
+            cur_line = tok.span.start.line;
             tokens.push(self.bump());
         }
         (name, tokens, span)
@@ -247,7 +249,15 @@ impl<'a> Parser<'a> {
         if to <= from || to > self.src.len() {
             return false;
         }
-        self.src[from..to].contains('\\')
+        let between = &self.src[from..to];
+        // Only a backslash at the very end of a line continues it. Testing for a
+        // backslash anywhere in the gap let a comment full of `\n` escapes pull
+        // the next declaration into the directive.
+        let Some(last_break) = between.rfind('\n') else {
+            return false;
+        };
+        let before = between[..last_break].trim_end_matches('\r');
+        before.ends_with('\\')
     }
 
     fn parse_class_item(&mut self) -> Item {
@@ -266,6 +276,16 @@ impl<'a> Parser<'a> {
             self.error("expected a name after class or union");
             String::new()
         };
+        if self.at(Kind::Semicolon) {
+            // `class Foo;` only says the name is a type; the body comes later.
+            self.bump();
+            self.type_names.insert(name.clone());
+            return Item::Directive {
+                name: "class".to_string(),
+                tokens: Vec::new(),
+                span,
+            };
+        }
         if !self.at(Kind::LBrace) && !self.at(Kind::Colon) {
             // `class Foo *ptr;` - a use of the type, not a definition.
             self.type_names.insert(name.clone());
@@ -304,6 +324,11 @@ impl<'a> Parser<'a> {
             }
             if self.at(Kind::KwPublic) || self.at(Kind::KwExtern) {
                 self.bump();
+                continue;
+            }
+            // `#define SPHT_ELEM_CODE 1` sits between fields; it is not one.
+            if self.at(Kind::Hash) {
+                self.parse_directive();
                 continue;
             }
             // A class may hold an anonymous union: `union { U8 *addr; I64 val; };`
@@ -431,7 +456,7 @@ impl<'a> Parser<'a> {
     /// defines it is pulled in with `#include` and not expanded yet. The cost is
     /// that `a *b;` reads as a declaration; in real code that statement does
     /// nothing, so the trade is worth taking and is written down here.
-    fn looks_like_decl(&self) -> bool {
+    fn looks_like_decl(&self, top_level: bool) -> bool {
         match self.peek() {
             Kind::KwClass | Kind::KwUnion | Kind::KwStatic | Kind::KwConst => true,
             // A name followed by a name is only a declaration if something that
@@ -439,7 +464,8 @@ impl<'a> Parser<'a> {
             // assembly mnemonics HolyC allows in a body (`PUSHFD` then `CLI`)
             // read as a type and a variable.
             Kind::Ident => match self.peek_at(1) {
-                Kind::Ident => matches!(
+                Kind::Ident => {
+                    matches!(
                     self.peek_at(2),
                     Kind::Semicolon
                         | Kind::Comma
@@ -447,7 +473,13 @@ impl<'a> Parser<'a> {
                         | Kind::LBracket
                         | Kind::RBracket
                         | Kind::Star
-                ),
+                )
+                // `CDate GetDate(...)` declares a function whose return type this
+                // file never declares. That reading is only safe at file scope: in
+                // a body, `CLI` followed by `LBts(&x,..)` is a bare asm mnemonic
+                // and then a call, which is exactly what the check above rejects.
+                || (top_level && self.peek_at(2) == Kind::LParen)
+                }
                 Kind::Star => matches!(self.peek_at(2), Kind::Ident),
                 _ => false,
             },
@@ -570,6 +602,57 @@ impl<'a> Parser<'a> {
         let mut first_declarator = true;
         loop {
             let span = self.span();
+            // `U0 (*fp_old_scrn_update)(CDC *dc);` declares a function pointer:
+            // the name sits inside the parens and the signature follows them.
+            if self.at(Kind::LParen) && self.peek_at(1) == Kind::Star {
+                self.bump(); // '('
+                self.bump(); // '*'
+                let mut fp_ty = ty.clone();
+                fp_ty.pointers += 1;
+                let fp_name = if let Kind::Ident = self.peek() {
+                    self.bump().text
+                } else {
+                    String::new()
+                };
+                self.expect(Kind::RParen, ")");
+                if self.at(Kind::LParen) {
+                    let mut depth = 0i32;
+                    while !self.at(Kind::Eof) {
+                        match self.peek() {
+                            Kind::LParen => {
+                                depth += 1;
+                                self.bump();
+                            }
+                            Kind::RParen => {
+                                depth -= 1;
+                                self.bump();
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {
+                                self.bump();
+                            }
+                        }
+                    }
+                }
+                let init = if self.eat(Kind::Assign) {
+                    self.parse_assign()
+                } else {
+                    None
+                };
+                items.push(Item::Decl(VarDecl {
+                    name: fp_name,
+                    ty: fp_ty,
+                    init,
+                    span,
+                }));
+                if self.eat(Kind::Comma) {
+                    continue;
+                }
+                self.expect(Kind::Semicolon, ";");
+                return Some(items);
+            }
             // `U8 *a, *b;`: the star belongs to the declarator, not the type.
             let mut leading_stars = 0u32;
             while self.eat(Kind::Star) {
@@ -584,15 +667,27 @@ impl<'a> Parser<'a> {
                     return if items.is_empty() { None } else { Some(items) };
                 }
             };
-            // `I64 noreg i;` puts a storage attribute where the name would be, so a
-            // name followed by another name means the first one was an attribute.
-            if matches!(self.peek(), Kind::Ident)
-                && self.peek_token().text != "format"
-                && matches!(
-                    self.peek_at(1),
-                    Kind::LBracket | Kind::Assign | Kind::Comma | Kind::Semicolon | Kind::Star
-                )
-            {
+            // `I64 noreg i;`, `U8 reg *dst;` and `I64 reg RSI *p;` put storage
+            // attributes where the name would be. When another name follows the
+            // candidate, the candidate was an attribute: its stars belong to the
+            // declarator and the next name is the real one.
+            loop {
+                let mut ahead = 0usize;
+                while self.peek_at(ahead) == Kind::Star {
+                    ahead += 1;
+                }
+                if self.peek_at(ahead) != Kind::Ident
+                    || !matches!(
+                        self.peek_at(ahead + 1),
+                        Kind::LBracket | Kind::Assign | Kind::Comma | Kind::Semicolon | Kind::Star
+                    )
+                {
+                    break;
+                }
+                for _ in 0..ahead {
+                    self.bump();
+                    leading_stars += 1;
+                }
                 name = self.bump().text;
             }
             if self.at(Kind::LParen) {
@@ -922,6 +1017,11 @@ impl<'a> Parser<'a> {
             }
             Kind::KwCase => {
                 self.bump();
+                // `case:` with nothing before the colon is the default arm.
+                if self.at(Kind::Colon) {
+                    self.bump();
+                    return Some(Stmt::Default);
+                }
                 let value = self.parse_assign()?;
                 // `case 1..5:` is a range, and it is one case label, not two.
                 // `case 3...7:` and `case 1..5:` are both ranges; the lexer gives
@@ -1047,7 +1147,7 @@ impl<'a> Parser<'a> {
                 self.parse_enum_item();
                 Some(Stmt::Empty)
             }
-            kind if self.is_decl_start(kind) || self.looks_like_decl() => {
+            kind if self.is_decl_start(kind) || self.looks_like_decl(false) => {
                 self.skip_modifiers();
                 let ty = self.parse_type()?;
                 let mut decls = self.parse_declarators(ty, false)?;
@@ -1213,7 +1313,13 @@ impl<'a> Parser<'a> {
         }
         if self.at(Kind::KwSizeof) {
             self.bump();
-            if self.at(Kind::LParen) && self.is_type_start(self.peek_at(1)) {
+            // `sizeof(CTask *)` names a type this file may never declare, so a
+            // name followed by a star or by another name is read as a type.
+            let type_argument = self.at(Kind::LParen)
+                && (self.is_type_start(self.peek_at(1))
+                    || (self.peek_at(1) == Kind::Ident
+                        && matches!(self.peek_at(2), Kind::Star | Kind::Ident)));
+            if type_argument {
                 self.bump();
                 let ty = self.parse_type()?;
                 self.expect(Kind::RParen, ")");
