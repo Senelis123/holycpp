@@ -336,3 +336,12 @@ fn a_local_type_does_not_leak_into_the_next_function() {
     let a = asm("class C { F64 p; };\nI64 F()\n{\n  F64 c=1.0;\n  return 0;\n}\nI64 G()\n{\n  C c[2];\n  c[0].p=2.0;\n  return 0;\n}\n");
     assert!(a.contains("add rax, 0") || a.contains("mov"), "{}", a);
 }
+
+#[test]
+fn a_label_before_a_case_is_still_a_case() {
+    // TempleOS writes `start:` then `case 'π':`. The switch must treat the pair as
+    // one arm, not let the case fall through to the statement emitter.
+    let a = asm("I64 Main()\n{\n  I64 v=5,r=0;\n  switch (v) {\n  again:\n  case 5:\n    r=7;\n    break;\n  default:\n    r=9;\n  }\n  return r;\n}\n");
+    assert!(a.contains(".Luser_again:"), "{}", a);
+    assert!(a.contains(".Lcase"), "{}", a);
+}
