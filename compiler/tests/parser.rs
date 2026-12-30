@@ -171,3 +171,80 @@ fn a_broken_file_reports_an_error_instead_of_being_accepted() {
     assert!(errors("U0 F( {\n}\n") > 0);
     assert!(errors("U0 F()\n{\n  x = ;\n}\n") > 0);
 }
+
+#[test]
+fn a_function_pointer_declarator_keeps_its_name() {
+    // `U0 (*fp_old_final_scrn_update)(CDC *dc);` from FileMgr.HC: the name sits
+    // inside the parens and the signature follows them.
+    let items = items("U0 (*fp_old)(CDC *dc);\n");
+    match &items[0] {
+        Item::Decl(d) => {
+            assert_eq!(d.name, "fp_old");
+            assert_eq!(d.ty.pointers, 1);
+        }
+        other => panic!("expected a declaration, got {:?}", other),
+    }
+}
+
+#[test]
+fn a_register_attribute_before_the_name_is_skipped() {
+    // `U8 reg *dst,*src;` and `I64 reg RSI *p;` name the registers they want the
+    // value in, in the place the declarator name usually goes.
+    let items = items("U0 F()\n{\n  U8 reg *dst,*src;\n  I64 reg RSI *p;\n}\n");
+    let Item::Function(f) = &items[0] else {
+        panic!("expected a function");
+    };
+    let Some(Stmt::Block(body)) = &f.body else {
+        panic!("expected a block");
+    };
+    // A second declarator in one statement is folded into a nested block, so the
+    // names have to be collected through it.
+    fn names(stmts: &[Stmt], out: &mut Vec<String>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Decl(d) => out.push(d.name.clone()),
+                Stmt::Block(inner) => names(inner, out),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    names(body, &mut found);
+    assert_eq!(found, vec!["dst", "src", "p"]);
+}
+
+#[test]
+fn sizeof_accepts_a_type_this_file_never_declares() {
+    // `CAlloc(mp_cnt*sizeof(CTask *))`: the type lives in a header the file does
+    // not include, and sizeof still has to read it as a type.
+    let items = items("U0 F()\n{\n  I64 n=sizeof(CTask *);\n}\n");
+    let Item::Function(f) = &items[0] else {
+        panic!("expected a function");
+    };
+    assert!(matches!(f.body, Some(Stmt::Block(_))));
+}
+
+#[test]
+fn a_case_with_no_value_is_the_default_arm() {
+    let items = items("U0 F(I64 x)\n{\n  switch [x] { case 1: break; case: break; }\n}\n");
+    let Item::Function(f) = &items[0] else {
+        panic!("expected a function");
+    };
+    let Some(Stmt::Block(body)) = &f.body else {
+        panic!("expected a block");
+    };
+    let Some(Stmt::Switch { body, .. }) = body.first() else {
+        panic!("expected a switch");
+    };
+    let Stmt::Block(arms) = body.as_ref() else {
+        panic!("expected switch arms");
+    };
+    assert!(arms.iter().any(|a| matches!(a, Stmt::Default)));
+}
+
+#[test]
+fn a_define_continued_with_a_backslash_stays_one_directive() {
+    let items = items("#define HAND_SQR_OFFSET \\\n\t(HAND_X*HAND_X+30*HAND_Y)\nU0 F()\n{\n}\n");
+    assert_eq!(items.len(), 2);
+    assert!(matches!(&items[0], Item::Directive { name, .. } if name == "define"));
+}
