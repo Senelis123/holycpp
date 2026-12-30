@@ -1867,13 +1867,6 @@ fn looks_like_macro(text: &str) -> bool {
         && !text.chars().any(|c| c.is_ascii_lowercase())
 }
 
-fn expr_is_text(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::Str(_) | Expr::Ident(_) | Expr::Concat(_) | Expr::DolDoc(_)
-    )
-}
-
 fn binary_op(kind: Kind) -> Option<(u8, BinOp, bool)> {
     Some(match kind {
         Kind::PipePipe => (1, BinOp::Or, false),
