@@ -1,14 +1,23 @@
-HolyC++ includes material from other projects.
+HolyC++ contains, or fetches, material from other projects.
 
-Benchmark workloads
-  bench/workloads/c/*.c and bench/workloads/go/**
-  Copied verbatim from anomalyco/blood-benchmarks (benches/compile-time),
-  MIT License, Copyright (c) the Blood contributors.
-  https://github.com/anomalyco/blood-benchmarks
+TempleOS source - public domain
+  corpus/files/*.HC, and every file listed in corpus/manifest.json
+  Unmodified source from TempleOS, written by Terry A. Davis and released into the
+  public domain. Copied byte for byte from the mirror at
+  https://github.com/cia-foundation/TempleOS, whose own README states "Public domain.",
+  pinned at commit 4d1bf28c658e44af590045eb2b910eab1e0d1b60 and checked against a
+  SHA-256 per file. This project does not relicense them; they remain public domain.
 
-Nothing else in this repository is third-party code. The compiler, the harness
-around those workloads and the scale ladder generator are written for this project.
+Benchmark programs - MIT, fetched rather than distributed
+  Fetched by bench/harness.py from
+  https://github.com/anomalyco/blood-benchmarks at commit
+  510e46f8465c8fdc10e6c19ef990510a5fadd637 (benches/compile-time).
+  MIT License, Copyright (c) 2026 Anomaly.
+  The five programs and their go.mod files are downloaded when the harness runs and are
+  not committed to this repository, so no third-party source is redistributed here.
 
-Minecraft is a trademark of Mojang Synergies AB. This project is not affiliated
-with or endorsed by Mojang or Microsoft. The game's own code and data are not
-included here.
+Everything else - the compiler, the harness, the corpus tooling and the documentation -
+is original work with all rights reserved. See LICENSE.
+
+Minecraft is a trademark of Mojang Synergies AB. This project is not affiliated with or
+endorsed by Mojang or Microsoft.
