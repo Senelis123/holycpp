@@ -136,6 +136,8 @@ pub enum Kind {
     CaretEq,
     ShlEq,
     ShrEq,
+    PlusPlus,
+    MinusMinus,
 
     Plus,
     Minus,
