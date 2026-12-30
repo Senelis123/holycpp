@@ -190,6 +190,13 @@ impl Token {
 
 /// The keyword table. Identifiers are looked up here once, at lex time, so the
 /// parser never compares strings.
+///
+/// `match`, `throw` and `const` are deliberately absent. TempleOS uses both as ordinary
+/// names (`I64 match=1`, `U0 throw(I64 ch)`, `s.const=10000`), so HolyC++ takes them
+/// as contextual
+/// keywords: a name until the parser is in a position where only the construct can
+/// appear. Reserving them cost real files for no gain, and old code that uses them
+/// keeps compiling, which is the rule this project set for itself.
 pub fn keyword(text: &str) -> Option<Kind> {
     Some(match text {
         "I0" => Kind::KwI0,
@@ -225,15 +232,12 @@ pub fn keyword(text: &str) -> Option<Kind> {
         "goto" => Kind::KwGoto,
         "try" => Kind::KwTry,
         "catch" => Kind::KwCatch,
-        "throw" => Kind::KwThrow,
         "sizeof" => Kind::KwSizeof,
-        "match" => Kind::KwMatch,
         "let" => Kind::KwLet,
         "mut" => Kind::KwMut,
         "in" => Kind::KwIn,
         "typedef" => Kind::KwTypedef,
         "static" => Kind::KwStatic,
-        "const" => Kind::KwConst,
         "TRUE" | "true" => Kind::KwTrue,
         "FALSE" | "false" => Kind::KwFalse,
         "NULL" | "null" => Kind::KwNull,
