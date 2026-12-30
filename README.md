@@ -146,7 +146,13 @@ legacy and marked old-mode, so one toolchain serves both.
 
 ## Licence
 
-All rights reserved. This repository is public so the work can be read; no licence is
-granted to copy, modify, distribute or use it. See `LICENSE`.
+All rights reserved for the work this project wrote: the compiler, the harness, the
+corpus tooling and these documents. This repository is public so the work can be read;
+no licence is granted to copy, modify, distribute or use it. See `LICENSE`.
+
+That licence does not reach material the project did not write. The TempleOS files in
+`corpus/` are public domain, written by Terry A. Davis, and are not relicensed here. The
+benchmark programs are fetched at a pinned commit from an MIT-licensed suite and are
+not distributed here. See `NOTICE`.
 
 Copyright (c) 2026 Senelis_Durnelis.
