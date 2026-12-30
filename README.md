@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 51 unit tests.
+x86-64 backend, with 63 unit tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -66,6 +66,12 @@ along with the constructs they asked for (11,594 of them). That count went up wh
 `switch` started compiling, and that is correct: a switch used to be one refusal and its
 body was never looked at, so its inner gaps were hidden. That number is the honest size of the
 remaining backend work.
+
+`#include` is expanded before the lexer: a quoted path is resolved against the file's own
+directory and then the search path (`--include DIR`, where `::/` is the mirror root), and
+a header that cannot be found is reported with its line instead of disappearing. That
+matters because a TempleOS file is a fragment: without its headers, a compiler sees names
+it has no way to resolve, and the honest answer is to say so.
 
 The semantic pass collects classes, signatures and globals in one walk, then checks the
 bodies in a second. It is deliberately quiet about names it has never seen, because a
