@@ -35,8 +35,10 @@ comparisons, locals, arrays, parameters, calls between functions in the same fil
 if/else, while and for, return, string literals as addresses in read-only data, `sizeof`,
 `NULL`, reads and writes through an index, structs with a real layout (field offsets from
 the platform's alignment rules, `p->field` and `s.field` as values and as assignment
-targets, `&` and `*`), `switch` with `break`, and calls with more than six arguments,
-which the platform passes on the stack. Everything else is refused with the line it came from, because a
+targets, `&` and `*`), `switch` with `break`, calls with more than six arguments (the
+platform passes the extras on the stack), and F64 arithmetic and comparisons. A float
+travels in a general register as its bit pattern and moves into the vector registers for
+the arithmetic: one expression model instead of two, at the cost of a move per operation. Everything else is refused with the line it came from, because a
 backend that silently miscompiles is worse than one that says "not yet". `holycpp build`
 prints the assembler, and the end-to-end check is one command:
 
@@ -51,7 +53,8 @@ array in a loop, passes it to a function that takes a pointer, and sums through 
 binary exits with 30. `examples/structs.HC` builds a two-field struct, takes its address,
 edits a field through the pointer and sums the fields: the binary exits with 43.
 `examples/switch.HC` classifies numbers through a switch and sums the answers: the binary
-exits with 159. Those are the first HolyC programs this project compiles to
+exits with 159. `examples/floats.HC` halves a float, compares it, adds to it and casts the
+result to an integer: the binary exits with 80. Those are the first HolyC programs this project compiles to
 something that runs.
 
 The backend's own score is measured, not claimed: `holycpp corpus corpus/files` reports
