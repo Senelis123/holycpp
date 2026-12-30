@@ -17,7 +17,7 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("corpus") => match args.get(2) {
-            Some(dir) => corpus(dir),
+            Some(dir) => corpus(dir, &include_dirs(&args)),
             None => usage(),
         },
         Some("parse") => match args.get(2) {
@@ -285,7 +285,7 @@ impl Counts {
 /// Every HolyC source under `dir`, lexed. A file that fails prints its first error
 /// and counts against the total; the exit code is non-zero if any file failed, so
 /// this can be a test rather than a report somebody has to read.
-fn corpus(dir: &str) -> ExitCode {
+fn corpus(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut files = Vec::new();
     if let Err(e) = collect(dir, &mut files) {
         eprintln!("{}: {}", dir, e);
@@ -309,7 +309,8 @@ fn corpus(dir: &str) -> ExitCode {
     let mut compiled = 0usize;
     let mut backend_refused = 0usize;
     let mut backend_errors = 0usize;
-    let search = vec![std::path::PathBuf::from(dir)];
+    let mut search = includes.to_vec();
+    search.push(std::path::PathBuf::from(dir));
     for path in &files {
         let src = match load_expanded(path, &search) {
             Ok(s) => s,
