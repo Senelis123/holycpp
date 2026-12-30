@@ -606,6 +606,12 @@ impl Codegen {
                 };
                 if *arrow {
                     if base_type.pointers == 0 {
+                        if std::env::var("HOLYC_DEBUG_MEMBERS").is_ok() {
+                            eprintln!(
+                                "arrow miss: base={:?} type={} field={}",
+                                base, base_type.base, name
+                            );
+                        }
                         self.error(Span::default(), "-> needs a pointer");
                         return false;
                     }
@@ -899,6 +905,9 @@ impl Codegen {
                 }
                 None => self.error(self.span_of(stmt), "continue outside a loop"),
             },
+            // A `#define` or `#help_index` that sits inside a function body is a
+            // compile-time line: it has already done its work, so it emits nothing.
+            Stmt::Directive { .. } => {}
             Stmt::Empty => {}
             other => {
                 self.error(
