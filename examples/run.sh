@@ -1,0 +1,57 @@
+#!/bin/sh
+# Build every example, link it, run it, and compare its exit code with the one
+# listed here. The expected code is the program's answer: these files return the
+# value they compute instead of printing it, so a wrong answer is a wrong exit.
+#
+# Needs gcc and a built compiler:
+#   cargo build --release --manifest-path ../compiler/Cargo.toml
+#   ./run.sh
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+compiler=${COMPILER:-$here/../compiler/target/release/holycpp}
+tmp=${TMPDIR:-/tmp}/holycpp-examples
+mkdir -p "$tmp"
+failed=0
+
+check() {
+  name=$1
+  want=$2
+  if ! "$compiler" build "$here/$name.HC" > "$tmp/$name.s" 2> "$tmp/$name.err"; then
+    echo "FAIL $name: the compiler refused it"
+    sed -n '1,3p' "$tmp/$name.err"
+    failed=1
+    return
+  fi
+  if ! gcc -no-pie -o "$tmp/$name" "$tmp/$name.s" 2> "$tmp/$name.link"; then
+    echo "FAIL $name: the assembler or linker refused it"
+    sed -n '1,3p' "$tmp/$name.link"
+    failed=1
+    return
+  fi
+  "$tmp/$name"
+  got=$?
+  if [ "$got" = "$want" ]; then
+    echo "ok   $name = $got"
+  else
+    echo "FAIL $name: got $got, expected $want"
+    failed=1
+  fi
+}
+
+check fib 88
+check arrays 30
+check structs 43
+check switch 159
+check floats 80
+check hello 42
+check compound 77
+check args 81
+check unions 2
+check fnptr 42
+check caserange 42
+check steps 16
+
+if [ "$failed" = 0 ]; then
+  echo "all 12 examples passed"
+fi
+exit "$failed"
