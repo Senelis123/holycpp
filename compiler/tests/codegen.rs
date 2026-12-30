@@ -144,3 +144,23 @@ fn a_global_has_storage_and_is_addressed_through_rip() {
     assert!(asm.contains("gr:"), "{}", asm);
     assert!(asm.contains("[rip+inner]"), "{}", asm);
 }
+
+#[test]
+fn the_segment_builtins_are_a_load_through_fs_and_gs() {
+    // TempleOS keeps the running task behind the FS base and the CPU state behind
+    // the GS base, so `Fs->x` is a load through fs:[0] plus the field offset.
+    let a = asm("class CTask { I64 next; I64 flags; };\nI64 F()\n{\n  return Fs->flags;\n}\n");
+    assert!(a.contains("mov rax, qword ptr fs:[0]"), "{}", a);
+    assert!(a.contains("add rax, 8"), "{}", a);
+    let b = asm("class CCPU { I64 tr; };\nI64 F()\n{\n  return Gs->tr;\n}\n");
+    assert!(b.contains("mov rax, qword ptr gs:[0]"), "{}", b);
+}
+
+#[test]
+fn a_segment_builtin_with_no_such_field_is_refused() {
+    // The honest answer, not a silent read at offset zero.
+    let (_, errors) = compile(&program(
+        "class CTask { I64 next; };\nI64 F()\n{\n  return Fs->nope;\n}\n",
+    ));
+    assert!(!errors.is_empty());
+}
