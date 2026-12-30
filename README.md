@@ -31,8 +31,9 @@ visible instead of silent; `holycpp check <file>` runs the semantic pass and pri
 much of the file it could actually see.
 
 The backend emits x86-64 assembler for a first subset: I64 and U8 arithmetic,
-comparisons, locals, parameters, calls between functions in the same file, if/else, while
-and for, and return. Everything else is refused with the line it came from, because a
+comparisons, locals, arrays, parameters, calls between functions in the same file,
+if/else, while and for, return, string literals as addresses in read-only data, `sizeof`,
+`NULL`, and reads and writes through an index. Everything else is refused with the line it came from, because a
 backend that silently miscompiles is worse than one that says "not yet". `holycpp build`
 prints the assembler, and the end-to-end check is one command:
 
@@ -42,8 +43,16 @@ gcc -no-pie /tmp/fib.s -o /tmp/fib && /tmp/fib; echo "exit $?"
 ```
 
 `examples/fib.HC` is a recursive Fibonacci plus a loop that sums the first ten terms, and
-the binary exits with 88, which is the right answer. That is the first HolyC program this
-project compiles to something that runs.
+the binary exits with 88, which is the right answer. `examples/arrays.HC` fills a local
+array in a loop, passes it to a function that takes a pointer, and sums through it: the
+binary exits with 30. Those are the first HolyC programs this project compiles to
+something that runs.
+
+The backend's own score is measured, not claimed: `holycpp corpus corpus/files` reports
+how many files it accepts whole, and today that is 12 of 99, with the 87 refusals counted
+along with the constructs they asked for (11,615 of them, dominated by member access,
+pointer arithmetic and assignment through a field). That number is the honest size of the
+remaining backend work.
 
 The semantic pass collects classes, signatures and globals in one walk, then checks the
 bodies in a second. It is deliberately quiet about names it has never seen, because a
