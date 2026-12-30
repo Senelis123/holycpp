@@ -51,6 +51,8 @@ pub struct Codegen {
     strings: Vec<String>,
     /// Where `break` jumps: the end label of the innermost loop or switch.
     breaks: Vec<usize>,
+    /// Where `continue` jumps: the assembler label that starts the next iteration.
+    continues: Vec<String>,
     /// Field layout for every class defined in this file: name -> (offset, type).
     layouts: std::collections::HashMap<String, Vec<(String, i64, Type)>>,
     /// Total size of each class.
@@ -80,6 +82,7 @@ impl Codegen {
             returns: std::collections::HashMap::new(),
             strings: Vec::new(),
             breaks: Vec::new(),
+            continues: Vec::new(),
             layouts: std::collections::HashMap::new(),
             sizes: std::collections::HashMap::new(),
             parents: std::collections::HashMap::new(),
@@ -556,6 +559,7 @@ impl Codegen {
         self.next_slot = 0;
         self.current = f.name.clone();
         self.breaks.clear();
+        self.continues.clear();
 
         let outer = std::mem::take(&mut self.out);
         const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
@@ -649,7 +653,9 @@ impl Codegen {
                 self.out.push_str("  test rax, rax\n");
                 let _ = writeln!(self.out, "  je .Lend{}", n);
                 self.breaks.push(n);
+                self.continues.push(format!(".Lwhile{}", n));
                 self.stmt(body);
+                self.continues.pop();
                 self.breaks.pop();
                 let _ = writeln!(self.out, "  jmp .Lwhile{}", n);
                 let _ = writeln!(self.out, ".Lend{}:", n);
@@ -671,12 +677,29 @@ impl Codegen {
                     let _ = writeln!(self.out, "  je .Lend{}", n);
                 }
                 self.breaks.push(n);
+                self.continues.push(format!(".Lstep{}", n));
                 self.stmt(body);
+                self.continues.pop();
                 self.breaks.pop();
+                let _ = writeln!(self.out, ".Lstep{}:", n);
                 if let Some(step) = step {
                     self.expr(step);
                 }
                 let _ = writeln!(self.out, "  jmp .Lfor{}", n);
+                let _ = writeln!(self.out, ".Lend{}:", n);
+            }
+            Stmt::DoWhile { body, cond } => {
+                let n = self.next_label();
+                let _ = writeln!(self.out, ".Ldo{}:", n);
+                self.breaks.push(n);
+                self.continues.push(format!(".Lstep{}", n));
+                self.stmt(body);
+                self.continues.pop();
+                self.breaks.pop();
+                let _ = writeln!(self.out, ".Lstep{}:", n);
+                self.expr(cond);
+                self.out.push_str("  test rax, rax\n");
+                let _ = writeln!(self.out, "  jne .Ldo{}", n);
                 let _ = writeln!(self.out, ".Lend{}:", n);
             }
             Stmt::Switch { scrutinee, body } => {
@@ -751,12 +774,12 @@ impl Codegen {
                 }
                 None => self.error(self.span_of(stmt), "break outside a loop or switch"),
             },
-            Stmt::Continue => {
-                self.error(
-                    self.span_of(stmt),
-                    "continue is not supported by the backend yet",
-                );
-            }
+            Stmt::Continue => match self.continues.last().cloned() {
+                Some(label) => {
+                    let _ = writeln!(self.out, "  jmp {}", label);
+                }
+                None => self.error(self.span_of(stmt), "continue outside a loop"),
+            },
             Stmt::Empty => {}
             other => {
                 self.error(
