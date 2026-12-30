@@ -1076,12 +1076,18 @@ impl Codegen {
                 for part in parts {
                     match part {
                         Expr::Str(text) => joined.push_str(text),
+                        // A `$...$` DolDoc command is documentation, and a run of it
+                        // next to a literal is still text.
+                        Expr::DolDoc(text) => joined.push_str(text),
                         _ => literal = false,
                     }
                 }
                 if literal {
                     self.text(&joined);
                 } else {
+                    if std::env::var("HOLYC_DEBUG_CONCAT").is_ok() {
+                        eprintln!("concat parts: {:?}", parts);
+                    }
                     self.error(
                         Span::default(),
                         "concatenated text is not supported by the backend yet",
