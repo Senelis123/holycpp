@@ -540,6 +540,9 @@ impl Codegen {
                         .unwrap_or_else(|| format!(".Lend{}", end))
                 );
 
+                // `break` inside an arm leaves the switch, so the switch is a
+                // break target just like a loop.
+                self.breaks.push(end);
                 let mut next = 0usize;
                 for s in list {
                     match s {
@@ -555,6 +558,7 @@ impl Codegen {
                         other => self.stmt(other),
                     }
                 }
+                self.breaks.pop();
                 let _ = writeln!(self.out, ".Lend{}:", end);
             }
             Stmt::Break => match self.breaks.last().copied() {
@@ -832,10 +836,17 @@ impl Codegen {
                         AssignOp::Add => self.out.push_str("  add rax, rcx\n"),
                         AssignOp::Sub => self.out.push_str("  sub rax, rcx\n"),
                         AssignOp::Mul => self.out.push_str("  imul rax, rcx\n"),
-                        _ => self.error(
-                            Span::default(),
-                            "this compound assignment is not supported yet",
-                        ),
+                        // The divisor and the shift count are both in rcx, which
+                        // the store path reloads afterwards, so clobbering it is
+                        // free.
+                        AssignOp::Div => self.out.push_str("  cqo\n  idiv rcx\n"),
+                        AssignOp::Rem => self.out.push_str("  cqo\n  idiv rcx\n  mov rax, rdx\n"),
+                        AssignOp::Shl => self.out.push_str("  shl rax, cl\n"),
+                        AssignOp::Shr => self.out.push_str("  sar rax, cl\n"),
+                        AssignOp::BitAnd => self.out.push_str("  and rax, rcx\n"),
+                        AssignOp::BitOr => self.out.push_str("  or rax, rcx\n"),
+                        AssignOp::BitXor => self.out.push_str("  xor rax, rcx\n"),
+                        AssignOp::Assign => {}
                     }
                 }
                 self.out.push_str("  pop rcx\n");
