@@ -417,32 +417,36 @@ impl<'a> Parser<'a> {
             }
         }
         self.eat(Kind::RBrace);
+        let class_item = Item::Class(ClassDef {
+            name: name.clone(),
+            parent,
+            fields,
+            is_union,
+            union_groups,
+            span,
+        });
+        // `class CGrGlbls { ... } gr;` defines a class and its single instance in
+        // one statement. Both have to reach the program: keeping only the variable
+        // left every field read through `gr` with no layout to look the field up
+        // in, which the backend could only refuse.
         if self.at(Kind::Ident) || self.at(Kind::Star) {
             let ty = Type {
                 base: if name.is_empty() {
                     "class".to_string()
                 } else {
-                    name.clone()
+                    name
                 },
                 pointers: 0,
                 array: None,
                 span,
             };
             if let Some(decls) = self.parse_declarators(ty, true) {
-                if let Some(first) = decls.into_iter().next() {
-                    return first;
-                }
+                self.pending.extend(decls);
             }
+            return class_item;
         }
         self.eat(Kind::Semicolon);
-        Item::Class(ClassDef {
-            name,
-            parent,
-            fields,
-            is_union,
-            union_groups,
-            span,
-        })
+        class_item
     }
 
     fn parse_enum_item(&mut self) -> Item {
