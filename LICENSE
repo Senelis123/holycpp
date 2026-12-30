@@ -1,0 +1,23 @@
+Copyright (c) 2026 Senelis_Durnelis. All rights reserved.
+
+This repository and its contents are provided for reading only. No licence is granted to copy, modify,
+merge, publish, distribute, sublicense or sell any part of it, in source or binary form, without the
+prior written permission of the copyright holder.
+
+Third-party names are used descriptively and remain the property of their owners. Minecraft is a
+trademark of Mojang Synergies AB; this project is not affiliated with or endorsed by Mojang or Microsoft.
+No third-party code is included in this repository, and no file the game produces is redistributed here.
+The PumpkinMC, Calcite, SteelMC and Coagulate projects are described, not copied; their own licences
+(PumpkinMC and PatchBukkit are GPL-3.0) continue to apply to them.
+
+The game's own data is generated locally and is not part of this repository:
+
+- `fixtures/vanilla-26.4.1/` holds only files this project wrote: summaries, schemas and observations. The
+  game's reports (registries, packet ids, block states) and the chunks the server writes are produced by
+  `scripts/fetch-vanilla-fixtures.sh` from an official server jar the user supplies, and are ignored by git.
+- `tracker.json` lists block, item, entity, command and mechanic names with their protocol ids and the state
+  of verification. It is interoperability data about the game, written out by this project's own tooling, and
+  it contains no code and no game file.
+
+Anyone running the fetch script is responsible for having accepted Mojang's EULA for the version they use;
+the script never accepts it on their behalf.
