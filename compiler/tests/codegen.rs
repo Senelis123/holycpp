@@ -70,11 +70,25 @@ fn a_struct_field_is_an_offset_from_the_base() {
 }
 
 #[test]
-fn an_unsupported_statement_is_refused_not_guessed() {
-    let (_, errors) = compile(&program(
-        "I64 F(I64 x)\n{\n  switch (x) {\n    case 1: return 1;\n  }\n  return 0;\n}\n",
-    ));
-    assert!(!errors.is_empty(), "switch must be refused, not compiled");
+fn a_switch_compares_against_one_stored_value() {
+    let a = asm(
+        "I64 F(I64 x)\n{\n  switch (x) {\n    case 1: return 1;\n    default: return 0;\n  }\n}\n",
+    );
+    assert!(a.contains("mov [rbp-"), "{}", a);
+    assert!(a.contains("cmp rcx, rax"), "{}", a);
+    assert!(a.contains(".Lcase"), "{}", a);
+}
+
+#[test]
+fn break_leaves_the_innermost_loop() {
+    let a = asm("I64 F(I64 n)\n{\n  while (n>0) {\n    break;\n  }\n  return n;\n}\n");
+    assert!(a.contains("jmp .Lend"), "{}", a);
+}
+
+#[test]
+fn an_unsupported_expression_is_refused_not_guessed() {
+    let (_, errors) = compile(&program("I64 F()\n{\n  return 1.5;\n}\n"));
+    assert!(!errors.is_empty(), "a float has no backend yet");
     assert!(
         errors[0].message.contains("not supported"),
         "{:?}",
