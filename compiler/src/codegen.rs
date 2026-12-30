@@ -578,7 +578,10 @@ impl Codegen {
                     let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
                     return true;
                 }
-                if self.globals.contains_key(name) {
+                // A global declared in another file of the tree is still reached
+                // through rip; its storage belongs to that file's unit, so a link
+                // of the whole program finds it.
+                if self.globals.contains_key(name) || self.prelude_globals.contains_key(name) {
                     let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
                     return true;
                 }
@@ -1022,7 +1025,12 @@ impl Codegen {
                 } else if let Some(segment) = segment_register(name) {
                     // `Fs` is the task the CPU is running, `Gs` its core state.
                     let _ = writeln!(self.out, "  mov rax, qword ptr {}:[0]", segment);
-                } else if let Some(ty) = self.globals.get(name).cloned() {
+                } else if let Some(ty) = self
+                    .globals
+                    .get(name)
+                    .or_else(|| self.prelude_globals.get(name))
+                    .cloned()
+                {
                     // A global lives at a fixed address, so it is reached through
                     // rip. An array name decays to that address.
                     if ty.array.is_some() || ty.pointers > 0 {
@@ -1276,6 +1284,19 @@ impl Codegen {
                 let extra = list.len().saturating_sub(ARG_REGS.len());
                 if extra > 0 {
                     let _ = writeln!(self.out, "  add rsp, {}", extra * 8);
+                }
+            }
+            // `a, b` runs `a` for its effect and its value is `b`. HolyC uses it
+            // in `for` headers and in argument lists, so refusing it cost more
+            // constructs than it saved.
+            Expr::Comma(list) => {
+                if list.is_empty() {
+                    self.out.push_str("  mov rax, 0\n");
+                } else {
+                    for item in &list[..list.len() - 1] {
+                        self.expr(item);
+                    }
+                    self.expr(&list[list.len() - 1]);
                 }
             }
             Expr::Postfix { expr, increment } => {
