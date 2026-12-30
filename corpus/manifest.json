@@ -1,0 +1,183 @@
+{
+  "source": "https://github.com/cia-foundation/TempleOS",
+  "commit": "4d1bf28c658e44af590045eb2b910eab1e0d1b60",
+  "licence": "public domain (TempleOS, Terry A. Davis)",
+  "note": "25 files sampled at random (seed 7) from the 500 .HC files in the mirror, then hash-pinned. Fetched and checked, never edited.",
+  "files": [
+    {
+      "path": "TempleOSCD/Adam/AutoComplete/ACInit.HC",
+      "file": "ACInit.HC",
+      "bytes": 3567,
+      "sha256": "77daaea6d160a93075ec3b09e690e5a2a0822535507efe1f8c4fa6ad4e739708",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Apps/Budget/BgtFile.HC",
+      "file": "BgtFile.HC",
+      "bytes": 3200,
+      "sha256": "aeea3ba5d696b5665b062c4fcbca8bcf0576284abfce0835e3232f557d1321f6",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/BomberGolf.HC",
+      "file": "BomberGolf.HC",
+      "bytes": 18567,
+      "sha256": "4f6856ec0cfb98d4f8a2a53e8236e9d3838d54e349411004e34fb29156a3a542",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Compiler/CExts.HC",
+      "file": "CExts.HC",
+      "bytes": 2294,
+      "sha256": "7f91af973aeb3f2ddd519aa0591b4e4a7caaa8c6ebe00db7b823ade0c36c0c73",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Ctrls/CtrlsBttn.HC",
+      "file": "CtrlsBttn.HC",
+      "bytes": 2071,
+      "sha256": "be24034b653ef4341e9d07f1df0fa547b4990f0ae6ea9b1054b9c3892eca74ac",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocChar.HC",
+      "file": "DocChar.HC",
+      "bytes": 18775,
+      "sha256": "5d72c1c0414514015cb565d4992481ab47c4ef8064176ee8f08246fe96098cb6",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocFile.HC",
+      "file": "DocFile.HC",
+      "bytes": 9639,
+      "sha256": "2a002427c34d07b09077dc82a811029473e9c6ab8114a2e87793d7fbc6c92580",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocForm.HC",
+      "file": "DocForm.HC",
+      "bytes": 9308,
+      "sha256": "051ad72fd292886b56a15a5ee067e6ee6e50e4b92d44290764f55ffd92ee5c43",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocNew.HC",
+      "file": "DocNew.HC",
+      "bytes": 10277,
+      "sha256": "c98920a4cb23a0dbbbdbc45367d5c65aa6963a886b03869d5940c3ee13bc6f6f",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocPopUp.HC",
+      "file": "DocPopUp.HC",
+      "bytes": 8370,
+      "sha256": "9dab62345b49eb96ad07bbd7997ffa6695092aee8946984530b348aa48d2c52b",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocPutS.HC",
+      "file": "DocPutS.HC",
+      "bytes": 7828,
+      "sha256": "85821d097646e5ceb386705948c927abfb597380800ea07a5a850900a8bd10e8",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/FlapBat.HC",
+      "file": "FlapBat.HC",
+      "bytes": 7651,
+      "sha256": "82966393565d7c54e44418a25ef7b68de625602732de6e66d6b1d351e32db35d",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/AcctExample/HomeKeyPlugIns.HC",
+      "file": "HomeKeyPlugIns.HC",
+      "bytes": 5890,
+      "sha256": "f7c3a55715a0ba58c42b3adef3d57db84c3416b0484c56a0f12f42b5fb2fa800",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/HomeKeyPlugIns.HC",
+      "file": "HomeKeyPlugIns__2.HC",
+      "bytes": 3914,
+      "sha256": "2a81bbcbbdbd4a272f677cd12a7d5db7bcbe2777387dcf18d1a1cb0fa2d368a6",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Apps/TimeClock/Install.HC",
+      "file": "Install.HC",
+      "bytes": 250,
+      "sha256": "93a6eaa93c12c52ce8bb378725092355c36c77770029acedfb6f1d05570ea5ec",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Kernel/KMain.HC",
+      "file": "KMain.HC",
+      "bytes": 6011,
+      "sha256": "f87bd7c1401f0c77a91c7add691c2270d569709d3a9734a21568a492d7244f5b",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Apps/X-Caliber/Load.HC",
+      "file": "Load.HC",
+      "bytes": 91,
+      "sha256": "1d0bc9e4cc18b58cb1f7880bdc59eadcb01c02dbdbdf3b9de6977529795fdbf2",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Gr/MakeGr.HC",
+      "file": "MakeGr.HC",
+      "bytes": 578,
+      "sha256": "aa8b027fafb21572ccca7c99d612bbec8867425317b7ddb37fea5fe1082fc35f",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Opt/Utils/Merge.HC",
+      "file": "Merge.HC",
+      "bytes": 2374,
+      "sha256": "4f82279f4ebddb31882e7297b7d2d3adebc68e3b925e67be36ac0dac8daf5e74",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/DolDoc/NumBible.HC",
+      "file": "NumBible.HC",
+      "bytes": 720,
+      "sha256": "e867f45d478d2fda01068d6e23812b7329ae29aad5305e8da1baace304fc54d7",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Compiler/OptPass6.HC",
+      "file": "OptPass6.HC",
+      "bytes": 5815,
+      "sha256": "7d00fd544e845423da6c354cd11e0956f45bf3b7bb839b518e01a09afd676253",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/PoleZeros.HC",
+      "file": "PoleZeros.HC",
+      "bytes": 3560,
+      "sha256": "2529ca99bc92614903cf7ea83d1bcc98aa6eb8c204e26229d91df062fa6ace64",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Compiler/PrsLib.HC",
+      "file": "PrsLib.HC",
+      "bytes": 7558,
+      "sha256": "4c29376dea256cc6ca6cc5e2cb042816fb5ef6dc2aafe54f303143a013a555e1",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Kernel/Sched.HC",
+      "file": "Sched.HC",
+      "bytes": 7121,
+      "sha256": "57647b45027b11a4cbdedf8c4221450a714f740b4dcde52ed0224f8425fcb5fa",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/Varoom.HC",
+      "file": "Varoom.HC",
+      "bytes": 22215,
+      "sha256": "e5b55cf0d8f0de88ba0d0ad7161b17440c1359e0fc7596175b2fe37b324b1199",
+      "ascii": false
+    }
+  ]
+}
