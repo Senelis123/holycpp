@@ -320,3 +320,11 @@ fn a_bare_instruction_is_a_statement() {
     assert!(a.contains("pushfq"), "{}", a);
     assert!(a.contains("popfq"), "{}", a);
 }
+
+#[test]
+fn a_case_range_tests_both_ends() {
+    // `case 1...9:` is one arm for a whole range. Reading it as `case 1:` compiles
+    // and silently matches only the low value.
+    let a = asm("I64 T(I64 v)\n{\n  I64 r;\n  switch (v) {\n  case 1...9:\n    r=7;\n    break;\n  default:\n    r=1;\n    break;\n  }\n  return r;\n}\n");
+    assert!(a.contains("jbe .Lcase"), "{}", a);
+}
