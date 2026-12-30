@@ -306,6 +306,15 @@ impl<'a> Parser<'a> {
                 self.bump();
                 continue;
             }
+            // A class may hold an anonymous union: `union { U8 *addr; I64 val; };`
+            if self.at(Kind::KwClass) || self.at(Kind::KwUnion) || self.at(Kind::KwEnum) {
+                if self.at(Kind::KwEnum) {
+                    self.parse_enum_item();
+                } else {
+                    self.parse_class_item();
+                }
+                continue;
+            }
             if let Some(ty) = self.parse_type() {
                 if let Some(decls) = self.parse_declarators(ty, false) {
                     for item in decls {
@@ -425,7 +434,6 @@ impl<'a> Parser<'a> {
                         | Kind::Comma
                         | Kind::Assign
                         | Kind::LBracket
-                        | Kind::LParen
                         | Kind::RBracket
                         | Kind::Star
                 ),
@@ -560,7 +568,7 @@ impl<'a> Parser<'a> {
             while self.eat(Kind::Star) {
                 leading_stars += 1;
             }
-            let name = match self.peek() {
+            let mut name = match self.peek() {
                 Kind::Ident => self.bump().text,
                 _ => {
                     if top_level {
@@ -569,6 +577,17 @@ impl<'a> Parser<'a> {
                     return if items.is_empty() { None } else { Some(items) };
                 }
             };
+            // `I64 noreg i;` puts a storage attribute where the name would be, so a
+            // name followed by another name means the first one was an attribute.
+            if matches!(self.peek(), Kind::Ident)
+                && self.peek_token().text != "format"
+                && matches!(
+                    self.peek_at(1),
+                    Kind::LBracket | Kind::Assign | Kind::Comma | Kind::Semicolon | Kind::Star
+                )
+            {
+                name = self.bump().text;
+            }
             if self.at(Kind::LParen) {
                 let params = self.parse_params();
                 let body = if self.at(Kind::LBrace) {
@@ -596,7 +615,9 @@ impl<'a> Parser<'a> {
                 decl_ty.pointers += 1;
             }
             // `I64 grid[4][4]` is legal: one pair of brackets per dimension.
+            let mut had_brackets = false;
             while self.eat(Kind::LBracket) {
+                had_brackets = true;
                 // The size is an expression: `I32 bugs_x[BUGS_NUM]`. A constant
                 // the parser cannot fold yet is not an error, it is a later pass.
                 if !self.at(Kind::RBracket) {
@@ -613,11 +634,33 @@ impl<'a> Parser<'a> {
             if formatted {
                 self.bump();
             }
-            let init = if formatted || self.eat(Kind::Assign) {
+            let mut init = if formatted || self.eat(Kind::Assign) {
                 self.parse_assign()
             } else {
                 None
             };
+            // `CColor t[N]=A,B,C;` is one initializer, not three declarators. A comma
+            // continues the initializer unless what follows can start a declarator.
+            while init.is_some()
+                && self.at(Kind::Comma)
+                && !self.comma_starts_declarator(had_brackets)
+            {
+                self.bump();
+                if let Some(more) = self.parse_assign() {
+                    let first = init.take().unwrap();
+                    let mut parts = match first {
+                        Expr::Comma(list) => list,
+                        other => vec![other],
+                    };
+                    parts.push(more);
+                    init = Some(Expr::Comma(parts));
+                }
+            }
+            // HolyC closes a brace-less initializer list with `};`, so a closing
+            // brace has to be accepted where a semicolon is expected.
+            if self.at(Kind::RBrace) && init.is_some() {
+                self.bump();
+            }
             items.push(Item::Decl(VarDecl {
                 name,
                 ty: decl_ty,
@@ -629,6 +672,36 @@ impl<'a> Parser<'a> {
             }
             self.expect(Kind::Semicolon, ";");
             return Some(items);
+        }
+    }
+
+    /// Whether the token after the comma starts a new declarator rather than
+    /// continuing an initializer.
+    ///
+    /// The hard case is a bracketed declarator, because HolyC writes both
+    /// `U8 tag[512] format "..", file[512] format "..";` (two declarators) and
+    /// `CColor t[N]=A,B,C;` (one initializer list). A name followed by `[` is a
+    /// declarator; a name followed by a comma, in a bracketed declaration, is the
+    /// next value of the list.
+    fn comma_starts_declarator(&self, had_brackets: bool) -> bool {
+        match (self.peek_at(1), self.peek_at(2)) {
+            (Kind::Ident, Kind::LBracket) => true,
+            (Kind::Ident, Kind::Assign) => true,
+            (Kind::Ident, Kind::Comma) | (Kind::Ident, Kind::Semicolon) => !had_brackets,
+            (Kind::Ident, Kind::Ident) => {
+                let mut i = 2;
+                let mut found = false;
+                while matches!(self.peek_at(i), Kind::Ident) {
+                    if self.tokens[self.pos + i].text == "format" {
+                        found = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                found
+            }
+            (Kind::Star, _) => true,
+            _ => false,
         }
     }
 
@@ -654,6 +727,52 @@ impl<'a> Parser<'a> {
             }
             match self.parse_type() {
                 Some(ty) => {
+                    // A function pointer parameter: `U8 (*link_cvt)(U8 *link_st)`.
+                    let mut ty = ty;
+                    if self.at(Kind::LParen) && self.peek_at(1) == Kind::Star {
+                        self.bump(); // '('
+                        self.bump(); // '*'
+                        ty.pointers += 1;
+                        if matches!(self.peek(), Kind::Ident) {
+                            self.bump();
+                        }
+                        self.expect(Kind::RParen, ")");
+                        if self.at(Kind::LParen) {
+                            let mut depth = 0;
+                            while !self.at(Kind::Eof) {
+                                match self.peek() {
+                                    Kind::LParen => {
+                                        depth += 1;
+                                        self.bump();
+                                    }
+                                    Kind::RParen => {
+                                        depth -= 1;
+                                        self.bump();
+                                        if depth == 0 {
+                                            break;
+                                        }
+                                    }
+                                    _ => {
+                                        self.bump();
+                                    }
+                                }
+                            }
+                        }
+                        let default = if self.eat(Kind::Assign) {
+                            self.parse_assign()
+                        } else {
+                            None
+                        };
+                        params.push(Param {
+                            name: String::new(),
+                            ty,
+                            default,
+                        });
+                        if !self.eat(Kind::Comma) {
+                            break;
+                        }
+                        continue;
+                    }
                     let name = if let Kind::Ident = self.peek() {
                         self.bump().text
                     } else {
@@ -795,7 +914,12 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let value = self.parse_assign()?;
                 // `case 1..5:` is a range, and it is one case label, not two.
-                if self.eat(Kind::DotDot) || self.eat(Kind::DotDotEq) {
+                // `case 3...7:` and `case 1..5:` are both ranges; the lexer gives
+                // DotDot then Dot for three dots.
+                if self.at(Kind::DotDot) || self.at(Kind::Dot) || self.at(Kind::DotDotEq) {
+                    while self.at(Kind::DotDot) || self.at(Kind::Dot) || self.at(Kind::DotDotEq) {
+                        self.bump();
+                    }
                     let _ = self.parse_assign();
                 }
                 self.expect(Kind::Colon, ":");
@@ -1071,6 +1195,12 @@ impl<'a> Parser<'a> {
                 expr: Box::new(expr),
             });
         }
+        // `'' expr` evaluates and discards. The parser keeps the operand so the
+        // expression is still checked; the meaning belongs to the backend.
+        if self.at(Kind::Char) && self.peek_token().text == "''" {
+            self.bump();
+            return self.parse_unary();
+        }
         if self.at(Kind::KwSizeof) {
             self.bump();
             if self.at(Kind::LParen) && self.is_type_start(self.peek_at(1)) {
@@ -1175,12 +1305,21 @@ impl<'a> Parser<'a> {
                 _ => break,
             }
         }
-        // Text written next to text joins it: `ST_WARN_ST "Not .HC File\n"`.
-        if self.at(Kind::Str) {
+        // Text written next to text joins it: `ST_WARN_ST "Not .HC File\n"`, and
+        // `DIR "/" FILE` where the middle is a literal. Names take part because a
+        // macro that expands to a string is a name to this parser.
+        if self.at(Kind::Str) || (self.at(Kind::Ident) && expr_is_text(&expr)) {
             let mut parts = vec![expr];
-            while self.at(Kind::Str) {
-                let tok = self.bump();
-                parts.push(Expr::Str(unescape(&tok.text)));
+            loop {
+                if self.at(Kind::Str) {
+                    let tok = self.bump();
+                    parts.push(Expr::Str(unescape(&tok.text)));
+                } else if self.at(Kind::Ident) {
+                    let name = self.bump().text;
+                    parts.push(Expr::Ident(name));
+                } else {
+                    break;
+                }
             }
             expr = Expr::Concat(parts);
         }
@@ -1208,6 +1347,21 @@ impl<'a> Parser<'a> {
                 while self.at(Kind::Str) {
                     let next = self.bump();
                     text.push_str(&unescape(&next.text));
+                }
+                // A macro that expands to a string can sit next to a literal:
+                // `FileWrite("C:" CFG_DBG_DISTRO_FILE, ...)`. The parser keeps both
+                // parts and leaves the join to macro expansion.
+                if matches!(self.peek(), Kind::Ident) {
+                    let mut parts = vec![Expr::Str(text)];
+                    while matches!(self.peek(), Kind::Ident) {
+                        let name = self.bump().text;
+                        parts.push(Expr::Ident(name));
+                        while self.at(Kind::Str) {
+                            let next = self.bump();
+                            parts.push(Expr::Str(unescape(&next.text)));
+                        }
+                    }
+                    return Some(Expr::Concat(parts));
                 }
                 Some(Expr::Str(text))
             }
@@ -1291,6 +1445,14 @@ fn is_name(kind: Kind) -> bool {
             | Kind::KwIn
             | Kind::KwWhere
             | Kind::KwMut
+    )
+}
+
+/// Whether an expression is text that a following name or literal can join.
+fn expr_is_text(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Str(_) | Expr::Ident(_) | Expr::Concat(_) | Expr::DolDoc(_)
     )
 }
 
