@@ -171,3 +171,22 @@ fn a_function_like_define_is_still_left_alone() {
     let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
     assert!(texts.contains(&"ADD"), "{:?}", texts);
 }
+
+#[test]
+fn a_constant_whose_body_is_text_is_pasted_next_to_a_literal() {
+    // `#define FILEMASK_TXT FILEMASK_DD ";*.TXT*"` builds text from another text
+    // constant and a literal. Pasting it inside a string run joins text, which is
+    // what HolyC does; a number in that position would be a syntax error.
+    let src = "#define FILEMASK_DD \"*\" \";*.DD*\"\n#define FILEMASK_TXT FILEMASK_DD \";*.TXT*\"\nU0 F()\n{\n  FileFind(FILEMASK_TXT);\n}\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(!texts.contains(&"FILEMASK_TXT"), "{:?}", texts);
+    // The three literals are pasted side by side; joining them into one string is
+    // the parser's and the backend's job, not the preprocessor's.
+    let literals = expanded
+        .iter()
+        .filter(|t| t.kind == holycpp::token::Kind::Str)
+        .count();
+    assert_eq!(literals, 3, "{:?}", texts);
+}
