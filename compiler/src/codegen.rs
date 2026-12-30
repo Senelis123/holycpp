@@ -455,7 +455,10 @@ impl Codegen {
                     Some((_, ty)) => Some(ty),
                     None => {
                         if std::env::var("HOLYC_DEBUG_MEMBERS").is_ok() {
-                            eprintln!("field miss: class={} field={}", base_type.base, name);
+                            eprintln!(
+                                "field miss: class={} field={} base={:?}",
+                                base_type.base, name, base
+                            );
                         }
                         None
                     }
@@ -687,6 +690,10 @@ impl Codegen {
 
     fn function(&mut self, f: &Function, body: &Stmt) -> String {
         self.locals.clear();
+        // Types are per function too. Keeping them across functions meant a local
+        // named `c` typed F64 in one function gave the same name that type in the
+        // next one, and `c[0].p` then asked an F64 for a field.
+        self.types.clear();
         self.next_slot = 0;
         self.current = f.name.clone();
         self.breaks.clear();
