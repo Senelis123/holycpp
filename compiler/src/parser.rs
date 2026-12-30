@@ -331,6 +331,17 @@ impl<'a> Parser<'a> {
                 self.parse_directive();
                 continue;
             }
+            // `U16i union U16 { ... }` puts a sub-int qualifier in front of the
+            // union it describes. The fields are what the class needs.
+            if matches!(self.peek(), Kind::Ident)
+                && matches!(
+                    self.peek_at(1),
+                    Kind::KwClass | Kind::KwUnion | Kind::KwEnum
+                )
+            {
+                self.bump();
+                continue;
+            }
             // A class may hold an anonymous union: `union { U8 *addr; I64 val; };`
             // Its fields belong to the class, which is the whole point of an
             // anonymous member, so they are merged rather than dropped.
@@ -525,7 +536,15 @@ impl<'a> Parser<'a> {
             // `_extern _HASH_FIND CHash *HashFind(...)`: the type is a name too, so
             // the giveaway is a run of three or more names. Two names are a type
             // and a declarator (`CColor x;`), and skipping there loses the type.
-            if j >= 3 {
+            let mut stars = 2usize;
+            while self.peek_at(stars) == Kind::Star {
+                stars += 1;
+            }
+            let starred_function = j == 2
+                && stars > 2
+                && self.peek_at(stars) == Kind::Ident
+                && self.peek_at(stars + 1) == Kind::LParen;
+            if j >= 3 || starred_function {
                 self.bump();
                 continue;
             }
@@ -759,18 +778,30 @@ impl<'a> Parser<'a> {
             // `U8 date[512] format "%s";` and `I64 age print_str "%2d" dft_val 38;`
             // both put the initializer after a word instead of an `=`.
             let formatted = matches!(self.peek(), Kind::Ident)
-                && matches!(self.peek_token().text.as_str(), "format" | "print_str");
+                && matches!(
+                    self.peek_token().text.as_str(),
+                    "format" | "print_str" | "dft_val"
+                );
+            let mut init = None;
             if formatted {
-                self.bump();
-                if matches!(self.peek(), Kind::Ident) && self.peek_token().text == "dft_val" {
+                let word = self.bump().text;
+                // The format string belongs to the word, not to the value.
+                if self.at(Kind::Str) {
                     self.bump();
                 }
+                if word != "dft_val"
+                    && matches!(self.peek(), Kind::Ident)
+                    && self.peek_token().text == "dft_val"
+                {
+                    self.bump();
+                }
+                // `Bool pop_up format "..."` carries no default value at all.
+                if !self.at(Kind::Semicolon) && !self.at(Kind::Comma) {
+                    init = self.parse_assign();
+                }
+            } else if self.eat(Kind::Assign) {
+                init = self.parse_assign();
             }
-            let mut init = if formatted || self.eat(Kind::Assign) {
-                self.parse_assign()
-            } else {
-                None
-            };
             // `CColor t[N]=A,B,C;` is one initializer, not three declarators. A comma
             // continues the initializer unless what follows can start a declarator.
             while init.is_some()
@@ -821,6 +852,12 @@ impl<'a> Parser<'a> {
     /// declarator; a name followed by a comma, in a bracketed declaration, is the
     /// next value of the list.
     fn comma_starts_declarator(&self, had_brackets: bool) -> bool {
+        // `reg R13 c` puts a register hint where the declarator name goes.
+        if let Some(tok) = self.tokens.get(self.pos + 1) {
+            if matches!(tok.text.as_str(), "reg" | "noreg") {
+                return true;
+            }
+        }
         match (self.peek_at(1), self.peek_at(2)) {
             (Kind::Ident, Kind::LBracket) => true,
             (Kind::Ident, Kind::Assign) => true,
@@ -1048,6 +1085,24 @@ impl<'a> Parser<'a> {
                 let scrutinee = self.parse_paren_expr()?;
                 let body = Box::new(self.parse_stmt()?);
                 Some(Stmt::Switch { scrutinee, body })
+            }
+            Kind::At => {
+                // `@@1:` is an assembly label.
+                self.bump();
+                while self.at(Kind::At) {
+                    self.bump();
+                }
+                let name = if matches!(self.peek(), Kind::Ident | Kind::Int) {
+                    self.bump().text
+                } else {
+                    String::new()
+                };
+                // `LOOP @@1` names the label as an operand; only `@@1:` declares it.
+                if !self.at(Kind::Colon) {
+                    return Some(Stmt::Empty);
+                }
+                self.bump();
+                Some(Stmt::Label(name, Box::new(Stmt::Empty)))
             }
             Kind::KwCase => {
                 self.bump();
@@ -1488,24 +1543,36 @@ impl<'a> Parser<'a> {
                 _ => break,
             }
         }
+        let has_string = matches!(expr, Expr::Str(_) | Expr::DolDoc(_) | Expr::Concat(_));
         if self.at(Kind::Str)
-            || ((self.at(Kind::Ident) || self.at(Kind::DolDoc))
-                && (matches!(expr, Expr::Str(_) | Expr::DolDoc(_) | Expr::Concat(_))
-                    || run_ends_in_string
-                    || macro_run))
+            || (self.at(Kind::DolDoc) && has_string)
+            || (self.at(Kind::Ident) && (has_string || run_ends_in_string || macro_run))
         {
             let mut parts = vec![expr];
+            // Only a real string lets a name join; `$ID,2$sys_msg_flags[0]=0;` is
+            // markup followed by a statement, not a print.
+            let mut seen_string = matches!(parts[0], Expr::Str(_));
+            let mut seen_markup = matches!(parts[0], Expr::DolDoc(_));
             loop {
                 if self.at(Kind::Str) {
                     let tok = self.bump();
                     parts.push(Expr::Str(unescape(&tok.text)));
-                } else if self.at(Kind::DolDoc) {
+                    seen_string = true;
+                } else if self.at(Kind::DolDoc) && (seen_string || seen_markup) {
                     // `$HL,0$$FG,6$` is two markup pieces in a row.
                     let tok = self.bump();
                     parts.push(Expr::DolDoc(tok.text));
+                    seen_markup = true;
                 } else if self.at(Kind::Ident) {
-                    let name = self.bump().text;
-                    parts.push(Expr::Ident(name));
+                    // `PUSHFD` then `CLI` are two asm lines, not one print: once a
+                    // join starts from macros, only more macros extend it until a
+                    // string turns up.
+                    let text = self.peek_token().text.clone();
+                    if !seen_string && !looks_like_macro(&text) {
+                        break;
+                    }
+                    self.bump();
+                    parts.push(Expr::Ident(text));
                 } else {
                     break;
                 }
