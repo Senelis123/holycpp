@@ -113,7 +113,7 @@ fn an_unsupported_expression_is_refused_not_guessed() {
     let (_, errors) = compile(&program("I64 F()\n{\n  return sizeof(g());\n}\n"));
     assert!(!errors.is_empty(), "an unsupported form must be refused");
     assert!(
-        errors[0].message.contains("not supported") || errors[0].message.contains("unknown"),
+        errors[0].message.contains("cannot resolve") || errors[0].message.contains("not supported"),
         "{:?}",
         errors[0].message
     );
