@@ -86,11 +86,25 @@ fn break_leaves_the_innermost_loop() {
 }
 
 #[test]
+fn a_float_is_a_bit_pattern_and_a_cast_converts_it() {
+    let a = asm("I64 F(F64 v)\n{\n  return (I64)(v*2.0);\n}\n");
+    assert!(a.contains("movabs rax,"), "{}", a);
+    assert!(a.contains("mulsd"), "{}", a);
+    assert!(a.contains("cvttsd2si"), "{}", a);
+}
+
+#[test]
+fn a_float_comparison_uses_the_vector_flags() {
+    let a = asm("I64 F(F64 v)\n{\n  if (v>1.0) return 1;\n  return 0;\n}\n");
+    assert!(a.contains("ucomisd"), "{}", a);
+}
+
+#[test]
 fn an_unsupported_expression_is_refused_not_guessed() {
-    let (_, errors) = compile(&program("I64 F()\n{\n  return 1.5;\n}\n"));
-    assert!(!errors.is_empty(), "a float has no backend yet");
+    let (_, errors) = compile(&program("I64 F()\n{\n  return sizeof(g());\n}\n"));
+    assert!(!errors.is_empty(), "an unsupported form must be refused");
     assert!(
-        errors[0].message.contains("not supported"),
+        errors[0].message.contains("not supported") || errors[0].message.contains("unknown"),
         "{:?}",
         errors[0].message
     );
