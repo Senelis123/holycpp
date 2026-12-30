@@ -4,8 +4,8 @@ A modern HolyC. The language of TempleOS stays the base; the compiler and the
 toolchain are new, and the target is the software where memory and tick time decide
 everything: Minecraft servers, clients, mods and launchers.
 
-**Status: phase 1.** The compiler front end runs: source decoding, tokens, lexer, and a
-conformance command that reads the TempleOS corpus. The measurement harness that every
+**Status: phase 1.** The compiler front end runs: source decoding, tokens, lexer, parser,
+and a conformance command that reads the TempleOS corpus and turns it into a syntax tree. The measurement harness that every
 later claim about speed has to pass through is in place and measured against C and Go.
 
 ## Why a new compiler and not a new language
@@ -23,9 +23,24 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 ## What is here
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
-source decoding, the token set and the lexer, with 21 unit tests. `holycpp lex <file>`
-prints one token per line with its position, which is the shape a conformance test
-can diff.
+source decoding, the token set, the lexer and the parser, with 33 unit tests.
+`holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
+prints the item, function and statement counts, so a file that parses to nothing is
+visible instead of silent.
+
+The parser is recursive descent with one token of lookahead, and it reports the first
+thing it does not understand with a line and a column rather than skipping it. Six
+shapes in real TempleOS code that no C parser would accept, each of which had to be
+handled rather than worked around:
+
+- a cast is written after the value: `*ptr(I64 *)` means `*(I64 *)ptr`.
+- statements are legal at the top level and run at compile time, so an `if` outside any
+  function is an item, not an error.
+- `"value %d\n",x;` is a print statement, so a comma is an operator.
+- bare assembly mnemonics stand alone in a body: `PUSHFD`, `CLI`, `POPFD`.
+- `_extern CMP_TEMPLATES U32 x;` puts attribute names where a type would be.
+- a `$...$` DolDoc command inside a string contains quotes, so a string scanner that
+  stops at the next quote mangles the line.
 
 Three things the TempleOS corpus taught the lexer, none of which a guess would have
 found: TempleOS source is CP437, not UTF-8, so `.HC`/`.HH` fall back to CP437 while
@@ -39,7 +54,8 @@ errors.
 TempleOS source mirror at one commit with a SHA-256 each, `fetch.py` downloads them and
 refuses a file whose hash changed, and five small ASCII files are committed directly so
 the test runs with no network. `holycpp corpus corpus/files` prints one summary line;
-today it reads `lexed 25/25 files, 36636 tokens, 0 failed`. The corpus is public domain,
+today it reads `lexed 25/25 files, 36502 tokens, 0 failed` and
+`parsed 25/25 files, 406 items, 4894 statements, 0 failed`. The corpus is public domain,
 which is why it can live here at all.
 
 `bench/harness.py` is the measurement harness. Five programs with golden outputs,
@@ -71,7 +87,9 @@ either side.
 ## Running it
 
 ```sh
-cd compiler && cargo test && cargo run -- corpus ../corpus/files
+cd compiler && cargo test
+cargo run -- parse ../corpus/files/DocFile.HC
+cargo run -- corpus ../corpus/files
 cd bench
 python3 harness.py                        # every installed language arm
 python3 harness.py --arms c --workloads sieve
