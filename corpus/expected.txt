@@ -44,8 +44,10 @@ GlblVars.HC
 GodBible.HC
 GodDoodle.HC
 GrExt.HC
+GrInitB.HC
 GrSpritePlot.HC
 HeapLog.HC
+HolySpirit.HC
 HomeKeyPlugIns.HC
 HomeKeyPlugIns__2.HC
 Install.HC
@@ -77,6 +79,7 @@ Sched.HC
 Shadow.HC
 Slider.HC
 Span.HH
+SpriteEd.HC
 SpritePutExt.HC
 SpriteSideBar.HC
 Stadium.HC
