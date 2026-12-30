@@ -142,8 +142,10 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut tokens_total = 0usize;
     // Macros stay inside the file that defines them, which is what the language
     // does: `#include` copies text, so a constant reaches another file only through
-    // an include. Sharing them across the whole tree was tried and broke 50 files,
-    // because a name that is a macro in one file is a variable in another.
+    // an include. Sharing them across the whole tree was tried twice, once for every
+    // macro and once for the macro-shaped names only; both broke about fifty files,
+    // because a name that is a macro in one file is a variable in another. A file
+    // that wants another file's constants has to include it.
     for path in &files {
         let src = match load_expanded(path, &search) {
             Ok(s) => s,
