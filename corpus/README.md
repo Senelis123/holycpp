@@ -55,15 +55,25 @@ honest way to find out what the parser actually covers:
 $ holycpp corpus corpus/files
 lexed 99/99 files, 136584 tokens, 0 failed
 parsed 99/99 files, 1486 items, 18045 statements, 0 failed
+checked 99/99 files, 649 functions, 44 classes, 448 calls, 714 members, 10217 unresolved names, 0 failed
 ```
 
-All 99 files in the sample now lex and parse. One decision is already made and it moved
+All 99 files in the sample now lex, parse and type-check. One decision is already made and it moved
 the number: `match`, `throw` and `const` are contextual keywords, not reserved words,
 because TempleOS uses all three as ordinary names (`I64 match=1`, `U0 throw(I64 ch)`,
 `s.const=10000`) and old code compiling unchanged wins over keyword purity. The parser
 accepts a keyword wherever a field name can appear for the same reason.
 
-The last three failures were one bug, and it is worth naming because it is the kind that
+The semantic pass is deliberately quiet about names it has never seen: a TempleOS file is
+a fragment, and `#include` brings in names this compiler does not expand yet. The 10,217
+unresolved names above are that gap, counted rather than hidden. What it does check is
+what the file itself proves: a call to a function defined here with the wrong number of
+arguments (defaults and varargs respected), a field a class defined here does not have,
+`break` or `case` in the wrong place, two definitions of one function. Both real finds so
+far were mine, not TempleOS's: a varargs signature the parser had dropped, and an
+anonymous union whose fields the class did not inherit.
+
+The last three parse failures were one bug, and it is worth naming because it is the kind that
 hides: the parser recorded every name it saw in type position as a type definition, so
 one mis-parse made that name a type for the rest of the file, and a later `i=0;` read as
 a declaration. Only `typedef`, `class` and `enum` register a name now, and a regression
