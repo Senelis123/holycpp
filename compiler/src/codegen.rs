@@ -176,6 +176,21 @@ impl Codegen {
             pending = deferred;
         }
 
+        // A whole program is compiled from one AST, so the globals and the
+        // signatures are known before the first function is emitted. Without them
+        // `gr.dc2->body` has no type to read a field from.
+        for item in &program.items {
+            match item {
+                Item::Decl(d) => {
+                    self.globals.insert(d.name.clone(), d.ty.clone());
+                }
+                Item::Function(f) => {
+                    self.returns.insert(f.name.clone(), f.ret.clone());
+                }
+                _ => {}
+            }
+        }
+
         let mut text = String::new();
         text.push_str(".intel_syntax noprefix\n.text\n");
         for item in &program.items {
@@ -465,10 +480,9 @@ impl Codegen {
             if i < ARG_REGS.len() {
                 let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[i]);
             } else {
-                self.error(
-                    param.ty.span,
-                    "more than six parameters are not supported yet",
-                );
+                // The seventh parameter is at [rbp+16]: return address, saved rbp.
+                let _ = writeln!(self.out, "  mov rax, [rbp+{}]", 16 + 8 * (i - 6));
+                let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
             }
         }
         self.stmt(body);
@@ -635,6 +649,13 @@ impl Codegen {
                 }
                 self.breaks.pop();
                 let _ = writeln!(self.out, ".Lend{}:", end);
+            }
+            Stmt::Goto(name) => {
+                let _ = writeln!(self.out, "  jmp .Luser_{}", name);
+            }
+            Stmt::Label(name, inner) => {
+                let _ = writeln!(self.out, ".Luser_{}:", name);
+                self.stmt(inner);
             }
             Stmt::Break => match self.breaks.last().copied() {
                 Some(label) => {
@@ -939,21 +960,38 @@ impl Codegen {
                     return;
                 };
                 const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
-                if args.len() > ARG_REGS.len() {
-                    self.error(
-                        Span::default(),
-                        "more than six arguments are not supported yet",
-                    );
-                }
-                // Evaluate arguments left to right onto the stack, then pop them into
-                // registers in reverse, so a nested call cannot clobber them.
-                for arg in args {
-                    self.expr(arg);
-                    self.out.push_str("  push rax\n");
-                }
-                for (i, reg) in ARG_REGS.iter().enumerate().take(args.len()).rev() {
-                    let _ = writeln!(self.out, "  pop {}", reg);
-                    let _ = i;
+                let n = args.len();
+                if n <= ARG_REGS.len() {
+                    // Evaluate arguments left to right onto the stack, then pop them
+                    // into registers in reverse, so a nested call cannot clobber them.
+                    for arg in args {
+                        self.expr(arg);
+                        self.out.push_str("  push rax\n");
+                    }
+                    for (i, reg) in ARG_REGS.iter().enumerate().take(n).rev() {
+                        let _ = writeln!(self.out, "  pop {}", reg);
+                        let _ = i;
+                    }
+                } else {
+                    // Past six, the rest go on the stack, seventh argument first at
+                    // the lowest address. Pushing right to left puts them there, and
+                    // the six pops then leave exactly the stack arguments in place.
+                    let stack = n - ARG_REGS.len();
+                    let pad = stack % 2;
+                    if pad == 1 {
+                        // Keep rsp 16-byte aligned at the call.
+                        self.out.push_str("  sub rsp, 8\n");
+                    }
+                    for arg in args.iter().rev() {
+                        self.expr(arg);
+                        self.out.push_str("  push rax\n");
+                    }
+                    for reg in ARG_REGS.iter() {
+                        let _ = writeln!(self.out, "  pop {}", reg);
+                    }
+                    let _ = writeln!(self.out, "  call {}", name);
+                    let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack + pad));
+                    return;
                 }
                 let _ = writeln!(self.out, "  call {}", name);
             }
@@ -979,21 +1017,32 @@ impl Codegen {
                 }
             }
             Expr::Postfix { expr, increment } => {
-                let Expr::Ident(name) = &**expr else {
-                    self.error(Span::default(), "only a local can be incremented yet");
+                // `x++` on anything addressable: a local, a global, a field, an
+                // element. The value produced is the one before the change.
+                let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
+                if !self.lvalue_addr(expr) {
                     return;
-                };
-                let Some(off) = self.local(name) else {
-                    self.error(Span::default(), format!("unknown name {}", name));
-                    return;
-                };
-                let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
-                if *increment {
-                    self.out.push_str("  add rax, 1\n");
-                } else {
-                    self.out.push_str("  sub rax, 1\n");
                 }
-                let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                self.out.push_str("  mov rcx, rax\n");
+                if size == 1 {
+                    self.out.push_str("  movzx rax, byte ptr [rcx]\n");
+                } else if size == 4 {
+                    self.out.push_str("  movsxd rax, dword ptr [rcx]\n");
+                } else {
+                    self.out.push_str("  mov rax, [rcx]\n");
+                }
+                if *increment {
+                    self.out.push_str("  lea rdx, [rax+1]\n");
+                } else {
+                    self.out.push_str("  lea rdx, [rax-1]\n");
+                }
+                if size == 1 {
+                    self.out.push_str("  mov byte ptr [rcx], dl\n");
+                } else if size == 4 {
+                    self.out.push_str("  mov dword ptr [rcx], edx\n");
+                } else {
+                    self.out.push_str("  mov [rcx], rdx\n");
+                }
             }
             other => {
                 self.error(
