@@ -23,10 +23,20 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 ## What is here
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
-source decoding, the token set, the lexer and the parser, with 33 unit tests.
+source decoding, the token set, the lexer, the parser and the semantic pass, with 43 unit
+tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
-visible instead of silent.
+visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
+much of the file it could actually see.
+
+The semantic pass collects classes, signatures and globals in one walk, then checks the
+bodies in a second. It is deliberately quiet about names it has never seen, because a
+TempleOS file is a fragment: `#include` brings in names this compiler does not expand
+yet, and guessing that they are mistakes would make the checker useless. It reports only
+what the file itself proves: a call to a function defined here with the wrong number of
+arguments (defaults and varargs respected), a field a class defined here does not have,
+`break` or `case` in the wrong place, two definitions of one function.
 
 The parser is recursive descent with one token of lookahead, and it reports the first
 thing it does not understand with a line and a column rather than skipping it. Six
