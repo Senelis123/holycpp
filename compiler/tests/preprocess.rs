@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use holycpp::lexer::lex;
 use holycpp::preprocess::{expand, includes_in};
 
 fn scratch(name: &str) -> PathBuf {
@@ -75,4 +76,38 @@ fn a_cycle_stops_instead_of_hanging() {
     assert!(out.source.contains("I64 A;"));
     assert!(out.source.contains("I64 B;"));
     assert!(out.source.contains("// cycle:"));
+}
+
+#[test]
+fn an_object_like_define_is_replaced_by_its_body() {
+    // `#define RT_I64 10` then `x=RT_I64;` has to become `x=10;`, or every use of a
+    // constant is an unknown name.
+    let src = "#define RT_I64 10\nI64 F()\n{\n  return RT_I64;\n}\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(!texts.contains(&"RT_I64"), "{:?}", texts);
+    assert!(texts.contains(&"10"), "{:?}", texts);
+}
+
+#[test]
+fn a_function_like_define_is_left_alone() {
+    // `#define MAX(a,b) ...` needs argument substitution, which is not written yet.
+    // Leaving the name in place is honest; expanding it wrongly is not.
+    let src = "#define MAX(a,b) ((a)>(b)?(a):(b))\nI64 F()\n{\n  return MAX(1,2);\n}\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"MAX"), "{:?}", texts);
+}
+
+#[test]
+fn a_define_that_continues_onto_the_next_line_expands_whole() {
+    let src = "#define HAND_SQR \\\n  (30*30+20*20)\nI64 F()\n{\n  return HAND_SQR;\n}\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(!texts.contains(&"HAND_SQR"), "{:?}", texts);
+    assert!(texts.contains(&"30"), "{:?}", texts);
+    assert!(texts.contains(&"20"), "{:?}", texts);
 }
