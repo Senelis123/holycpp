@@ -288,3 +288,18 @@ fn two_floats_combine_with_a_truth_test() {
     assert!(a.contains("ucomisd"), "{}", a);
     assert!(a.contains("and rax, rcx"), "{}", a);
 }
+
+#[test]
+fn a_dolldoc_command_in_value_position_is_text() {
+    // `$...$` is documentation that sits in the source; refusing it stopped 36
+    // files from compiling.
+    let a = asm("U8 *S()\n{\n  return $LK,\"x\"$;\n}\n");
+    assert!(a.contains(".Lstr"), "{}", a);
+}
+
+#[test]
+fn a_shift_on_a_float_value_uses_its_bits() {
+    // TempleOS shifts values it declared F64; the shift is on the 64-bit pattern.
+    let a = asm("I64 Main()\n{\n  F64 c=4.0;\n  return c<<2;\n}\n");
+    assert!(a.contains("shl rax, cl"), "{}", a);
+}
