@@ -111,3 +111,40 @@ fn a_define_that_continues_onto_the_next_line_expands_whole() {
     assert!(texts.contains(&"30"), "{:?}", texts);
     assert!(texts.contains(&"20"), "{:?}", texts);
 }
+
+#[test]
+fn a_constant_from_another_file_reaches_this_one() {
+    // TempleOS is one namespace: `#define RT_I64 10` lives in a kernel header and a
+    // compiler file uses it without including anything.
+    let src = "I64 F()\n{\n  return RT_I64;\n}\n";
+    let tokens = lex(src).expect("lex");
+    let mut shared = std::collections::HashMap::new();
+    shared.insert("RT_I64".to_string(), lex("10").expect("lex"));
+    let expanded = holycpp::preprocess::expand_defines_with(&tokens, src, &shared);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(!texts.contains(&"RT_I64"), "{:?}", texts);
+    assert!(texts.contains(&"10"), "{:?}", texts);
+}
+
+#[test]
+fn a_constant_from_another_file_is_not_pasted_next_to_a_string() {
+    // `"A" CFG_DBG_DISTRO "B"` is a run of string literals; pasting 9 into it would
+    // turn the string into a syntax error.
+    let src = "U8 *S()\n{\n  return \"A\" CFG_DBG_DISTRO \"B\";\n}\n";
+    let tokens = lex(src).expect("lex");
+    let mut shared = std::collections::HashMap::new();
+    shared.insert("CFG_DBG_DISTRO".to_string(), lex("9").expect("lex"));
+    let expanded = holycpp::preprocess::expand_defines_with(&tokens, src, &shared);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"CFG_DBG_DISTRO"), "{:?}", texts);
+}
+
+#[test]
+fn a_field_name_is_not_a_macro_use() {
+    // `s.flags` names a field. Expanding a macro called `flags` there renames it.
+    let src = "#define flags 3\nI64 F(CDoc *s)\n{\n  return s.flags;\n}\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"flags"), "{:?}", texts);
+}
