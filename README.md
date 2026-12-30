@@ -70,7 +70,9 @@ away, so a fast wrong answer can never appear as a win.
 The five programs are not vendored here. The harness fetches them from a pinned
 commit of the published `anomalyco/blood-benchmarks` suite, so the comparison is
 against a rival's own benchmark rather than one chosen to flatter us, and this
-repository redistributes no third-party source.
+repository redistributes no third-party benchmark source. The TempleOS files under
+`corpus/` are third-party in the other direction: public domain, unmodified, and named
+in `NOTICE` rather than claimed.
 
 ## Written in Rust now, HolyC++ later
 
