@@ -172,3 +172,13 @@ fn do_while_and_continue_compile() {
     assert!(a.contains(".Ldo"), "{}", a);
     assert!(a.contains(".Lstep"), "{}", a);
 }
+
+#[test]
+fn a_field_of_a_class_name_is_its_offset() {
+    // `CSprite *p = elems - offset(CSprite.start);` is how TempleOS walks a list:
+    // the field of a class name is the number of bytes to the field, not a value.
+    let a = asm("class C { I64 a; I64 b; };\nI64 F()\n{\n  return C.b + offset(C.a);\n}\n");
+    assert!(a.contains("mov rax, 8"), "{}", a);
+    assert!(a.contains("mov rax, 0"), "{}", a);
+    assert!(!a.contains("call offset"), "{}", a);
+}
