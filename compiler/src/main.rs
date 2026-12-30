@@ -885,6 +885,8 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut first_sema_failure: Option<String> = None;
     let mut first_build_failure: Option<String> = None;
     let mut refusals: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut first_refusals: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     for path in &paths {
         let Ok(src) = load_expanded(path, &search) else {
             continue;
@@ -909,6 +911,12 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         let (_, codegen_errors) = codegen::Codegen::new().compile_with(&program, &prelude);
         if !codegen_errors.is_empty() {
             first_build_failure.get_or_insert(format!("{}: {}", path, codegen_errors[0]));
+            // Which refusal is the *first* one a file hits says where a single fix
+            // would turn a whole file into assembler; the total says where the mass
+            // is. Both are printed because they point at different work.
+            *first_refusals
+                .entry(codegen_errors[0].message.clone())
+                .or_insert(0usize) += 1;
             // What the backend refuses across the whole tree, not just the first
             // file to trip: the first failure says where the work starts, this says
             // where most of it is.
@@ -927,6 +935,11 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     refusal_kinds.sort_by(|a, b| b.1.cmp(a.1));
     for (text, count) in refusal_kinds.iter().take(12) {
         println!("  backend: {} x{}", text, count);
+    }
+    let mut first_kinds: Vec<(&String, &usize)> = first_refusals.iter().collect();
+    first_kinds.sort_by(|a, b| b.1.cmp(a.1));
+    for (text, count) in first_kinds.iter().take(5) {
+        println!("  blocks a file: {} x{}", text, count);
     }
     for (label, failure) in [
         ("first parse failure", &first_parse_failure),
