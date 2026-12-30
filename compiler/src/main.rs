@@ -626,6 +626,33 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
 /// does not support go to stderr, and the exit code is non-zero if there were any:
 /// the output is then incomplete, and saying so is the point.
 fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
+    // With `--include <dir>` the file is built as part of that tree: its constants,
+    // classes and globals come from the tree the way they do in `holycpp files`, so
+    // a name defined in a header beside it resolves instead of being refused.
+    let mut shared: std::collections::HashMap<String, Vec<token::Token>> =
+        std::collections::HashMap::new();
+    let mut prelude = ast::Program { items: Vec::new() };
+    if !search.is_empty() {
+        let mut files: Vec<String> = Vec::new();
+        for dir in search {
+            if let Some(dir) = dir.to_str() {
+                if collect(dir, &mut files).is_err() {
+                    continue;
+                }
+            }
+        }
+        if !files.is_empty() {
+            let dir = std::path::Path::new(path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let (by_tree, by_dir, preludes, _classes) = tree_context(&files, search);
+            shared = by_dir.get(&dir).cloned().unwrap_or(by_tree);
+            if let Some(found) = preludes.get(&dir) {
+                prelude = found.clone();
+            }
+        }
+    }
     let src = match load_expanded(path, search) {
         Ok(s) => s,
         Err(e) => {
@@ -634,7 +661,7 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
         }
     };
     let tokens = match lexer::lex(&src) {
-        Ok(t) => preprocess::expand_defines(&t, &src),
+        Ok(t) => preprocess::expand_defines_with(&t, &src, &shared),
         Err(e) => {
             eprintln!("{}: {}", path, e);
             return ExitCode::from(1);
@@ -647,7 +674,7 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
         }
         return ExitCode::from(1);
     }
-    let (asm, errors) = codegen::compile(&program);
+    let (asm, errors) = codegen::Codegen::new().compile_with(&program, &prelude);
     print!("{}", asm);
     for e in errors.iter().take(20) {
         eprintln!("{}: {}", path, e);
