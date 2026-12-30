@@ -40,6 +40,10 @@ pub struct Codegen {
     functions: Vec<String>,
     /// The function being compiled, for its return label.
     current: String,
+    /// Types of locals and parameters, so `a[i]` knows its element size.
+    types: std::collections::HashMap<String, Type>,
+    /// String literals, emitted once each in .rodata.
+    strings: Vec<String>,
 }
 
 impl Default for Codegen {
@@ -58,6 +62,8 @@ impl Codegen {
             next_slot: 0,
             functions: Vec::new(),
             current: String::new(),
+            types: std::collections::HashMap::new(),
+            strings: Vec::new(),
         }
     }
 
@@ -78,10 +84,18 @@ impl Codegen {
     }
 
     fn slot(&mut self, name: &str) -> i32 {
+        self.slot_sized(name, 8)
+    }
+
+    /// A local's stack slot, at least `size` bytes. An array needs its whole size on
+    /// the frame: allocating one word for `I64 v[5]` and writing five elements is how
+    /// a compiler produces a program that segfaults.
+    fn slot_sized(&mut self, name: &str, size: i64) -> i32 {
         if let Some((_, off)) = self.locals.iter().find(|(n, _)| n == name) {
             return *off;
         }
-        self.next_slot += 8;
+        let bytes = ((size.max(8) + 7) / 8) * 8;
+        self.next_slot += bytes as i32;
         let off = -self.next_slot;
         self.locals.push((name.to_string(), off));
         off
@@ -122,6 +136,16 @@ impl Codegen {
                 ".globl main\nmain:\n  push rbp\n  mov rbp, rsp\n  call Main\n  pop rbp\n  ret\n",
             );
         }
+        if !self.strings.is_empty() {
+            text.push_str(".section .rodata\n");
+            for (i, value) in self.strings.iter().enumerate() {
+                let _ = writeln!(text, ".Lstr{}:", i);
+                for byte in value.as_bytes() {
+                    let _ = writeln!(text, "  .byte {}", byte);
+                }
+                text.push_str("  .byte 0\n");
+            }
+        }
         text.push_str(".section .note.GNU-stack,\"\",@progbits\n");
         (text, self.errors)
     }
@@ -141,6 +165,7 @@ impl Codegen {
                 continue;
             }
             let off = self.slot(&param.name);
+            self.types.insert(param.name.clone(), param.ty.clone());
             if i < ARG_REGS.len() {
                 let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[i]);
             } else {
@@ -180,7 +205,9 @@ impl Codegen {
                 self.expr(e);
             }
             Stmt::Decl(d) => {
-                let off = self.slot(&d.name);
+                let size = size_of(&d.ty);
+                let off = self.slot_sized(&d.name, size);
+                self.types.insert(d.name.clone(), d.ty.clone());
                 if let Some(init) = &d.init {
                     self.expr(init);
                     let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
@@ -287,9 +314,73 @@ impl Codegen {
             Expr::Char(v) => {
                 let _ = writeln!(self.out, "  mov rax, {}", v);
             }
+            Expr::Str(value) => {
+                // A string is an address. It is emitted once into .rodata and the
+                // expression is a load of that address, which is what HolyC's U8 *
+                // means.
+                let label = if let Some(i) = self.strings.iter().position(|s| s == value) {
+                    i
+                } else {
+                    self.strings.push(value.clone());
+                    self.strings.len() - 1
+                };
+                let _ = writeln!(self.out, "  lea rax, [rip+.Lstr{}]", label);
+            }
+            Expr::Null => {
+                self.out.push_str("  xor rax, rax\n");
+            }
+            Expr::SizeofType(ty) => {
+                let _ = writeln!(self.out, "  mov rax, {}", size_of(ty));
+            }
+            Expr::Index { base, index } => {
+                // `a[i]` on a local array or a pointer local. The element size comes
+                // from the declared type, because guessing it would be a silent
+                // miscompile.
+                let Expr::Ident(name) = &**base else {
+                    self.error(Span::default(), "only a local can be indexed yet");
+                    return;
+                };
+                let Some(ty) = self.types.get(name).cloned() else {
+                    self.error(Span::default(), format!("unknown name {}", name));
+                    return;
+                };
+                let elem = Type {
+                    pointers: 0,
+                    array: None,
+                    ..ty.clone()
+                };
+                let size = size_of(&elem);
+                let off = self.local(name).unwrap_or(0);
+                let through_pointer = ty.pointers > 0;
+                self.expr(index);
+                let _ = writeln!(self.out, "  mov rcx, {}", size);
+                self.out.push_str("  imul rax, rcx\n");
+                if through_pointer {
+                    let _ = writeln!(self.out, "  mov rcx, [rbp{}]", off);
+                } else {
+                    let _ = writeln!(self.out, "  lea rcx, [rbp{}]", off);
+                }
+                self.out.push_str("  add rax, rcx\n");
+                // A U8 load is one byte; everything else in this subset is 8.
+                if size == 1 {
+                    self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                } else {
+                    self.out.push_str("  mov rax, [rax]\n");
+                }
+            }
             Expr::Ident(name) => {
                 if let Some(off) = self.local(name) {
-                    let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
+                    // An array name decays to its address; a scalar is a load.
+                    let is_array = self
+                        .types
+                        .get(name)
+                        .map(|t| t.array.is_some())
+                        .unwrap_or(false);
+                    if is_array {
+                        let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
+                    } else {
+                        let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
+                    }
                 } else {
                     self.error(
                         Span::default(),
@@ -366,10 +457,47 @@ impl Codegen {
                 }
             }
             Expr::Assign { op, lhs, rhs } => {
+                // Storing through an index: the address is computed first and kept on
+                // the stack, because the right-hand side may use every register.
+                if let Expr::Index { base, index } = &**lhs {
+                    let Expr::Ident(name) = &**base else {
+                        self.error(Span::default(), "only a local can be indexed yet");
+                        return;
+                    };
+                    let Some(ty) = self.types.get(name).cloned() else {
+                        self.error(Span::default(), format!("unknown name {}", name));
+                        return;
+                    };
+                    let elem = Type {
+                        pointers: 0,
+                        array: None,
+                        ..ty.clone()
+                    };
+                    let size = size_of(&elem);
+                    let off = self.local(name).unwrap_or(0);
+                    let through_pointer = ty.pointers > 0;
+                    self.expr(index);
+                    let _ = writeln!(self.out, "  mov rcx, {}", size);
+                    self.out.push_str("  imul rax, rcx\n");
+                    if through_pointer {
+                        let _ = writeln!(self.out, "  mov rcx, [rbp{}]", off);
+                    } else {
+                        let _ = writeln!(self.out, "  lea rcx, [rbp{}]", off);
+                    }
+                    self.out.push_str("  add rax, rcx\n  push rax\n");
+                    self.expr(rhs);
+                    self.out.push_str("  pop rcx\n");
+                    if size == 1 {
+                        self.out.push_str("  mov byte ptr [rcx], al\n");
+                    } else {
+                        self.out.push_str("  mov [rcx], rax\n");
+                    }
+                    return;
+                }
                 let Expr::Ident(name) = &**lhs else {
                     self.error(
                         Span::default(),
-                        "only assignment to a local variable is supported yet",
+                        "only assignment to a local variable or an array element is supported yet",
                     );
                     return;
                 };
@@ -442,6 +570,25 @@ impl Codegen {
                 );
             }
         }
+    }
+}
+
+/// Size in bytes of a type in this subset. A pointer is 8, an array is its element
+/// size times its length, and an unknown name is 8 because every value the backend
+/// handles today is a machine word.
+pub fn size_of(ty: &Type) -> i64 {
+    if ty.pointers > 0 {
+        return 8;
+    }
+    let element = match ty.base.as_str() {
+        "U8" | "I8" | "Bool" => 1,
+        "U16" | "I16" => 2,
+        "U32" | "I32" | "F32" => 4,
+        _ => 8,
+    };
+    match ty.array {
+        Some(n) => element * n as i64,
+        None => element,
     }
 }
 
