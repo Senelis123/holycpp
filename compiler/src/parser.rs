@@ -160,6 +160,27 @@ impl<'a> Parser<'a> {
                 self.bump();
                 self.parse_item()
             }
+            // `U16i union U16 { ... }` puts a sub-int qualifier before the union.
+            Kind::Ident
+                if matches!(
+                    self.peek_at(1),
+                    Kind::KwClass | Kind::KwUnion | Kind::KwEnum
+                ) =>
+            {
+                self.bump();
+                self.parse_item()
+            }
+            // `public I64 class CDate { ... }` puts a type in front of the class
+            // it describes; the class is the item.
+            kind if self.is_type_start(kind)
+                && matches!(
+                    self.peek_at(1),
+                    Kind::KwClass | Kind::KwUnion | Kind::KwEnum
+                ) =>
+            {
+                self.bump();
+                self.parse_item()
+            }
             Kind::KwClass | Kind::KwUnion => Some(self.parse_class_item()),
             Kind::KwEnum => Some(self.parse_enum_item()),
             Kind::KwTypedef => Some(self.parse_typedef_item()),
@@ -268,13 +289,15 @@ impl<'a> Parser<'a> {
         // later, when headers are expanded.
         // `class {...} head, *tail;` defines a type and its variables in one go.
         let anonymous = self.at(Kind::LBrace);
-        let name = if let Kind::Ident = self.peek() {
-            self.bump().text
-        } else if anonymous {
+        // `union U16 { ... }` names the union with a type keyword, and HolyC does
+        // not mind: a word is a word. Only a brace means "no name".
+        let name = if anonymous {
             String::new()
-        } else {
+        } else if self.at(Kind::Semicolon) || self.at(Kind::Eof) {
             self.error("expected a name after class or union");
             String::new()
+        } else {
+            self.bump().text
         };
         if self.at(Kind::Semicolon) {
             // `class Foo;` only says the name is a type; the body comes later.
@@ -329,6 +352,14 @@ impl<'a> Parser<'a> {
             // `#define SPHT_ELEM_CODE 1` sits between fields; it is not one.
             if self.at(Kind::Hash) {
                 self.parse_directive();
+                continue;
+            }
+            // `$$=-128;` is a DolDoc line inside the class body: documentation.
+            if self.at(Kind::DolDoc) {
+                let line = self.peek_token().span.start.line;
+                while !self.at(Kind::Eof) && self.peek_token().span.start.line == line {
+                    self.bump();
+                }
                 continue;
             }
             // `U16i union U16 { ... }` puts a sub-int qualifier in front of the
@@ -468,6 +499,11 @@ impl<'a> Parser<'a> {
     /// that `a *b;` reads as a declaration; in real code that statement does
     /// nothing, so the trade is worth taking and is written down here.
     fn looks_like_decl(&self, top_level: bool) -> bool {
+        // `_extern _D3_DIV CD3 *D3Div(...)`: a run of three names at file scope is
+        // tags, then a type, then the declarator. Nothing else starts that way.
+        if top_level && self.peek_at(1) == Kind::Ident && self.peek_at(2) == Kind::Ident {
+            return true;
+        }
         match self.peek() {
             Kind::KwClass | Kind::KwUnion | Kind::KwStatic | Kind::KwConst => true,
             // A name followed by a name is only a declaration if something that
@@ -685,8 +721,18 @@ impl<'a> Parser<'a> {
             while self.eat(Kind::Star) {
                 leading_stars += 1;
             }
+            // `Θ$SY,3$n$SY,0$` writes a subscript inside the name.
+            while self.at(Kind::DolDoc) && self.peek_at(1) == Kind::Ident {
+                self.bump();
+            }
             let mut name = match self.peek() {
-                Kind::Ident => self.bump().text,
+                Kind::Ident => {
+                    let text = self.bump().text;
+                    while self.at(Kind::DolDoc) {
+                        self.bump();
+                    }
+                    text
+                }
                 _ => {
                     if top_level {
                         self.error("expected a declarator name");
@@ -798,6 +844,14 @@ impl<'a> Parser<'a> {
                 // `Bool pop_up format "..."` carries no default value at all.
                 if !self.at(Kind::Semicolon) && !self.at(Kind::Comma) {
                     init = self.parse_assign();
+                }
+                // `dft_val 6/2 output_fun &RankOut` and `dft_val 38 percentile 54.2`
+                // name a display function and a percentile after the value.
+                while matches!(self.peek(), Kind::Ident)
+                    && matches!(self.peek_token().text.as_str(), "output_fun" | "percentile")
+                {
+                    self.bump();
+                    let _ = self.parse_assign();
                 }
             } else if self.eat(Kind::Assign) {
                 init = self.parse_assign();
@@ -1085,6 +1139,26 @@ impl<'a> Parser<'a> {
                 let scrutinee = self.parse_paren_expr()?;
                 let body = Box::new(self.parse_stmt()?);
                 Some(Stmt::Switch { scrutinee, body })
+            }
+            // `MOV U64 [RSI],R13` is an assembly operand line: a mnemonic, then a
+            // size word. It is not an expression, so the rest of the line is one
+            // statement the backend will not translate yet.
+            _ if matches!(self.peek(), Kind::Ident)
+                && looks_like_macro(&self.peek_token().text)
+                && (self.is_type_start(self.peek_at(1))
+                    || self.peek_at(1) == Kind::LBracket
+                    || (self.peek_at(1) == Kind::Ident
+                        && self
+                            .tokens
+                            .get(self.pos + 1)
+                            .map(|t| looks_like_macro(&t.text))
+                            .unwrap_or(false))) =>
+            {
+                let line = self.peek_token().span.start.line;
+                while !self.at(Kind::Eof) && self.peek_token().span.start.line == line {
+                    self.bump();
+                }
+                Some(Stmt::Empty)
             }
             Kind::At => {
                 // `@@1:` is an assembly label.
