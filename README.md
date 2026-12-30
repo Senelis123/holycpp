@@ -87,17 +87,17 @@ the tree is visible everywhere, the way `#define RT_I64 10` in a kernel header r
 compiler file that never includes it; only names that are literal constants, spelled in
 capitals, defined the same way everywhere and declared nowhere are shared, and a shared
 name is never expanded next to a string literal, where it would stop being text. On the
-full mirror that is 507 files, 1,275,269 tokens, 10,418 top-level items, 6,332 functions,
-606 classes, 39,973 checked calls and 71,489 checked member accesses, in about two
-seconds. One file of the 507 still fails to parse, 1,983 semantic errors are reported, and
-the backend refuses 17,141 constructs; every one of those numbers is printed by the tool
+full mirror that is 507 files, 1,288,307 tokens, 10,418 top-level items, 6,332 functions,
+606 classes, 39,973 checked calls and 71,450 checked member accesses, in about two
+seconds. One file of the 507 still fails to parse, 1,956 semantic errors are reported, and
+the backend refuses 15,745 constructs; every one of those numbers is printed by the tool
 rather than claimed here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 506 parsed, 494 type-checked and
-75 compiled to assembly with no refusal at all. The gap between 494 and 75 is where the
+76 compiled to assembly with no refusal at all. The gap between 494 and 76 is where the
 backend work is, and it is the number to watch: the parser and the checker are close to
 done on this corpus, the code generator is not.
 
