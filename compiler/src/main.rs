@@ -475,7 +475,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     for (path, src, tokens) in &sources {
         let tokens = preprocess::expand_defines_with(tokens, src, &shared);
         tokens_total += tokens.len();
-        let (program, errors) = parser::parse(&tokens, src);
+        let (program, errors) = parser::parse_with_types(&tokens, src, &classes);
         if errors.is_empty() {
             merged.items.extend(program.items);
         } else {
@@ -895,6 +895,7 @@ fn tree_context(
 ) -> (
     std::collections::HashMap<String, Vec<token::Token>>,
     ast::Program,
+    std::collections::HashSet<String>,
 ) {
     let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut classes: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -944,7 +945,7 @@ fn tree_context(
         }
     }
     let shared = select_shared(&defined, &declared, &classes);
-    (shared, prelude)
+    (shared, prelude, classes)
 }
 
 fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
@@ -959,7 +960,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // The constants the whole tree agrees on, so a file compiled on its own still
     // sees what TempleOS would have shown it. This is the same rule `project`
     // uses, and it is what turns "one file alone" into "one file in its system".
-    let (shared, prelude) = tree_context(&paths, &search);
+    let (shared, prelude, classes) = tree_context(&paths, &search);
     let (mut read, mut parsed, mut checked, mut built) = (0usize, 0usize, 0usize, 0usize);
     let mut first_parse_failure: Option<String> = None;
     let mut first_sema_failure: Option<String> = None;
@@ -976,7 +977,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             continue;
         };
         let tokens = preprocess::expand_defines_with(&tokens, &src, &shared);
-        let (program, errors) = parser::parse(&tokens, &src);
+        let (program, errors) = parser::parse_with_types(&tokens, &src, &classes);
         if !errors.is_empty() {
             first_parse_failure.get_or_insert(format!("{}: {}", path, errors[0]));
             continue;
