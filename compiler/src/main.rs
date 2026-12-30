@@ -296,6 +296,19 @@ fn is_constant_body(
     if body.len() >= 2 && body.iter().all(|t| is_text_token(t, shared, 0)) {
         return true;
     }
+    // `#define DOC_ATTR_DFT_TEXT WHITE<<4+BLACK` is a constant expression that was
+    // never wrapped in parentheses. Every name in it is a shared constant and every
+    // other token is an operator or a number, so its value is a number too.
+    if body.iter().all(|t| {
+        is_literal_token(t)
+            || shared.contains_key(&t.text)
+            || matches!(
+                t.text.as_str(),
+                "(" | ")" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
+            )
+    }) {
+        return true;
+    }
     let parenthesised = body.first().map(|t| t.kind) == Some(token::Kind::LParen)
         && body.last().map(|t| t.kind) == Some(token::Kind::RParen);
     if !parenthesised {
