@@ -182,3 +182,31 @@ fn a_field_of_a_class_name_is_its_offset() {
     assert!(a.contains("mov rax, 0"), "{}", a);
     assert!(!a.contains("call offset"), "{}", a);
 }
+
+#[test]
+fn fields_of_an_anonymous_union_share_one_offset() {
+    // `class U { union { I64 a; U8 b[8]; }; };` puts a and b at the same address.
+    // Laying them out one after another compiles and reads the wrong bytes.
+    let a = asm("class U { union { I64 a; U8 b[8]; }; };\nI64 F()\n{\n  U u;\n  u.a=258;\n  return u.b[0]+u.b[1]*256;\n}\n");
+    // A field offset would show up as `add rax, 8` and the like; both members of
+    // the union sit at zero, so no such line may appear.
+    let offsets: Vec<&str> = a
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            match t.strip_prefix("add rax, ") {
+                Some(rest) => rest.chars().all(|c| c.is_ascii_digit()),
+                None => false,
+            }
+        })
+        .collect();
+    assert!(offsets.is_empty(), "no field should need an offset: {:?}", offsets);
+}
+
+#[test]
+fn a_class_named_in_capitals_still_declares_a_variable() {
+    // `UU u;` used to read as an assembly mnemonic followed by a register, so the
+    // declaration vanished. TempleOS names classes CD, CGDT, CCPU.
+    let a = asm("class CD { I64 days; };\nI64 F()\n{\n  CD d;\n  d.days=7;\n  return d.days;\n}\n");
+    assert!(a.contains("mov qword ptr [rbp-8], 0"), "{}", a);
+}
