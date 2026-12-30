@@ -164,6 +164,20 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     for e in sema_errors.iter().take(10) {
         eprintln!("sema: {}", e);
     }
+    // The first ten errors say what broke first, not what breaks most. A grouped
+    // tally says where the work is, which is what a whole-tree run is for.
+    let mut sema_kinds: Vec<(String, usize)> = Vec::new();
+    for e in &sema_errors {
+        let text = e.message.clone();
+        match sema_kinds.iter_mut().find(|(k, _)| *k == text) {
+            Some((_, n)) => *n += 1,
+            None => sema_kinds.push((text, 1)),
+        }
+    }
+    sema_kinds.sort_by(|a, b| b.1.cmp(&a.1));
+    for (text, count) in sema_kinds.iter().take(5) {
+        println!("  {} x{}", text, count);
+    }
     let (_, codegen_errors) = codegen::compile(&merged);
     println!(
         "{} files, {} tokens, {} items: {} functions, {} classes, {} globals, {} calls, {} members, {} unresolved names",
