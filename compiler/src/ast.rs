@@ -40,6 +40,9 @@ pub struct Function {
     pub name: String,
     pub ret: Type,
     pub params: Vec<Param>,
+    /// `...` in the parameter list. The parser sees it, so it records it here
+    /// instead of leaving the checker to guess from an empty last parameter.
+    pub varargs: bool,
     pub body: Option<Stmt>,
     pub span: Span,
 }
