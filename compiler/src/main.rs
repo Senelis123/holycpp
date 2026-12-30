@@ -1,53 +1,56 @@
-//! The HolyC++ compiler, phase 1: the front end reads source and reports tokens.
+//! The HolyC++ compiler.
 //!
-//! The command line is deliberately small. `holycpp lex <file>` prints one token
-//! per line with its position, which is the shape a conformance test can diff.
-
-mod decode;
-mod lexer;
-mod token;
+//! Phase 1 is the front end: `holycpp lex <file>` prints one token per line, and
+//! `holycpp corpus <dir>` runs the lexer over a directory of real HolyC and reports
+//! how many files it reads without an error. The second command is the one that
+//! matters: it turns "the lexer works" into a number that can fall.
 
 use std::process::ExitCode;
+
+use holycpp::{decode, lexer};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("lex") => match args.get(2) {
             Some(path) => lex_file(path),
-            None => {
-                eprintln!("usage: holycpp lex <file>");
-                ExitCode::from(2)
-            }
+            None => usage(),
         },
-        Some("--version") | None => {
+        Some("corpus") => match args.get(2) {
+            Some(dir) => corpus(dir),
+            None => usage(),
+        },
+        Some("--version") => {
             println!("holycpp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Some(other) => {
-            eprintln!("unknown command {:?}; try: holycpp lex <file>", other);
-            ExitCode::from(2)
+            eprintln!("unknown command {:?}", other);
+            usage()
         }
+        None => usage(),
     }
 }
 
+fn usage() -> ExitCode {
+    eprintln!("usage: holycpp lex <file>");
+    eprintln!("       holycpp corpus <dir>");
+    ExitCode::from(2)
+}
+
+fn load(path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", path, e))?;
+    decode(path, &bytes).map(|(src, _)| src)
+}
+
 fn lex_file(path: &str) -> ExitCode {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
+    let src = match load(path) {
+        Ok(s) => s,
         Err(e) => {
-            eprintln!("{}: {}", path, e);
+            eprintln!("{}", e);
             return ExitCode::from(1);
         }
     };
-    let (src, encoding) = match decode::decode(path, &bytes) {
-        Ok(pair) => pair,
-        Err(e) => {
-            eprintln!("{}: {}", path, e);
-            return ExitCode::from(1);
-        }
-    };
-    if encoding == decode::Encoding::Cp437 {
-        eprintln!("{}: legacy source, decoded as CP437", path);
-    }
     match lexer::lex(&src) {
         Ok(tokens) => {
             for t in &tokens {
@@ -63,4 +66,69 @@ fn lex_file(path: &str) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Every HolyC source under `dir`, lexed. A file that fails prints its first error
+/// and counts against the total; the exit code is non-zero if any file failed, so
+/// this can be a test rather than a report somebody has to read.
+fn corpus(dir: &str) -> ExitCode {
+    let mut files = Vec::new();
+    if let Err(e) = collect(dir, &mut files) {
+        eprintln!("{}: {}", dir, e);
+        return ExitCode::from(1);
+    }
+    files.sort();
+    let mut ok = 0usize;
+    let mut failed = 0usize;
+    let mut tokens = 0usize;
+    for path in &files {
+        let src = match load(path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{}", e);
+                failed += 1;
+                continue;
+            }
+        };
+        match lexer::lex(&src) {
+            Ok(t) => {
+                ok += 1;
+                tokens += t.len();
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("{}: {}", path, e);
+            }
+        }
+    }
+    println!(
+        "lexed {}/{} files, {} tokens, {} failed",
+        ok,
+        files.len(),
+        tokens,
+        failed
+    );
+    if failed > 0 {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn collect(dir: &str, out: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect(path.to_str().unwrap_or_default(), out)?;
+        } else if matches!(
+            path.extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("hc") | Some("hh") | Some("hcp") | Some("hcpp")
+        ) {
+            out.push(path.to_string_lossy().into_owned());
+        }
+    }
+    Ok(())
 }
