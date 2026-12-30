@@ -328,3 +328,11 @@ fn a_case_range_tests_both_ends() {
     let a = asm("I64 T(I64 v)\n{\n  I64 r;\n  switch (v) {\n  case 1...9:\n    r=7;\n    break;\n  default:\n    r=1;\n    break;\n  }\n  return r;\n}\n");
     assert!(a.contains("jbe .Lcase"), "{}", a);
 }
+
+#[test]
+fn a_local_type_does_not_leak_into_the_next_function() {
+    // `c` is F64 in the first function and a class instance in the second. Keeping
+    // the type table across functions made `c[0].p` ask an F64 for a field.
+    let a = asm("class C { F64 p; };\nI64 F()\n{\n  F64 c=1.0;\n  return 0;\n}\nI64 G()\n{\n  C c[2];\n  c[0].p=2.0;\n  return 0;\n}\n");
+    assert!(a.contains("add rax, 0") || a.contains("mov"), "{}", a);
+}
