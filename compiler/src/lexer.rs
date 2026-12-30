@@ -154,7 +154,9 @@ impl<'a> Lexer<'a> {
     }
 
     fn next_token(&mut self, c: char, start: Pos) -> Result<Token, LexError> {
-        if c == '_' || c.is_alphabetic() {
+        // HolyC lets any byte above ASCII be part of a name, and TempleOS uses
+        // that: `\u{221e}` (infinity) and `\u{3c0}` (pi) are identifiers.
+        if c == '_' || c.is_alphabetic() || c >= '\u{80}' {
             return Ok(self.ident(start));
         }
         // `.5` is a float: TempleOS writes `Rand-.5`, which a lexer that only
@@ -181,7 +183,7 @@ impl<'a> Lexer<'a> {
     fn ident(&mut self, start: Pos) -> Token {
         let from = self.offset as usize;
         while let Some(c) = self.peek() {
-            if c == '_' || c.is_alphanumeric() {
+            if c == '_' || c.is_alphanumeric() || c >= '\u{80}' {
                 self.bump();
             } else {
                 break;
@@ -398,6 +400,9 @@ impl<'a> Lexer<'a> {
         };
         match c {
             'n' | 't' | 'r' | '0' | '\\' | '\'' | '"' | '$' | 'a' | 'b' | 'f' | 'v' => Ok(()),
+            // `\`` is the escaped backtick, the way TempleOS writes the power
+            // operator inside a literal.
+            '`' => Ok(()),
             'x' => {
                 for _ in 0..2 {
                     if !self.peek().is_some_and(|d| d.is_ascii_hexdigit()) {
@@ -478,6 +483,8 @@ impl<'a> Lexer<'a> {
             ('|', Some('=')) => Some(Kind::PipeEq),
             ('|', Some('|')) => Some(Kind::PipePipe),
             ('^', Some('=')) => Some(Kind::CaretEq),
+            // HolyC spells bitwise xor `^^`; one token, same meaning.
+            ('^', Some('^')) => Some(Kind::Caret),
             ('=', Some('=')) => Some(Kind::EqEq),
             ('=', Some('>')) => Some(Kind::FatArrow),
             ('!', Some('=')) => Some(Kind::BangEq),
@@ -753,10 +760,27 @@ mod tests {
 
     #[test]
     fn an_unknown_character_is_an_error_with_a_span() {
-        let err = lex("let x = 1 ¥ 2;").unwrap_err();
+        // A backslash that does not continue a line is the one byte left with no
+        // meaning. Bytes above ASCII are names now, so they are not errors.
+        let err = lex("let x = 1 \\ 2;").unwrap_err();
         assert_eq!(err.span.start.line, 1);
         assert!(err.message.contains("unexpected character"));
         assert_eq!(err.to_string().split(':').next().unwrap(), "1");
+    }
+
+    #[test]
+    fn a_byte_above_ascii_is_part_of_a_name() {
+        // TempleOS writes the infinity constant and pi as identifiers.
+        let tokens = lex("F64 d=∞; F64 h=π/2;").unwrap();
+        assert!(tokens.iter().any(|t| t.text == "∞"));
+        assert!(tokens.iter().any(|t| t.text == "π"));
+    }
+
+    #[test]
+    fn a_doubled_caret_is_one_xor_token() {
+        let tokens = lex("a^^b").unwrap();
+        assert_eq!(tokens[1].kind, Kind::Caret);
+        assert_eq!(tokens.len(), 4);
     }
 
     #[test]
