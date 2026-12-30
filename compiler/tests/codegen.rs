@@ -254,3 +254,11 @@ fn a_function_pointer_call_goes_through_the_register() {
     assert!(a.contains("call r11"), "{}", a);
     assert!(!a.contains("call fp"), "{}", a);
 }
+
+#[test]
+fn a_prefix_increment_produces_the_new_value() {
+    // `++x` steps the operand and its value is the stepped one, unlike `x++`.
+    let a = asm("I64 Main()\n{\n  I64 a=5,b;\n  b=++a;\n  return a+b;\n}\n");
+    assert!(a.contains("add rax, 1"), "{}", a);
+    assert!(a.contains("mov [rcx], rax"), "{}", a);
+}
