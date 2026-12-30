@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use holycpp::{ast, decode, lexer, parser};
+use holycpp::{ast, decode, lexer, parser, sema};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -22,6 +22,10 @@ fn main() -> ExitCode {
         },
         Some("parse") => match args.get(2) {
             Some(path) => parse_file(path),
+            None => usage(),
+        },
+        Some("check") => match args.get(2) {
+            Some(path) => check_file(path),
             None => usage(),
         },
         Some("--version") => {
@@ -40,6 +44,7 @@ fn usage() -> ExitCode {
     eprintln!("usage: holycpp lex <file>");
     eprintln!("       holycpp corpus <dir>");
     eprintln!("       holycpp parse <file>");
+    eprintln!("       holycpp check <file>");
     ExitCode::from(2)
 }
 
@@ -70,6 +75,50 @@ fn lex_file(path: &str) -> ExitCode {
             eprintln!("{}: {}", path, e);
             ExitCode::from(1)
         }
+    }
+}
+
+/// One file, parsed and checked. The counts say how much of the file the checker
+/// could actually see: a call it could not resolve is not a pass, it is a name from
+/// a header this compiler has not read yet.
+fn check_file(path: &str) -> ExitCode {
+    let src = match load(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let tokens = match lexer::lex(&src) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{}: {}", path, e);
+            return ExitCode::from(1);
+        }
+    };
+    let (program, parse_errors) = parser::parse(&tokens, &src);
+    for e in parse_errors.iter().take(20) {
+        eprintln!("{}: {}", path, e);
+    }
+    let (stats, errors) = sema::check(&program);
+    for e in errors.iter().take(20) {
+        eprintln!("{}: {}", path, e);
+    }
+    println!(
+        "{}: {} functions, {} classes, {} globals, {} calls checked, {} members checked, {} unresolved names, {} errors",
+        path,
+        stats.functions,
+        stats.classes,
+        stats.globals,
+        stats.calls_checked,
+        stats.members_checked,
+        stats.unresolved_names,
+        errors.len()
+    );
+    if errors.is_empty() && parse_errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }
 
@@ -181,6 +230,13 @@ fn corpus(dir: &str) -> ExitCode {
     let mut parse_failed = 0usize;
     let mut items = 0usize;
     let mut statements = 0usize;
+    let mut checked = 0usize;
+    let mut check_failed = 0usize;
+    let mut functions = 0usize;
+    let mut classes = 0usize;
+    let mut calls = 0usize;
+    let mut members = 0usize;
+    let mut unresolved = 0usize;
     for path in &files {
         let src = match load(path) {
             Ok(s) => s,
@@ -200,6 +256,18 @@ fn corpus(dir: &str) -> ExitCode {
                 statements += counts.statements;
                 if errors.is_empty() {
                     parsed += 1;
+                    let (stats, sema_errors) = sema::check(&program);
+                    functions += stats.functions;
+                    classes += stats.classes;
+                    calls += stats.calls_checked;
+                    members += stats.members_checked;
+                    unresolved += stats.unresolved_names;
+                    if sema_errors.is_empty() {
+                        checked += 1;
+                    } else {
+                        check_failed += 1;
+                        eprintln!("{}: {}", path, sema_errors[0]);
+                    }
                 } else {
                     parse_failed += 1;
                     eprintln!("{}: {}", path, errors[0]);
@@ -226,7 +294,18 @@ fn corpus(dir: &str) -> ExitCode {
         statements,
         parse_failed
     );
-    if failed > 0 || parse_failed > 0 {
+    println!(
+        "checked {}/{} files, {} functions, {} classes, {} calls, {} members, {} unresolved names, {} failed",
+        checked,
+        files.len(),
+        functions,
+        classes,
+        calls,
+        members,
+        unresolved,
+        check_failed
+    );
+    if failed > 0 || parse_failed > 0 || check_failed > 0 {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
