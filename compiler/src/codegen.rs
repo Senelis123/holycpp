@@ -59,6 +59,13 @@ pub struct Codegen {
     sizes: std::collections::HashMap<String, i64>,
     /// The class each class extends, so a field lookup can walk up.
     parents: std::collections::HashMap<String, Option<String>>,
+    /// Types of globals declared elsewhere in the tree. A file compiled on its own
+    /// can read `gr.dc2` even though `gr` belongs to another file; these are
+    /// lookups only, and the file emits no storage for them.
+    prelude_globals: std::collections::HashMap<String, Type>,
+    /// Return types of functions declared elsewhere in the tree, for the same
+    /// reason.
+    prelude_returns: std::collections::HashMap<String, Type>,
 }
 
 impl Default for Codegen {
@@ -86,6 +93,8 @@ impl Codegen {
             layouts: std::collections::HashMap::new(),
             sizes: std::collections::HashMap::new(),
             parents: std::collections::HashMap::new(),
+            prelude_globals: std::collections::HashMap::new(),
+            prelude_returns: std::collections::HashMap::new(),
         }
     }
 
@@ -131,7 +140,34 @@ impl Codegen {
     }
 
     /// Compile a whole program to assembler text.
-    pub fn compile(mut self, program: &Program) -> (String, Vec<CodegenError>) {
+    /// Compile a program that stands alone.
+    pub fn compile(self, program: &Program) -> (String, Vec<CodegenError>) {
+        self.compile_with(program, &Program { items: Vec::new() })
+    }
+
+    /// Compile a program in the context of the rest of its tree: the classes,
+    /// globals and signatures of `prelude` are known, and `program`'s own
+    /// definitions win. This is what a HolyC file expects, because TempleOS
+    /// compiles one namespace and most files include nothing.
+    pub fn compile_with(
+        mut self,
+        program: &Program,
+        prelude: &Program,
+    ) -> (String, Vec<CodegenError>) {
+        if !prelude.items.is_empty() {
+            self.lay_out_classes(prelude);
+            for item in &prelude.items {
+                match item {
+                    Item::Decl(d) => {
+                        self.prelude_globals.insert(d.name.clone(), d.ty.clone());
+                    }
+                    Item::Function(f) => {
+                        self.prelude_returns.insert(f.name.clone(), f.ret.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
         self.functions = program
             .items
             .iter()
@@ -141,8 +177,29 @@ impl Codegen {
             })
             .collect();
 
-        // A class that extends another needs its parent laid out first, and the
-        // file order does not always give that, so lay out in passes.
+        self.lay_out_classes(program);
+
+        // A whole program is compiled from one AST, so the globals and the
+        // signatures are known before the first function is emitted. Without them
+        // `gr.dc2->body` has no type to read a field from.
+        for item in &program.items {
+            match item {
+                Item::Decl(d) => {
+                    self.globals.insert(d.name.clone(), d.ty.clone());
+                }
+                Item::Function(f) => {
+                    self.returns.insert(f.name.clone(), f.ret.clone());
+                }
+                _ => {}
+            }
+        }
+        self.emit(program)
+    }
+
+    /// Lay out every class in a program, parents first. A class that extends
+    /// another needs its parent's size, and the file order does not always give
+    /// that, so this goes in passes.
+    fn lay_out_classes(&mut self, program: &Program) {
         let classes: Vec<&ClassDef> = program
             .items
             .iter()
@@ -178,22 +235,10 @@ impl Codegen {
             }
             pending = deferred;
         }
+    }
 
-        // A whole program is compiled from one AST, so the globals and the
-        // signatures are known before the first function is emitted. Without them
-        // `gr.dc2->body` has no type to read a field from.
-        for item in &program.items {
-            match item {
-                Item::Decl(d) => {
-                    self.globals.insert(d.name.clone(), d.ty.clone());
-                }
-                Item::Function(f) => {
-                    self.returns.insert(f.name.clone(), f.ret.clone());
-                }
-                _ => {}
-            }
-        }
-
+    /// Write the assembler for a program whose types are already known.
+    fn emit(mut self, program: &Program) -> (String, Vec<CodegenError>) {
         let mut text = String::new();
         text.push_str(".intel_syntax noprefix\n.text\n");
         for item in &program.items {
@@ -376,6 +421,7 @@ impl Codegen {
                 .types
                 .get(name)
                 .or_else(|| self.globals.get(name))
+                .or_else(|| self.prelude_globals.get(name))
                 .cloned()
                 // TempleOS keeps the current task and CPU behind segment bases:
                 // the FS base points at the CTask and the GS base at the CCPU.
@@ -463,7 +509,11 @@ impl Codegen {
             Expr::Comma(list) => list.last().and_then(|e| self.expr_type(e)),
             Expr::Bool(_) => Some(Type::named("Bool", Span::default())),
             Expr::Call { callee, .. } => match &**callee {
-                Expr::Ident(name) => self.returns.get(name).cloned(),
+                Expr::Ident(name) => self
+                    .returns
+                    .get(name)
+                    .or_else(|| self.prelude_returns.get(name))
+                    .cloned(),
                 _ => None,
             },
             Expr::Binary { op, lhs, rhs } => match op {
