@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use holycpp::{ast, codegen, decode, lexer, parser, sema};
+use holycpp::{ast, codegen, decode, lexer, parser, preprocess, sema};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -25,11 +25,11 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("check") => match args.get(2) {
-            Some(path) => check_file(path),
+            Some(path) => check_file(path, &include_dirs(&args)),
             None => usage(),
         },
         Some("build") => match args.get(2) {
-            Some(path) => build_file(path),
+            Some(path) => build_file(path, &include_dirs(&args)),
             None => usage(),
         },
         Some("--version") => {
@@ -51,6 +51,33 @@ fn usage() -> ExitCode {
     eprintln!("       holycpp check <file>");
     eprintln!("       holycpp build <file>   # prints x86-64 assembler on stdout");
     ExitCode::from(2)
+}
+
+/// The source of a file with its `#include`s spliced in, and the includes that could
+/// not be found. Missing includes are reported to stderr: a header that quietly
+/// disappears is how a compiler ends up "supporting" a file it cannot see.
+fn load_expanded(path: &str, search: &[std::path::PathBuf]) -> Result<String, String> {
+    let expansion = preprocess::expand(std::path::Path::new(path), search);
+    for m in &expansion.missing {
+        eprintln!("{}:{}: include not found: {}", path, m.line, m.path);
+    }
+    Ok(expansion.source)
+}
+
+fn include_dirs(args: &[String]) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    let mut i = 2;
+    while i < args.len() {
+        if args[i] == "--include" {
+            if let Some(dir) = args.get(i + 1) {
+                dirs.push(std::path::PathBuf::from(dir));
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    dirs
 }
 
 fn load(path: &str) -> Result<String, String> {
@@ -86,8 +113,8 @@ fn lex_file(path: &str) -> ExitCode {
 /// One file, compiled to assembler on stdout. Warnings about constructs the backend
 /// does not support go to stderr, and the exit code is non-zero if there were any:
 /// the output is then incomplete, and saying so is the point.
-fn build_file(path: &str) -> ExitCode {
-    let src = match load(path) {
+fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
+    let src = match load_expanded(path, search) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{}", e);
@@ -123,8 +150,8 @@ fn build_file(path: &str) -> ExitCode {
 /// One file, parsed and checked. The counts say how much of the file the checker
 /// could actually see: a call it could not resolve is not a pass, it is a name from
 /// a header this compiler has not read yet.
-fn check_file(path: &str) -> ExitCode {
-    let src = match load(path) {
+fn check_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
+    let src = match load_expanded(path, search) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{}", e);
@@ -282,8 +309,9 @@ fn corpus(dir: &str) -> ExitCode {
     let mut compiled = 0usize;
     let mut backend_refused = 0usize;
     let mut backend_errors = 0usize;
+    let search = vec![std::path::PathBuf::from(dir)];
     for path in &files {
-        let src = match load(path) {
+        let src = match load_expanded(path, &search) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("{}", e);
