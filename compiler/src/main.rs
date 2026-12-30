@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use holycpp::{ast, codegen, decode, lexer, parser, preprocess, sema};
+use holycpp::{ast, codegen, decode, lexer, parser, preprocess, sema, token};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -92,6 +92,102 @@ fn include_dirs(args: &[String]) -> Vec<std::path::PathBuf> {
     dirs
 }
 
+/// Every name the program declares: functions, variables, parameters, classes,
+/// fields, enums and typedefs. A macro whose name is declared somewhere is not a
+/// constant for the whole tree, and sharing it would rewrite that declaration.
+fn collect_declared(program: &ast::Program, out: &mut std::collections::HashSet<String>) {
+    for item in &program.items {
+        match item {
+            ast::Item::Function(f) => {
+                out.insert(f.name.clone());
+                for p in &f.params {
+                    if !p.name.is_empty() {
+                        out.insert(p.name.clone());
+                    }
+                }
+                // A local named like a constant in another file would have its
+                // declaration rewritten, so locals count as declared names too.
+                if let Some(body) = &f.body {
+                    collect_locals(body, out);
+                }
+            }
+            ast::Item::Decl(d) => {
+                out.insert(d.name.clone());
+            }
+            ast::Item::Class(c) => {
+                out.insert(c.name.clone());
+                for field in &c.fields {
+                    out.insert(field.name.clone());
+                }
+            }
+            ast::Item::Enum(e) => {
+                if let Some(name) = &e.name {
+                    out.insert(name.clone());
+                }
+                for v in &e.variants {
+                    out.insert(v.clone());
+                }
+            }
+            ast::Item::Typedef { name, .. } => {
+                out.insert(name.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Every name a statement declares, including inside nested blocks and loops.
+fn collect_locals(stmt: &ast::Stmt, out: &mut std::collections::HashSet<String>) {
+    match stmt {
+        ast::Stmt::Block(items) => {
+            for item in items {
+                collect_locals(item, out);
+            }
+        }
+        ast::Stmt::Decl(d) => {
+            out.insert(d.name.clone());
+        }
+        ast::Stmt::If {
+            then, otherwise, ..
+        } => {
+            collect_locals(then, out);
+            if let Some(otherwise) = otherwise {
+                collect_locals(otherwise, out);
+            }
+        }
+        ast::Stmt::While { body, .. }
+        | ast::Stmt::DoWhile { body, .. }
+        | ast::Stmt::Switch { body, .. } => collect_locals(body, out),
+        ast::Stmt::For { init, body, .. } => {
+            if let Some(init) = init {
+                collect_locals(init, out);
+            }
+            collect_locals(body, out);
+        }
+        ast::Stmt::Label(_, inner) => collect_locals(inner, out),
+        _ => {}
+    }
+}
+
+/// Whether a name looks like a constant rather than an identifier: capitals,
+/// digits and underscores, or letters outside ASCII such as `π`.
+fn is_constant_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|c| {
+            !c.is_ascii_lowercase() && (c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii())
+        })
+}
+
+/// A token a constant can be made of: a number, a character or a string, or the
+/// sign in front of a number. Anything else is code, and code stays in its file.
+fn is_literal_token(token: &token::Token) -> bool {
+    matches!(
+        token.kind,
+        token::Kind::Int | token::Kind::Float | token::Kind::Char | token::Kind::Str
+    ) || token.text == "-"
+        || token.text == "+"
+}
+
 fn load(path: &str) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", path, e))?;
     decode(path, &bytes).map(|(src, _)| src)
@@ -146,6 +242,12 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // macro and once for the macro-shaped names only; both broke about fifty files,
     // because a name that is a macro in one file is a variable in another. A file
     // that wants another file's constants has to include it.
+    // Two passes. The first reads, lexes and parses each file on its own, which is
+    // how the tree says what every file declares and what constants it defines.
+    let mut sources: Vec<(String, String, Vec<token::Token>)> = Vec::new();
+    let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut defined: std::collections::HashMap<String, Option<Vec<token::Token>>> =
+        std::collections::HashMap::new();
     for path in &files {
         let src = match load_expanded(path, &search) {
             Ok(s) => s,
@@ -155,21 +257,105 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
                 continue;
             }
         };
-        match lexer::lex(&src) {
-            Ok(tokens) => {
-                let tokens = preprocess::expand_defines(&tokens, &src);
-                tokens_total += tokens.len();
-                let (program, errors) = parser::parse(&tokens, &src);
-                if errors.is_empty() {
-                    merged.items.extend(program.items);
-                } else {
-                    failed += 1;
-                    eprintln!("{}: {}", path, errors[0]);
-                }
-            }
+        let tokens = match lexer::lex(&src) {
+            Ok(t) => t,
             Err(e) => {
                 failed += 1;
                 eprintln!("{}: {}", path, e);
+                continue;
+            }
+        };
+        let own = preprocess::expand_defines(&tokens, &src);
+        let (program, errors) = parser::parse(&own, &src);
+        if errors.is_empty() {
+            collect_declared(&program, &mut declared);
+        }
+        for (name, body) in preprocess::defines_in(&tokens, &src) {
+            let text: Vec<String> = body.iter().map(|t| t.text.clone()).collect();
+            match defined.get(&name) {
+                None => {
+                    defined.insert(name, Some(body));
+                }
+                Some(Some(previous)) => {
+                    let previous: Vec<String> = previous.iter().map(|t| t.text.clone()).collect();
+                    if previous != text {
+                        // Two files disagree about the name, so it is not one
+                        // constant for the tree and stays where it was defined.
+                        defined.insert(name, None);
+                    }
+                }
+                Some(None) => {}
+            }
+        }
+        sources.push((path.clone(), src, tokens));
+    }
+
+    // A constant from anywhere in the tree is visible everywhere, which is how
+    // TempleOS builds: one namespace, and most files carry no `#include` because
+    // they expect the rest of the system to be present. The rule stays narrow on
+    // purpose. A name is shared only when every file that defines it agrees, no
+    // file declares it as anything, and its body is a literal. Sharing every macro
+    // broke about fifty files twice, and this is the shape that survived: what is
+    // shared is a number, not code.
+    let mut shared: std::collections::HashMap<String, Vec<token::Token>> =
+        std::collections::HashMap::new();
+    for (name, body) in &defined {
+        if declared.contains(name) {
+            continue;
+        }
+        let Some(body) = body else { continue };
+        // TempleOS spells a constant in capitals (RT_I64, MDF_REG, SCF_SHIFT) or
+        // with a Greek letter (π). A mixed-case name is far more likely to be an
+        // identifier somewhere in the tree, and rewriting one turns a declaration
+        // into nonsense, so those stay in their file.
+        if !is_constant_name(name) {
+            continue;
+        }
+        if !body.is_empty() && body.iter().all(is_literal_token) {
+            shared.insert(name.clone(), body.clone());
+        }
+    }
+
+    for (path, src, tokens) in &sources {
+        let tokens = preprocess::expand_defines_with(tokens, src, &shared);
+        tokens_total += tokens.len();
+        let (program, errors) = parser::parse(&tokens, src);
+        if errors.is_empty() {
+            merged.items.extend(program.items);
+        } else {
+            failed += 1;
+            eprintln!("{}: {}", path, errors[0]);
+            // A file that parsed on its own but not with the tree's constants says
+            // one shared name is not a constant here. Find it by leaving names out
+            // one at a time, which is what this hook is for.
+            if std::env::var("HOLYC_DEBUG_TOKENS").is_ok() {
+                let line = errors[0].span.start.line;
+                let at = tokens
+                    .iter()
+                    .position(|t| t.span.start.line == line)
+                    .unwrap_or(0);
+                let start = at.saturating_sub(25);
+                let window: Vec<String> = tokens[start..(at + 10).min(tokens.len())]
+                    .iter()
+                    .map(|t| t.text.clone())
+                    .collect();
+                eprintln!("tokens around {}: {}", line, window.join(" "));
+            }
+            if std::env::var("HOLYC_DEBUG_SHARED").is_ok() {
+                let mut names: Vec<&String> = shared.keys().collect();
+                names.sort();
+                for name in names {
+                    // One name at a time: a name that breaks the file on its own
+                    // is the one to keep local.
+                    let mut only = std::collections::HashMap::new();
+                    if let Some(body) = shared.get(name) {
+                        only.insert(name.clone(), body.clone());
+                    }
+                    let trial = preprocess::expand_defines_with(&tokens, src, &only);
+                    if !parser::parse(&trial, src).1.is_empty() {
+                        eprintln!("shared constant {} breaks this file", name);
+                    }
+                }
             }
         }
     }
