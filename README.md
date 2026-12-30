@@ -60,6 +60,11 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
+Pointed at the whole TempleOS mirror (`--include mirror/TempleOSCD`), the same 99 files
+yield 152,425 tokens instead of 136,584 and 702 functions instead of 649, and the compiled
+count falls from 12 to 10 because the headers bring in code the backend does not handle
+yet. That is the honest direction: including more of the program exposes more of the gap.
+
 The backend's own score is measured, not claimed: `holycpp corpus corpus/files` reports
 how many files it accepts whole, and today that is 12 of 99, with the 87 refusals counted
 along with the constructs they asked for (11,594 of them). That count went up when
@@ -69,7 +74,9 @@ remaining backend work.
 
 `#include` is expanded before the lexer: a quoted path is resolved against the file's own
 directory and then the search path (`--include DIR`, where `::/` is the mirror root), and
-a header that cannot be found is reported with its line instead of disappearing. That
+a header that cannot be found is reported with its line instead of disappearing, and a
+name written without an extension is tried as `.HC` and `.HH`, which is how TempleOS
+writes `#include "SpriteEd"`. That
 matters because a TempleOS file is a fragment: without its headers, a compiler sees names
 it has no way to resolve, and the honest answer is to say so.
 
