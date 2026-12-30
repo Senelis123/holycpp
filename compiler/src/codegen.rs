@@ -275,13 +275,55 @@ impl Codegen {
                 fields = inherited;
             }
         }
-        for field in &class.fields {
-            let size = size_of(&field.ty);
+        // In a union every field starts at the same place, and the union is as big
+        // as its largest member. Laying a union out like a class would put every
+        // field but the first at the wrong offset, which is silent wrong code.
+        let base = offset;
+        let mut widest = 0i64;
+        // Fields that came from an anonymous union all sit at one offset.
+        let mut group_base: Option<i64> = None;
+        let mut group_end = 0usize;
+        let mut group_widest = 0i64;
+        for (index, field) in class.fields.iter().enumerate() {
+            let in_group = class
+                .union_groups
+                .iter()
+                .find(|(start, end)| index >= *start && index < *end)
+                .copied();
+            if let Some((start, end)) = in_group {
+                if index == start {
+                    offset = ((offset + 7) / 8) * 8;
+                    group_base = Some(offset);
+                    group_end = end;
+                    group_widest = 0;
+                }
+            }
+            let size = if field.ty.pointers == 0 {
+                self.class_size(&field.ty.base)
+                    .unwrap_or_else(|| size_of(&field.ty))
+            } else {
+                size_of(&field.ty)
+            };
             let a = size.clamp(1, 8);
-            offset = ((offset + a - 1) / a) * a;
-            fields.push((field.name.clone(), offset, field.ty.clone()));
-            offset += size;
+            if let Some(gb) = group_base {
+                fields.push((field.name.clone(), gb, field.ty.clone()));
+                group_widest = group_widest.max(size);
+                if index + 1 == group_end {
+                    offset = gb + group_widest;
+                    group_base = None;
+                }
+            } else if class.is_union {
+                fields.push((field.name.clone(), base, field.ty.clone()));
+                widest = widest.max(size);
+            } else {
+                offset = ((offset + a - 1) / a) * a;
+                fields.push((field.name.clone(), offset, field.ty.clone()));
+                offset += size;
+            }
             align = align.max(a);
+        }
+        if class.is_union {
+            offset = base + widest;
         }
         let total = ((offset + align - 1) / align) * align;
         if !class.name.is_empty() {
