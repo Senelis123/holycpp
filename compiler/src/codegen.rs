@@ -732,6 +732,13 @@ impl Codegen {
                     self.stmt(s);
                 }
             }
+            // HolyC lets an assembly instruction stand on its own as a statement:
+            // `PUSHFD` / `CLI` / `POPFD` around a critical section, with no `asm`
+            // block and no semicolon. These are the ones that need no operand.
+            Stmt::Expr(Expr::Ident(name)) if crate::token::bare_instruction(name).is_some() => {
+                let instruction = crate::token::bare_instruction(name).unwrap_or(name);
+                let _ = writeln!(self.out, "  {}", instruction);
+            }
             Stmt::Expr(e) => {
                 self.expr(e);
             }
