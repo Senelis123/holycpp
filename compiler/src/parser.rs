@@ -1233,7 +1233,12 @@ impl<'a> Parser<'a> {
                     while self.at(Kind::DotDot) || self.at(Kind::Dot) || self.at(Kind::DotDotEq) {
                         self.bump();
                     }
-                    let _ = self.parse_assign();
+                    let end = self.parse_assign();
+                    self.expect(Kind::Colon, ":");
+                    return match end {
+                        Some(end) => Some(Stmt::CaseRange(value, end)),
+                        None => Some(Stmt::Case(value)),
+                    };
                 }
                 self.expect(Kind::Colon, ":");
                 Some(Stmt::Case(value))
