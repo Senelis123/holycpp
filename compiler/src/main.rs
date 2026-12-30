@@ -130,6 +130,18 @@ fn collect_declared(program: &ast::Program, out: &mut std::collections::HashSet<
     }
 }
 
+/// The names of every class and union the tree defines, which a constant's body may
+/// mention in `sizeof(Class)` or `offset(Class.field)`.
+fn collect_classes(program: &ast::Program, out: &mut std::collections::HashSet<String>) {
+    for item in &program.items {
+        if let ast::Item::Class(c) = item {
+            if !c.name.is_empty() {
+                out.insert(c.name.clone());
+            }
+        }
+    }
+}
+
 /// `DefinePrint("NAME", ...)` makes NAME mean something in the file that calls it,
 /// at run time. TempleOS uses it for the constants a file sets up for itself, and a
 /// name defined that way belongs to its file: sharing a `#define` of the same name
@@ -196,6 +208,7 @@ fn collect_locals(stmt: &ast::Stmt, out: &mut std::collections::HashSet<String>)
 fn select_shared(
     defined: &std::collections::HashMap<String, Option<Vec<token::Token>>>,
     declared: &std::collections::HashSet<String>,
+    classes: &std::collections::HashSet<String>,
 ) -> std::collections::HashMap<String, Vec<token::Token>> {
     let mut shared: std::collections::HashMap<String, Vec<token::Token>> =
         std::collections::HashMap::new();
@@ -231,12 +244,30 @@ fn select_shared(
             if shared.contains_key(*name) {
                 continue;
             }
-            if is_constant_body(body, &shared) {
+            if is_constant_body(body, &shared, classes) {
                 shared.insert((*name).clone(), (*body).clone());
             }
         }
         if shared.len() == before {
             break;
+        }
+    }
+    if !watch.is_empty() {
+        eprintln!(
+            "constant {}: shared={} candidates={}",
+            watch,
+            shared.contains_key(&watch),
+            candidates.len()
+        );
+        if let Some((_, body)) = candidates.iter().find(|(n, _)| **n == watch) {
+            eprintln!(
+                "constant {}: body tokens {:?} constant_body={}",
+                watch,
+                body.iter()
+                    .map(|t| (t.kind, t.text.clone()))
+                    .collect::<Vec<_>>(),
+                is_constant_body(body, &shared, classes)
+            );
         }
     }
     shared
@@ -247,8 +278,14 @@ fn select_shared(
 fn is_constant_body(
     body: &[token::Token],
     shared: &std::collections::HashMap<String, Vec<token::Token>>,
+    classes: &std::collections::HashSet<String>,
 ) -> bool {
     if body.iter().all(is_literal_token) {
+        return true;
+    }
+    // `#define DOC_DFT I32_MIN` is an alias: the body is one name that is already
+    // a constant for the tree.
+    if body.len() == 1 && shared.contains_key(&body[0].text) {
         return true;
     }
     let parenthesised = body.first().map(|t| t.kind) == Some(token::Kind::LParen)
@@ -259,6 +296,12 @@ fn is_constant_body(
     body.iter().all(|t| {
         is_literal_token(t)
             || shared.contains_key(&t.text)
+            // `#define CDIR_SIZE (sizeof(CDirEntry)-offset(CDirEntry.start))` is a
+            // compile-time expression: the backend evaluates sizeof and offset of a
+            // laid-out class itself, so a class name in the body is not a free name.
+            || classes.contains(&t.text)
+            || t.text == "sizeof"
+            || t.text == "offset"
             // A builtin type name is allowed because HolyC writes a bit pattern as
             // a cast: `#define π (0x400921FB54442D18(F64))` is the double nearest to
             // pi, spelled as its bits. That body has no free name in it.
@@ -358,6 +401,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // how the tree says what every file declares and what constants it defines.
     let mut sources: Vec<(String, String, Vec<token::Token>)> = Vec::new();
     let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut classes: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut defined: std::collections::HashMap<String, Option<Vec<token::Token>>> =
         std::collections::HashMap::new();
     for path in &files {
@@ -381,6 +425,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         let (program, errors) = parser::parse(&own, &src);
         if errors.is_empty() {
             collect_declared(&program, &mut declared);
+            collect_classes(&program, &mut classes);
         }
         defineprint_names(&tokens, &mut declared);
         for (name, body) in preprocess::defines_in(&tokens, &src) {
@@ -410,7 +455,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // file declares it as anything, and its body is a literal. Sharing every macro
     // broke about fifty files twice, and this is the shape that survived: what is
     // shared is a number, not code.
-    let shared = select_shared(&defined, &declared);
+    let shared = select_shared(&defined, &declared, &classes);
 
     for (path, src, tokens) in &sources {
         let tokens = preprocess::expand_defines_with(tokens, src, &shared);
@@ -837,6 +882,7 @@ fn tree_context(
     ast::Program,
 ) {
     let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut classes: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut defined: std::collections::HashMap<String, Option<Vec<token::Token>>> =
         std::collections::HashMap::new();
     let mut prelude = ast::Program { items: Vec::new() };
@@ -851,6 +897,7 @@ fn tree_context(
         let (program, errors) = parser::parse(&own, &src);
         if errors.is_empty() {
             collect_declared(&program, &mut declared);
+            collect_classes(&program, &mut classes);
             defineprint_names(&tokens, &mut declared);
             // The rest of the tree is what this file is allowed to know about: its
             // classes, its globals and its signatures.
@@ -881,7 +928,7 @@ fn tree_context(
             }
         }
     }
-    let shared = select_shared(&defined, &declared);
+    let shared = select_shared(&defined, &declared, &classes);
     (shared, prelude)
 }
 
