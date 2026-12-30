@@ -10,7 +10,10 @@
 //! include is reported and left out rather than silently skipped, because a name
 //! that vanishes without a word is the worst kind of compiler bug.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+use crate::token::{Kind, Token};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Include {
@@ -169,4 +172,149 @@ fn expand_file(
         out.push('\n');
     }
     out
+}
+
+/// Whether a backslash ends the line that starts at `from`, so the directive
+/// continues onto the next one. Same rule the parser uses for `#define`.
+fn continues(src: &str, from: u32, to: u32) -> bool {
+    let (from, to) = (from as usize, to as usize);
+    if to <= from || to > src.len() {
+        return false;
+    }
+    let between = &src[from..to];
+    let Some(last_break) = between.rfind('\n') else {
+        return false;
+    };
+    between[..last_break].trim_end_matches('\r').ends_with('\\')
+}
+
+/// Object-like `#define` macros, expanded in the token stream.
+///
+/// TempleOS leans on these for constants: `#define RT_I64 0x1234`. Without
+/// expansion every one of those names is an unknown identifier, which is what the
+/// backend reported thousands of times. Function-like macros are left alone: they
+/// need argument substitution, which is a bigger pass and not written yet.
+pub fn expand_defines(tokens: &[Token], src: &str) -> Vec<Token> {
+    expand_defines_with(tokens, src, &HashMap::new())
+}
+
+/// Every object-like `#define` in a file, for a caller that wants to share them.
+///
+/// TempleOS is one namespace compiled as one program, so a constant defined in a
+/// kernel header is visible to a demo file that never includes it.
+pub fn defines_in(tokens: &[Token], src: &str) -> HashMap<String, Vec<Token>> {
+    let mut defs = HashMap::new();
+    collect(tokens, src, &mut defs);
+    defs
+}
+
+/// The same expansion, with macros from elsewhere in the program available.
+pub fn expand_defines_with(
+    tokens: &[Token],
+    src: &str,
+    shared: &HashMap<String, Vec<Token>>,
+) -> Vec<Token> {
+    let mut own = HashMap::new();
+    let mut skipped = vec![false; tokens.len()];
+    collect_into(tokens, src, &mut own, &mut skipped);
+    let mut defs: HashMap<String, Vec<Token>> = shared.clone();
+    for (name, body) in own {
+        defs.insert(name, body);
+    }
+    if defs.is_empty() {
+        return tokens.to_vec();
+    }
+    let mut out = Vec::with_capacity(tokens.len());
+    for (index, token) in tokens.iter().enumerate() {
+        if skipped[index] {
+            continue;
+        }
+        if token.kind == Kind::Ident {
+            if let Some(body) = defs.get(&token.text) {
+                substitute(body, &defs, 0, &mut out, token);
+                continue;
+            }
+        }
+        out.push(token.clone());
+    }
+    out
+}
+
+fn collect(tokens: &[Token], src: &str, defs: &mut HashMap<String, Vec<Token>>) {
+    let mut skipped = vec![false; tokens.len()];
+    collect_into(tokens, src, defs, &mut skipped);
+}
+
+fn collect_into(
+    tokens: &[Token],
+    src: &str,
+    defs: &mut HashMap<String, Vec<Token>>,
+    skipped: &mut [bool],
+) {
+    let mut i = 0;
+    while i + 2 < tokens.len() {
+        if tokens[i].kind == Kind::Hash
+            && tokens[i + 1].kind == Kind::Ident
+            && tokens[i + 1].text == "define"
+            && tokens[i + 2].kind == Kind::Ident
+        {
+            let name = tokens[i + 2].text.clone();
+            let mut k = i + 3;
+            // `#define F(x) ...` has its `(` right after the name, on the same line.
+            let function_like = tokens
+                .get(k)
+                .map(|t| t.kind == Kind::LParen && t.span.start.line == tokens[i + 2].span.end.line)
+                .unwrap_or(false);
+            let mut body = Vec::new();
+            let mut last_end = tokens[i + 2].span.end.offset;
+            let mut line = tokens[i + 2].span.start.line;
+            while k < tokens.len() {
+                let t = &tokens[k];
+                let same_line = t.span.start.line == line;
+                if !same_line && !continues(src, last_end, t.span.start.offset) {
+                    break;
+                }
+                last_end = t.span.end.offset;
+                line = t.span.start.line;
+                body.push(t.clone());
+                k += 1;
+            }
+            for slot in skipped.iter_mut().take(k).skip(i) {
+                *slot = true;
+            }
+            if !function_like && !body.is_empty() {
+                defs.insert(name, body);
+            }
+            i = k;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// Replace one use of a macro with its body, and expand what that body names. The
+/// depth limit stops `#define A B` / `#define B A` from looping forever.
+fn substitute(
+    body: &[Token],
+    defs: &HashMap<String, Vec<Token>>,
+    depth: usize,
+    out: &mut Vec<Token>,
+    at: &Token,
+) {
+    if depth > 16 {
+        return;
+    }
+    for token in body {
+        if token.kind == Kind::Ident {
+            if let Some(inner) = defs.get(&token.text) {
+                substitute(inner, defs, depth + 1, out, at);
+                continue;
+            }
+        }
+        // Keep the position of the use, so a diagnostic points at the code the
+        // person wrote rather than at the definition.
+        let mut copy = token.clone();
+        copy.span = at.span;
+        out.push(copy);
+    }
 }
