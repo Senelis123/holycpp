@@ -4,8 +4,9 @@ A modern HolyC. The language of TempleOS stays the base; the compiler and the
 toolchain are new, and the target is the software where memory and tick time decide
 everything: Minecraft servers, clients, mods and launchers.
 
-**Status: phase 0.** There is no compiler yet. What exists is the measurement harness
-that every later claim about speed has to pass through.
+**Status: phase 1.** The compiler front end runs: source decoding, tokens, lexer, and a
+conformance command that reads the TempleOS corpus. The measurement harness that every
+later claim about speed has to pass through is in place and measured against C and Go.
 
 ## Why a new compiler and not a new language
 
@@ -34,6 +35,13 @@ byte, because some `.HC` files carry binary sprite data after the code. With tho
 three rules, 25 of 25 randomly chosen files from the TempleOS mirror lex with zero
 errors.
 
+`corpus/` is the honesty check made runnable. `manifest.json` pins 25 files from the
+TempleOS source mirror at one commit with a SHA-256 each, `fetch.py` downloads them and
+refuses a file whose hash changed, and five small ASCII files are committed directly so
+the test runs with no network. `holycpp corpus corpus/files` prints one summary line;
+today it reads `lexed 25/25 files, 36636 tokens, 0 failed`. The corpus is public domain,
+which is why it can live here at all.
+
 `bench/harness.py` is the measurement harness. Five programs with golden outputs,
 three workflows each (cold build, warm rebuild after a one-line edit, timed runs),
 peak RSS per child, medians, JSON receipts. A second mode generates a compile-time
@@ -48,9 +56,22 @@ commit of the published `anomalyco/blood-benchmarks` suite, so the comparison is
 against a rival's own benchmark rather than one chosen to flatter us, and this
 repository redistributes no third-party source.
 
+## Written in Rust now, HolyC++ later
+
+The compiler is Rust today and that is deliberate: the first job is to be correct and
+fast against the C and Go baselines, and Rust gets there with a mature toolchain and no
+new language to debug at the same time. The end state is a HolyC++ compiler written in
+HolyC++, compiling itself, the way TempleOS compiled itself with its own compiler. That
+step comes after the language is stable enough to express its own front end: the lexer
+and parser are the first pieces to move, and each move is a milestone with a passing
+conformance run, not a rewrite. Nothing in the design blocks it; the front end is
+already split into a library (`compiler/src/lib.rs`) so the same code can be driven from
+either side.
+
 ## Running it
 
 ```sh
+cd compiler && cargo test && cargo run -- corpus ../corpus/files
 cd bench
 python3 harness.py                        # every installed language arm
 python3 harness.py --arms c --workloads sieve
