@@ -920,6 +920,7 @@ fn tree_context(
     search: &[std::path::PathBuf],
 ) -> (
     std::collections::HashMap<String, Vec<token::Token>>,
+    std::collections::HashMap<String, std::collections::HashMap<String, Vec<token::Token>>>,
     std::collections::HashMap<String, ast::Program>,
     std::collections::HashSet<String>,
 ) {
@@ -932,11 +933,21 @@ fn tree_context(
     // in the corpus itself; a value that cannot be folded stays absent.
     let mut constants: std::collections::HashMap<String, consteval::Value> =
         std::collections::HashMap::new();
+    // Every definition of a macro, with the directory it came from. When two files
+    // disagree about a name it is not one constant for the tree, but it can still
+    // be a constant for the code written beside it: `PREC_TERM` is 0x04 in
+    // Compiler/CompilerA.HH and 1 in Demo/Lectures/MiniCompiler.HC.
+    let mut defined_dirs: std::collections::HashMap<String, Vec<(String, Vec<token::Token>)>> =
+        std::collections::HashMap::new();
     let mut tree_items: Vec<(String, ast::Item)> = Vec::new();
     for path in paths {
         let Ok(src) = load_expanded(path, search) else {
             continue;
         };
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let Ok(tokens) = lexer::lex(&src) else {
             continue;
         };
@@ -949,10 +960,6 @@ fn tree_context(
             consteval::collect_in_items(&program.items, &mut constants);
             // The rest of the tree is what this file is allowed to know about: its
             // classes, its globals and its signatures.
-            let dir = std::path::Path::new(path)
-                .parent()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
             tree_items.extend(program.items.iter().filter_map(|item| {
                 let kept = match item {
                     ast::Item::Class(_) | ast::Item::Decl(_) => Some(item.clone()),
@@ -966,6 +973,10 @@ fn tree_context(
             }));
         }
         for (name, body) in preprocess::defines_in(&tokens, &src) {
+            defined_dirs
+                .entry(name.clone())
+                .or_default()
+                .push((dir.clone(), body.clone()));
             let text: Vec<String> = body.iter().map(|t| t.text.clone()).collect();
             match defined.get(&name) {
                 None => {
@@ -982,6 +993,52 @@ fn tree_context(
         }
     }
     let shared = select_shared(&defined, &declared, &classes);
+
+    // A name the files disagree about is still a constant for the code beside the
+    // definition it should use, so each directory gets its own map: the agreed
+    // constants plus the nearest local definition of each disputed name.
+    let mut shared_by_dir: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, Vec<token::Token>>,
+    > = std::collections::HashMap::new();
+    {
+        let mut dirs: Vec<&String> = defined_dirs
+            .values()
+            .flat_map(|defs| defs.iter().map(|(dir, _)| dir))
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        for dir in dirs {
+            let mut map = shared.clone();
+            for (name, defs) in &defined_dirs {
+                if shared.contains_key(name) || declared.contains(name) {
+                    continue;
+                }
+                let mut best: Option<(u8, &Vec<token::Token>)> = None;
+                for (d, body) in defs {
+                    let rank = if d == dir {
+                        2
+                    } else if dir.starts_with(&format!("{}/", d)) {
+                        1
+                    } else {
+                        0
+                    };
+                    if rank == 0 {
+                        continue;
+                    }
+                    if best.map(|(r, _)| rank > r).unwrap_or(true) {
+                        best = Some((rank, body));
+                    }
+                }
+                if let Some((_, body)) = best {
+                    if is_constant_body(body, &shared, &classes) {
+                        map.insert(name.clone(), body.clone());
+                    }
+                }
+            }
+            shared_by_dir.insert(dir.clone(), map);
+        }
+    }
 
     // A second pass with the tree's constants pasted in, so `DefinePrint` calls can
     // be folded: their expressions are written in terms of shared constants like
@@ -1076,7 +1133,7 @@ fn tree_context(
             eprintln!("  {} = {}", name, v.v);
         }
     }
-    (shared, preludes, classes)
+    (shared, shared_by_dir, preludes, classes)
 }
 
 fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
@@ -1091,7 +1148,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // The constants the whole tree agrees on, so a file compiled on its own still
     // sees what TempleOS would have shown it. This is the same rule `project`
     // uses, and it is what turns "one file alone" into "one file in its system".
-    let (shared, preludes, classes) = tree_context(&paths, &search);
+    let (shared, shared_by_dir, preludes, classes) = tree_context(&paths, &search);
     let (mut read, mut parsed, mut checked, mut built) = (0usize, 0usize, 0usize, 0usize);
     let mut first_parse_failure: Option<String> = None;
     let mut first_sema_failure: Option<String> = None;
@@ -1107,7 +1164,12 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         let Ok(tokens) = lexer::lex(&src) else {
             continue;
         };
-        let tokens = preprocess::expand_defines_with(&tokens, &src, &shared);
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let map = shared_by_dir.get(&dir).unwrap_or(&shared);
+        let tokens = preprocess::expand_defines_with(&tokens, &src, map);
         let (program, errors) = parser::parse_with_types(&tokens, &src, &classes);
         if !errors.is_empty() {
             first_parse_failure.get_or_insert(format!("{}: {}", path, errors[0]));
