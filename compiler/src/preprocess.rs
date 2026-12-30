@@ -245,7 +245,18 @@ pub fn expand_defines_with(
         let near_string = matches!(out.last().map(|t: &Token| t.kind), Some(Kind::Str))
             || tokens.get(index + 1).map(|t| t.kind) == Some(Kind::Str);
         let from_elsewhere = shared.contains_key(&token.text) && !own.contains_key(&token.text);
-        if token.kind == Kind::Ident && !after_member && !(near_string && from_elsewhere) {
+        // A constant whose whole body is one string literal is text, so pasting it
+        // next to a literal joins two pieces of text: `ST_WARN_ST "Not Text File"`
+        // is how TempleOS writes a warning. The rule above exists because a number
+        // in that position is not text; a string is.
+        let body_is_text = shared
+            .get(&token.text)
+            .map(|body| body.len() == 1 && body[0].kind == Kind::Str)
+            .unwrap_or(false);
+        if token.kind == Kind::Ident
+            && !after_member
+            && (!(near_string && from_elsewhere) || body_is_text)
+        {
             if let Some(body) = defs.get(&token.text) {
                 substitute(body, &defs, &own, 0, &mut out, token);
                 continue;
