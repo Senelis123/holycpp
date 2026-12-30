@@ -1264,6 +1264,14 @@ impl Codegen {
                             let _ = writeln!(self.out, "  {} al\n  movzx rax, al", set);
                             return;
                         }
+                        // `x % y` on floats is a remainder: x - trunc(x/y)*y. TempleOS
+                        // writes `π%(2*π)` and means it, so this is real arithmetic
+                        // and not the bit pattern.
+                        BinOp::Rem => {
+                            self.out.push_str(
+                                "  movapd xmm2, xmm0\n  divsd xmm2, xmm1\n  cvttsd2si rax, xmm2\n  cvtsi2sd xmm2, rax\n  mulsd xmm2, xmm1\n  subsd xmm0, xmm2\n",
+                            );
+                        }
                         // A shift or a bit operation on a value typed F64 works on
                         // its 64-bit pattern, which is what TempleOS means when it
                         // shifts a colour or a flag it declared as F64 by accident.
