@@ -463,6 +463,12 @@ impl Codegen {
             }
             Expr::Index { base, .. } => {
                 let t = self.expr_type(base)?;
+                // An array of pointers keeps its pointer level when indexed:
+                // `CMeshEdVertex *t[3]` has elements of type `CMeshEdVertex *`, not
+                // of type `CMeshEdVertex`. Dropping it made `t[0]->field` fail.
+                if t.array.is_some() {
+                    return Some(Type { array: None, ..t });
+                }
                 if t.pointers > 0 {
                     Some(Type {
                         pointers: t.pointers - 1,
