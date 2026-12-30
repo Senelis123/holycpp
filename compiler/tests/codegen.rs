@@ -345,3 +345,11 @@ fn a_label_before_a_case_is_still_a_case() {
     assert!(a.contains(".Luser_again:"), "{}", a);
     assert!(a.contains(".Lcase"), "{}", a);
 }
+
+#[test]
+fn a_float_remainder_is_real_arithmetic() {
+    // `π%(2*π)` is a remainder, not a bit operation: x - trunc(x/y)*y.
+    let a = asm("I64 Main()\n{\n  F64 a=7.5,b=2.0;\n  return a%b;\n}\n");
+    assert!(a.contains("cvttsd2si"), "{}", a);
+    assert!(a.contains("divsd"), "{}", a);
+}
