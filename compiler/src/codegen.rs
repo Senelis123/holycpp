@@ -354,16 +354,12 @@ impl Codegen {
                     ..base_type.clone()
                 };
                 let size = size_of(&elem);
-                let through_pointer = base_type.pointers > 0;
-                if through_pointer {
+                if base_type.pointers > 0 {
                     self.expr(base);
-                    self.out.push_str("  push rax\n");
-                } else {
-                    if !self.lvalue_addr(base) {
-                        return false;
-                    }
-                    self.out.push_str("  push rax\n");
+                } else if !self.lvalue_addr(base) {
+                    return false;
                 }
+                self.out.push_str("  push rax\n");
                 self.expr(index);
                 let _ = writeln!(self.out, "  mov rcx, {}", size);
                 self.out
@@ -381,10 +377,8 @@ impl Codegen {
         self.locals.clear();
         self.next_slot = 0;
         self.current = f.name.clone();
+        self.breaks.clear();
 
-        // The body is generated first, into its own buffer, because the frame size is
-        // only known once every local has a slot. Patching the prologue afterwards
-        // would mean editing text that may already be wrong.
         let outer = std::mem::take(&mut self.out);
         const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
         for (i, param) in f.params.iter().enumerate() {
@@ -414,8 +408,6 @@ impl Codegen {
             let _ = writeln!(text, "  sub rsp, {}", frame);
         }
         text.push_str(&body_text);
-        // A function that falls off the end returns zero rather than whatever was
-        // left in rax, which would make a wrong program look like a working one.
         let _ = writeln!(text, ".Lret_{}:", f.name);
         text.push_str("  leave\n  ret\n");
         text
@@ -432,7 +424,6 @@ impl Codegen {
                 self.expr(e);
             }
             Stmt::Decl(d) => {
-                // A class local needs the whole struct on the frame, not one word.
                 let size = if d.ty.pointers == 0 {
                     self.class_size(&d.ty.base)
                         .unwrap_or_else(|| size_of(&d.ty))
@@ -454,8 +445,6 @@ impl Codegen {
                 } else {
                     self.out.push_str("  mov rax, 0\n");
                 }
-                // A return leaves through the current function's label; the name is
-                // taken from the function being compiled.
                 let name = self.current.clone();
                 let _ = writeln!(self.out, "  jmp .Lret_{}", name);
             }
@@ -488,7 +477,6 @@ impl Codegen {
                 let _ = writeln!(self.out, "  jmp .Lwhile{}", n);
                 let _ = writeln!(self.out, ".Lend{}:", n);
             }
-            // `for` lowers to the same shape as `while`, which is what it is.
             Stmt::For {
                 init,
                 cond,
@@ -514,9 +502,6 @@ impl Codegen {
                 let _ = writeln!(self.out, "  jmp .Lfor{}", n);
                 let _ = writeln!(self.out, ".Lend{}:", n);
             }
-            // `switch` is a chain of compares against one value kept in a frame slot,
-            // because a case value can be any constant expression and evaluating it
-            // would clobber the register the value is in.
             Stmt::Switch { scrutinee, body } => {
                 let end = self.next_label();
                 let slot = self.slot_sized(&format!(".switch{}", end), 8);
@@ -609,16 +594,9 @@ impl Codegen {
             Expr::Char(v) => {
                 let _ = writeln!(self.out, "  mov rax, {}", v);
             }
-            // A float lives in rax as its bit pattern; the arithmetic moves it into
-            // the vector registers and back. That keeps one expression model instead
-            // of two, at the cost of a move per operation, which is fine for a first
-            // backend and is written down here rather than discovered later.
             Expr::Float(v) => {
                 let _ = writeln!(self.out, "  movabs rax, {}", v.to_bits());
             }
-            // A cast only converts between a float and an integer in this subset;
-            // anything else is the same value with a different name, and that is what
-            // HolyC's C-style casts mean for the types handled here.
             Expr::Cast { ty, expr: inner } => {
                 self.expr(inner);
                 let from_float = self
@@ -649,9 +627,6 @@ impl Codegen {
                 }
             }
             Expr::Str(value) => {
-                // A string is an address. It is emitted once into .rodata and the
-                // expression is a load of that address, which is what HolyC's U8 *
-                // means.
                 let label = if let Some(i) = self.strings.iter().position(|s| s == value) {
                     i
                 } else {
@@ -660,46 +635,32 @@ impl Codegen {
                 };
                 let _ = writeln!(self.out, "  lea rax, [rip+.Lstr{}]", label);
             }
-            Expr::Null => {
+            Expr::Null | Expr::Missing => {
                 self.out.push_str("  xor rax, rax\n");
             }
             Expr::SizeofType(ty) => {
                 let _ = writeln!(self.out, "  mov rax, {}", size_of(ty));
             }
-            Expr::Index { base, index } => {
-                // `a[i]` on a local array or a pointer local. The element size comes
-                // from the declared type, because guessing it would be a silent
-                // miscompile.
-                let Expr::Ident(name) = &**base else {
-                    self.error(Span::default(), "only a local can be indexed yet");
-                    return;
-                };
-                let Some(ty) = self.types.get(name).cloned() else {
-                    self.error(Span::default(), format!("unknown name {}", name));
-                    return;
-                };
-                let elem = Type {
-                    pointers: 0,
-                    array: None,
-                    ..ty.clone()
-                };
-                let size = size_of(&elem);
-                let off = self.local(name).unwrap_or(0);
-                let through_pointer = ty.pointers > 0;
-                self.expr(index);
-                let _ = writeln!(self.out, "  mov rcx, {}", size);
-                self.out.push_str("  imul rax, rcx\n");
-                if through_pointer {
-                    let _ = writeln!(self.out, "  mov rcx, [rbp{}]", off);
-                } else {
-                    let _ = writeln!(self.out, "  lea rcx, [rbp{}]", off);
+            Expr::SizeofExpr(inner) => match self.expr_type(inner) {
+                Some(ty) => {
+                    let size = self.class_size(&ty.base).unwrap_or_else(|| size_of(&ty));
+                    let _ = writeln!(self.out, "  mov rax, {}", size);
                 }
-                self.out.push_str("  add rax, rcx\n");
-                // A U8 load is one byte; everything else in this subset is 8.
-                if size == 1 {
-                    self.out.push_str("  movzx rax, byte ptr [rax]\n");
-                } else {
-                    self.out.push_str("  mov rax, [rax]\n");
+                None => self.error(
+                    Span::default(),
+                    "sizeof of this expression needs a type the backend cannot resolve yet",
+                ),
+            },
+            Expr::Index { .. } => {
+                let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
+                if self.lvalue_addr(expr) {
+                    if size == 1 {
+                        self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                    } else if size == 4 {
+                        self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                    } else {
+                        self.out.push_str("  mov rax, [rax]\n");
+                    }
                 }
             }
             Expr::Ident(name) => {
