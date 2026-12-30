@@ -91,7 +91,7 @@ never pasted next to a string literal, where it would stop being text, and never
 dot, where it names a field rather than a macro. On the full mirror that is 507 files,
 1,295,182 tokens, 10,418 top-level items, 6,332 functions, 606 classes, 39,973 checked
 calls and 71,450 checked member accesses, in about two seconds. One file of the 507 still
-fails to parse, 1,956 semantic errors are reported, and the backend refuses 3,416
+fails to parse, 1,956 semantic errors are reported, and the backend refuses 3,318
 constructs; every one of those numbers is printed by the tool rather than claimed here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
