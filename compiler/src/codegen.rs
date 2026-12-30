@@ -1037,6 +1037,17 @@ impl Codegen {
                     let size = self.class_size(&ty.base).unwrap_or_else(|| size_of(&ty));
                     let _ = writeln!(self.out, "  mov rax, {}", size);
                 }
+                // `sizeof(CD3I32)` names a type, not a value: the class is laid out
+                // even though there is nothing to take the type of.
+                None if matches!(&**inner, Expr::Ident(name) if self.class_size(name).is_some()) => {
+                    let size = self
+                        .class_size(match &**inner {
+                            Expr::Ident(name) => name,
+                            _ => unreachable!(),
+                        })
+                        .unwrap_or(0);
+                    let _ = writeln!(self.out, "  mov rax, {}", size);
+                }
                 None => self.error(
                     Span::default(),
                     format!(
@@ -1194,9 +1205,26 @@ impl Codegen {
                             let _ = writeln!(self.out, "  {} al\n  movzx rax, al", set);
                             return;
                         }
+                        // `f && g` is a truth test, not a bit operation: each side
+                        // is compared with zero and the two answers combine.
+                        BinOp::And | BinOp::Or => {
+                            let op_instruction = if matches!(op, BinOp::And) {
+                                "and"
+                            } else {
+                                "or"
+                            };
+                            self.out.push_str(
+                                "  xorpd xmm2, xmm2\n  ucomisd xmm0, xmm2\n  setne al\n  movzx rax, al\n  push rax\n",
+                            );
+                            self.out
+                                .push_str("  ucomisd xmm1, xmm2\n  setne al\n  movzx rax, al\n");
+                            self.out.push_str("  pop rcx\n");
+                            let _ = writeln!(self.out, "  {} rax, rcx", op_instruction);
+                            return;
+                        }
                         _ => self.error(
                             Span::default(),
-                            "this operator is not supported for floats yet",
+                            format!("the float operator {:?} is not supported yet", op),
                         ),
                     }
                     self.out.push_str("  movq rax, xmm0\n");
