@@ -61,6 +61,15 @@ fn a_while_loop_branches_back() {
 }
 
 #[test]
+fn a_struct_field_is_an_offset_from_the_base() {
+    // Layout: x at 0, y at 8, so `p->y` is a load eight bytes past the pointer.
+    let a =
+        asm("class CPoint\n{\n  I64 x;\n  I64 y;\n};\nI64 F(CPoint *p)\n{\n  return p->y;\n}\n");
+    assert!(a.contains("add rax, 8"), "{}", a);
+    assert!(a.contains("mov rax, [rax]"), "{}", a);
+}
+
+#[test]
 fn an_unsupported_statement_is_refused_not_guessed() {
     let (_, errors) = compile(&program(
         "I64 F(I64 x)\n{\n  switch (x) {\n    case 1: return 1;\n  }\n  return 0;\n}\n",
