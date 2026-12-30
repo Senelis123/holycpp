@@ -233,7 +233,6 @@ pub fn keyword(text: &str) -> Option<Kind> {
         "try" => Kind::KwTry,
         "catch" => Kind::KwCatch,
         "sizeof" => Kind::KwSizeof,
-        "let" => Kind::KwLet,
         "mut" => Kind::KwMut,
         "in" => Kind::KwIn,
         "typedef" => Kind::KwTypedef,
