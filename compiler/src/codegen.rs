@@ -854,20 +854,39 @@ impl Codegen {
                 let mut default_label: Option<usize> = None;
                 for s in list {
                     match s {
-                        Stmt::Case(_) => labels.push(self.next_label()),
+                        Stmt::Case(_) | Stmt::CaseRange(_, _) => labels.push(self.next_label()),
                         Stmt::Default => default_label = Some(self.next_label()),
                         _ => {}
                     }
                 }
                 let mut next = 0usize;
                 for s in list {
-                    if let Stmt::Case(value) = s {
-                        let label = labels[next];
-                        next += 1;
-                        self.expr(value);
-                        let _ = writeln!(self.out, "  mov rcx, [rbp{}]", slot);
-                        self.out.push_str("  cmp rcx, rax\n");
-                        let _ = writeln!(self.out, "  je .Lcase{}", label);
+                    match s {
+                        Stmt::Case(value) => {
+                            let label = labels[next];
+                            next += 1;
+                            self.expr(value);
+                            let _ = writeln!(self.out, "  mov rcx, [rbp{}]", slot);
+                            self.out.push_str("  cmp rcx, rax\n");
+                            let _ = writeln!(self.out, "  je .Lcase{}", label);
+                        }
+                        // `case 1...5:` is one arm for a whole range. Subtracting
+                        // the low end and comparing unsigned against the width tests
+                        // both ends in two instructions.
+                        Stmt::CaseRange(low, high) => {
+                            let label = labels[next];
+                            next += 1;
+                            self.expr(low);
+                            self.out.push_str("  push rax\n");
+                            self.expr(high);
+                            self.out.push_str("  mov r9, rax\n  pop r8\n");
+                            let _ = writeln!(self.out, "  mov rcx, [rbp{}]", slot);
+                            self.out
+                                .push_str("  mov rdx, rcx\n  sub rdx, r8\n  sub r9, r8\n");
+                            self.out.push_str("  cmp rdx, r9\n");
+                            let _ = writeln!(self.out, "  jbe .Lcase{}", label);
+                        }
+                        _ => {}
                     }
                 }
                 let _ = writeln!(
@@ -884,7 +903,7 @@ impl Codegen {
                 let mut next = 0usize;
                 for s in list {
                     match s {
-                        Stmt::Case(_) => {
+                        Stmt::Case(_) | Stmt::CaseRange(_, _) => {
                             let _ = writeln!(self.out, ".Lcase{}:", labels[next]);
                             next += 1;
                         }
@@ -1546,6 +1565,7 @@ fn kind_name(stmt: &Stmt) -> &'static str {
         Stmt::DoWhile { .. } => "do/while",
         Stmt::Switch { .. } => "switch",
         Stmt::Case(_) => "case",
+        Stmt::CaseRange(_, _) => "a case range",
         Stmt::Default => "default",
         Stmt::Goto(_) => "goto",
         Stmt::Label(_, _) => "a label",
