@@ -84,20 +84,21 @@ it has no way to resolve, and the honest answer is to say so.
 built: its source is one namespace compiled together, and most files carry no `#include`
 at all because they expect everything else to be present. A constant defined anywhere in
 the tree is visible everywhere, the way `#define RT_I64 10` in a kernel header reaches a
-compiler file that never includes it; only names that are literal constants, spelled in
-capitals, defined the same way everywhere and declared nowhere are shared, and a shared
-name is never expanded next to a string literal, where it would stop being text. On the
-full mirror that is 507 files, 1,288,307 tokens, 10,418 top-level items, 6,332 functions,
-606 classes, 39,973 checked calls and 71,450 checked member accesses, in about two
-seconds. One file of the 507 still fails to parse, 1,956 semantic errors are reported, and
-the backend refuses 15,745 constructs; every one of those numbers is printed by the tool
-rather than claimed here.
+compiler file that never includes it. A name is shared only when every file that defines
+it agrees, no file declares it as anything of its own, and its body is a literal or a
+parenthesised expression of literals and other shared constants; a shared name is also
+never pasted next to a string literal, where it would stop being text, and never after a
+dot, where it names a field rather than a macro. On the full mirror that is 507 files,
+1,292,027 tokens, 10,418 top-level items, 6,332 functions, 606 classes, 39,973 checked
+calls and 71,450 checked member accesses, in about two seconds. One file of the 507 still
+fails to parse, 1,956 semantic errors are reported, and the backend refuses 13,174
+constructs; every one of those numbers is printed by the tool rather than claimed here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 506 parsed, 494 type-checked and
-76 compiled to assembly with no refusal at all. The gap between 494 and 76 is where the
+90 compiled to assembly with no refusal at all. The gap between 494 and 90 is where the
 backend work is, and it is the number to watch: the parser and the checker are close to
 done on this corpus, the code generator is not.
 
