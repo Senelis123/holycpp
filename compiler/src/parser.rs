@@ -307,11 +307,22 @@ impl<'a> Parser<'a> {
                 continue;
             }
             // A class may hold an anonymous union: `union { U8 *addr; I64 val; };`
+            // Its fields belong to the class, which is the whole point of an
+            // anonymous member, so they are merged rather than dropped.
             if self.at(Kind::KwClass) || self.at(Kind::KwUnion) || self.at(Kind::KwEnum) {
                 if self.at(Kind::KwEnum) {
                     self.parse_enum_item();
                 } else {
-                    self.parse_class_item();
+                    let named = self.peek_at(1) != Kind::LBrace;
+                    match self.parse_class_item() {
+                        Item::Class(nested) => {
+                            if !named {
+                                fields.extend(nested.fields);
+                            }
+                        }
+                        Item::Decl(d) => fields.push(d),
+                        _ => {}
+                    }
                 }
                 continue;
             }
@@ -585,7 +596,7 @@ impl<'a> Parser<'a> {
                 name = self.bump().text;
             }
             if self.at(Kind::LParen) {
-                let params = self.parse_params();
+                let (params, varargs) = self.parse_params();
                 let body = if self.at(Kind::LBrace) {
                     self.parse_block()
                 } else {
@@ -596,6 +607,7 @@ impl<'a> Parser<'a> {
                     name,
                     ret: ty.clone(),
                     params,
+                    varargs,
                     body,
                     span,
                 }));
@@ -701,13 +713,14 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_params(&mut self) -> Vec<Param> {
+    fn parse_params(&mut self) -> (Vec<Param>, bool) {
         let mut params = Vec::new();
+        let mut varargs = false;
         if !self.eat(Kind::LParen) {
-            return params;
+            return (params, varargs);
         }
         if self.eat(Kind::RParen) {
-            return params;
+            return (params, varargs);
         }
         loop {
             if self.at(Kind::RParen) || self.at(Kind::Eof) {
@@ -719,6 +732,7 @@ impl<'a> Parser<'a> {
                 while self.at(Kind::DotDot) || self.at(Kind::Dot) {
                     self.bump();
                 }
+                varargs = true;
                 break;
             }
             match self.parse_type() {
@@ -789,7 +803,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(Kind::RParen, ")");
-        params
+        (params, varargs)
     }
 
     // ---- statements ----------------------------------------------------
