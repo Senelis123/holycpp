@@ -275,6 +275,7 @@ fn select_shared(
 
 /// Whether a macro body can be pasted anywhere: a literal, or a parenthesised
 /// expression built only from literals, operators and constants already shared.
+
 fn is_constant_body(
     body: &[token::Token],
     shared: &std::collections::HashMap<String, Vec<token::Token>>,
@@ -515,6 +516,30 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
                 }
             }
         }
+    }
+
+    // `DefinePrint("DCOS",...)` creates a constant at compile time; in a whole-tree
+    // build the value belongs to the program, so it is folded here once and added
+    // as a global with a literal initializer.
+    let mut project_constants: std::collections::HashMap<String, consteval::Value> =
+        std::collections::HashMap::new();
+    consteval::collect_in_items(&merged.items, &mut project_constants);
+    for (name, value) in &project_constants {
+        merged.items.push(ast::Item::Decl(ast::VarDecl {
+            name: name.clone(),
+            ty: ast::Type {
+                base: if value.integer { "I64" } else { "F64" }.to_string(),
+                pointers: 0,
+                array: None,
+                span: token::Span::default(),
+            },
+            init: Some(if value.integer {
+                ast::Expr::Int(value.v as i64)
+            } else {
+                ast::Expr::Float(value.v)
+            }),
+            span: token::Span::default(),
+        }));
     }
 
     let (stats, sema_errors) = sema::check(&merged);
