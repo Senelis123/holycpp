@@ -1166,6 +1166,15 @@ impl<'a> Parser<'a> {
                 self.eat(Kind::Semicolon);
                 Some(Stmt::Expr(Expr::Ident(token.text)))
             }
+            // `lock { ... }` runs a block with interrupts off. It is a statement
+            // modifier, so it can be the body of an `if`: `if (inhibit) lock {...}
+            // else ...`. Reading `lock` as an expression left the block and the
+            // `else` behind, and that is the last file in the corpus that did not
+            // parse.
+            Kind::Ident if self.peek_token().text == "lock" && self.peek_at(1) == Kind::LBrace => {
+                self.bump();
+                self.parse_block()
+            }
             Kind::LBrace => self.parse_block(),
             Kind::Semicolon => {
                 self.bump();
