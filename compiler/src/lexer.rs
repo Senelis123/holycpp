@@ -606,11 +606,14 @@ mod tests {
     }
 
     #[test]
-    fn new_keywords_are_keywords() {
+    fn contextual_keywords_lex_as_names() {
+        // The decision that old TempleOS code compiles unchanged: `match`, `throw`
+        // and `const` are ordinary names here, and only the parser decides when one
+        // of them starts a construct.
         assert_eq!(
             kinds("match x { 1 => 2, _ => 3 }"),
             vec![
-                Kind::KwMatch,
+                Kind::Ident,
                 Kind::Ident,
                 Kind::LBrace,
                 Kind::Int,
@@ -624,8 +627,29 @@ mod tests {
                 Kind::Eof
             ]
         );
-        assert_eq!(kinds("continue;")[0], Kind::KwContinue);
-        assert_eq!(kinds("unsafe")[0], Kind::KwUnsafe);
+        assert_eq!(
+            kinds("I64 match=1;"),
+            vec![
+                Kind::KwI64,
+                Kind::Ident,
+                Kind::Assign,
+                Kind::Int,
+                Kind::Semicolon,
+                Kind::Eof
+            ]
+        );
+        assert_eq!(
+            kinds("s.const=10000;"),
+            vec![
+                Kind::Ident,
+                Kind::Dot,
+                Kind::Ident,
+                Kind::Assign,
+                Kind::Int,
+                Kind::Semicolon,
+                Kind::Eof
+            ]
+        );
     }
 
     #[test]
