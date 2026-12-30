@@ -1073,6 +1073,13 @@ impl Codegen {
                 } else if let Some(segment) = segment_register(name) {
                     // `Fs` is the task the CPU is running, `Gs` its core state.
                     let _ = writeln!(self.out, "  mov rax, qword ptr {}:[0]", segment);
+                } else if self.functions.iter().any(|f| f == name)
+                    || self.returns.contains_key(name)
+                    || self.prelude_returns.contains_key(name)
+                {
+                    // A function's name in a value position is its address, which is
+                    // how HolyC fills a callback: `draw_it=DrawIt;` needs no `&`.
+                    let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
                 } else if let Some(ty) = self
                     .globals
                     .get(name)
