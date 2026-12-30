@@ -225,3 +225,13 @@ fn a_class_that_declares_its_instance_keeps_the_class() {
     assert!(a.contains("add rax, 8"), "{}", a);
     assert!(a.contains(".zero 16"), "{}", a);
 }
+
+#[test]
+fn a_comma_expression_runs_each_part_and_keeps_the_last() {
+    // `(a=3,a+4)` assigns then adds: the value is the last expression, and the
+    // assignment still happens. Refusing it cost 269 constructs in TempleOS.
+    let a = asm("I64 F()\n{\n  I64 a;\n  return (a=3,a+4);\n}\n");
+    assert!(a.contains("mov rax, 3"), "{}", a);
+    assert!(a.contains("mov rax, 4"), "{}", a);
+    assert!(a.contains("add rax, rcx"), "{}", a);
+}
