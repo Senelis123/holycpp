@@ -133,6 +133,10 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut merged = ast::Program { items: Vec::new() };
     let mut failed = 0usize;
     let mut tokens_total = 0usize;
+    // Macros stay inside the file that defines them, which is what the language
+    // does: `#include` copies text, so a constant reaches another file only through
+    // an include. Sharing them across the whole tree was tried and broke 50 files,
+    // because a name that is a macro in one file is a variable in another.
     for path in &files {
         let src = match load_expanded(path, &search) {
             Ok(s) => s,
@@ -144,6 +148,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         };
         match lexer::lex(&src) {
             Ok(tokens) => {
+                let tokens = preprocess::expand_defines(&tokens, &src);
                 tokens_total += tokens.len();
                 let (program, errors) = parser::parse(&tokens, &src);
                 if errors.is_empty() {
@@ -228,7 +233,7 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
         }
     };
     let tokens = match lexer::lex(&src) {
-        Ok(t) => t,
+        Ok(t) => preprocess::expand_defines(&t, &src),
         Err(e) => {
             eprintln!("{}: {}", path, e);
             return ExitCode::from(1);
@@ -265,7 +270,7 @@ fn check_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
         }
     };
     let tokens = match lexer::lex(&src) {
-        Ok(t) => t,
+        Ok(t) => preprocess::expand_defines(&t, &src),
         Err(e) => {
             eprintln!("{}: {}", path, e);
             return ExitCode::from(1);
@@ -309,7 +314,7 @@ fn parse_file(path: &str) -> ExitCode {
         }
     };
     let tokens = match lexer::lex(&src) {
-        Ok(t) => t,
+        Ok(t) => preprocess::expand_defines(&t, &src),
         Err(e) => {
             eprintln!("{}: {}", path, e);
             return ExitCode::from(1);
