@@ -249,11 +249,35 @@ fn is_constant_body(
     body.iter().all(|t| {
         is_literal_token(t)
             || shared.contains_key(&t.text)
+            // A builtin type name is allowed because HolyC writes a bit pattern as
+            // a cast: `#define π (0x400921FB54442D18(F64))` is the double nearest to
+            // pi, spelled as its bits. That body has no free name in it.
+            || is_builtin_type_token(t)
             || matches!(
                 t.text.as_str(),
                 "(" | ")" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
             )
     })
+}
+
+/// Whether a token is one of the types the language starts with.
+fn is_builtin_type_token(token: &token::Token) -> bool {
+    matches!(
+        token.kind,
+        token::Kind::KwI0
+            | token::Kind::KwI8
+            | token::Kind::KwI16
+            | token::Kind::KwI32
+            | token::Kind::KwI64
+            | token::Kind::KwU0
+            | token::Kind::KwU8
+            | token::Kind::KwU16
+            | token::Kind::KwU32
+            | token::Kind::KwU64
+            | token::Kind::KwF32
+            | token::Kind::KwF64
+            | token::Kind::KwBool
+    )
 }
 
 /// A token a constant can be made of: a number, a character or a string, or the
