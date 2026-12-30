@@ -647,6 +647,9 @@ impl Codegen {
             }
             Expr::Index { base, index } => {
                 let Some(base_type) = self.expr_type(base) else {
+                    if std::env::var("HOLYC_DEBUG_MEMBERS").is_ok() {
+                        eprintln!("index miss: base={:?}", base);
+                    }
                     self.error(
                         Span::default(),
                         "this index needs a type the backend cannot resolve yet",
