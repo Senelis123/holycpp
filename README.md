@@ -21,6 +21,19 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 ## What is here
 
+`compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
+source decoding, the token set and the lexer, with 21 unit tests. `holycpp lex <file>`
+prints one token per line with its position, which is the shape a conformance test
+can diff.
+
+Three things the TempleOS corpus taught the lexer, none of which a guess would have
+found: TempleOS source is CP437, not UTF-8, so `.HC`/`.HH` fall back to CP437 while
+`.HCP`/`.HCPP` must be UTF-8; a backslash before a newline continues the line, which is
+how `#help_index` directives are written; and a legacy file ends at its first NUL
+byte, because some `.HC` files carry binary sprite data after the code. With those
+three rules, 25 of 25 randomly chosen files from the TempleOS mirror lex with zero
+errors.
+
 `bench/harness.py` is the measurement harness. Five programs with golden outputs,
 three workflows each (cold build, warm rebuild after a one-line edit, timed runs),
 peak RSS per child, medians, JSON receipts. A second mode generates a compile-time
