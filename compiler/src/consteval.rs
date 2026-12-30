@@ -116,6 +116,24 @@ pub fn eval(expr: &Expr, known: &HashMap<String, Value>) -> Option<Value> {
                 ("ToI64", 1) => Some(Value::int(x.trunc())),
                 ("ToF64", 1) => Some(Value::float(x)),
                 ("Pow", 2) => Some(Value::float(x.powf(values[1].v))),
+                // The bit scans TempleOS uses to turn a block size into a shift
+                // count: `#define FAT32_ENTRIES_BITS Bsf(FAT32_ENTRIES_PER_BLK)`.
+                ("Bsf", 1) => {
+                    let n = x as i64;
+                    if n == 0 {
+                        None
+                    } else {
+                        Some(Value::int(n.trailing_zeros() as f64))
+                    }
+                }
+                ("Bsr", 1) => {
+                    let n = x as i64;
+                    if n <= 0 {
+                        None
+                    } else {
+                        Some(Value::int((63 - n.leading_zeros()) as f64))
+                    }
+                }
                 _ => None,
             }
         }
