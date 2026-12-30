@@ -83,10 +83,17 @@ it has no way to resolve, and the honest answer is to say so.
 `holycpp project <dir>` treats a whole tree as one program, which is how TempleOS is
 built: its source is one namespace compiled together, and most files carry no `#include`
 at all because they expect everything else to be present. On the full mirror that is 506
-files, 1,264,315 tokens, 6,796 top-level items, 3,129 functions, 161 classes, 12,110
-checked calls and 6,360 checked member accesses, in about a second and a half. 85 of the
-506 files still fail to parse and 1,505 semantic errors are reported; both numbers are the
-next work, listed rather than hidden.
+files, 1,286,761 tokens, 10,304 top-level items, 6,394 functions, 510 classes, 40,367
+checked calls and 64,271 checked member accesses, in about two seconds. One file of the
+506 still fails to parse, 1,470 semantic errors are reported, and the backend refuses
+41,402 constructs; every one of those numbers is printed by the tool rather than claimed
+here.
+
+`holycpp files <dir>` answers a different question, one file at a time: how far each file
+gets on its own. On the full mirror that is 506 files read, 505 parsed, 493 type-checked
+and 63 compiled to assembly with no refusal at all. The gap between 493 and 63 is where
+the backend work is, and it is the number to watch: the parser and the checker are close
+to done on this corpus, the code generator is not.
 
 The semantic pass collects classes, signatures and globals in one walk, then checks the
 bodies in a second. It is deliberately quiet about names it has never seen, because a
