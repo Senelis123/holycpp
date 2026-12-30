@@ -279,6 +279,9 @@ fn corpus(dir: &str) -> ExitCode {
     let mut calls = 0usize;
     let mut members = 0usize;
     let mut unresolved = 0usize;
+    let mut compiled = 0usize;
+    let mut backend_refused = 0usize;
+    let mut backend_errors = 0usize;
     for path in &files {
         let src = match load(path) {
             Ok(s) => s,
@@ -306,6 +309,16 @@ fn corpus(dir: &str) -> ExitCode {
                     unresolved += stats.unresolved_names;
                     if sema_errors.is_empty() {
                         checked += 1;
+                        // The backend's own score: how many files it accepts whole.
+                        // A file it refuses is not a failure of the front end, it is
+                        // the honest measure of how much language the backend has.
+                        let (_, codegen_errors) = codegen::compile(&program);
+                        if codegen_errors.is_empty() {
+                            compiled += 1;
+                        } else {
+                            backend_refused += 1;
+                            backend_errors += codegen_errors.len();
+                        }
                     } else {
                         check_failed += 1;
                         eprintln!("{}: {}", path, sema_errors[0]);
@@ -346,6 +359,13 @@ fn corpus(dir: &str) -> ExitCode {
         members,
         unresolved,
         check_failed
+    );
+    println!(
+        "compiled {}/{} files to x86-64, {} refused ({} unsupported constructs)",
+        compiled,
+        files.len(),
+        backend_refused,
+        backend_errors
     );
     if failed > 0 || parse_failed > 0 || check_failed > 0 {
         ExitCode::from(1)
