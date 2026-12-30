@@ -1155,6 +1155,9 @@ impl<'a> Parser<'a> {
             // `MOV U64 [RSI],R13` is an assembly operand line: a mnemonic, then a
             // size word. It is not an expression, so the rest of the line is one
             // statement the backend will not translate yet.
+            // `MOV U64 [RSI],R13` and `ADD RCX,R12` are assembly operand lines: a
+            // mnemonic, then a size word, a bracket or a register. A declaration
+            // cannot look like that, because a register name is never a declarator.
             _ if matches!(self.peek(), Kind::Ident)
                 && looks_like_macro(&self.peek_token().text)
                 && (self.is_type_start(self.peek_at(1))
@@ -1163,7 +1166,7 @@ impl<'a> Parser<'a> {
                         && self
                             .tokens
                             .get(self.pos + 1)
-                            .map(|t| looks_like_macro(&t.text))
+                            .map(|t| is_register(&t.text))
                             .unwrap_or(false))) =>
             {
                 let line = self.peek_token().span.start.line;
@@ -1794,6 +1797,50 @@ fn is_name(kind: Kind) -> bool {
 }
 
 /// Whether an expression is text that a following name or literal can join.
+/// The x86-64 registers TempleOS writes in inline assembly.
+fn is_register(text: &str) -> bool {
+    matches!(
+        text,
+        "RAX"
+            | "RBX"
+            | "RCX"
+            | "RDX"
+            | "RSI"
+            | "RDI"
+            | "RBP"
+            | "RSP"
+            | "RIP"
+            | "R8"
+            | "R9"
+            | "R10"
+            | "R11"
+            | "R12"
+            | "R13"
+            | "R14"
+            | "R15"
+            | "EAX"
+            | "EBX"
+            | "ECX"
+            | "EDX"
+            | "ESI"
+            | "EDI"
+            | "EBP"
+            | "ESP"
+            | "AX"
+            | "BX"
+            | "CX"
+            | "DX"
+            | "AL"
+            | "AH"
+            | "BL"
+            | "BH"
+            | "CL"
+            | "CH"
+            | "DL"
+            | "DH"
+    )
+}
+
 /// Whether a name looks like a preprocessor macro: upper case letters and digits,
 /// no lower case. TempleOS leans on this shape, and the parser has no macro table
 /// to ask, so the shape is the signal.
