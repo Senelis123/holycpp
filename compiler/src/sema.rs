@@ -49,6 +49,10 @@ pub struct FnSig {
     pub params: Vec<Type>,
     /// How many arguments may be left out, because the parameters have defaults.
     pub optional: usize,
+    /// Other arities seen for the same name: `(parameters, optional)`. TempleOS
+    /// declares a function more than once with different parameter lists, and a
+    /// call is legal when it fits any of them.
+    pub other_arities: Vec<(usize, usize)>,
     pub varargs: bool,
     pub ret: Type,
     pub span: Span,
@@ -164,6 +168,7 @@ impl Sema {
                 let sig = FnSig {
                     params: f.params.iter().map(|p| p.ty.clone()).collect(),
                     optional,
+                    other_arities: Vec::new(),
                     varargs,
                     ret: f.ret.clone(),
                     span: f.span,
@@ -182,6 +187,20 @@ impl Sema {
                         );
                     }
                 }
+                // A prototype without defaults can follow the definition, and the
+                // last one used to win, which turned every `Lex(lx)` into a call
+                // with too few arguments. The defaults are a property of the
+                // function, so keep the larger count.
+                let mut sig = sig;
+                if let Some(Symbol::Function(existing)) = self.symbols.get(&f.name) {
+                    if existing.params.len() == sig.params.len() {
+                        sig.optional = sig.optional.max(existing.optional);
+                    } else {
+                        sig.other_arities = existing.other_arities.clone();
+                        sig.other_arities
+                            .push((existing.params.len(), existing.optional));
+                    }
+                }
                 self.symbols.insert(f.name.clone(), Symbol::Function(sig));
             }
             Item::Class(c) => {
@@ -195,7 +214,7 @@ impl Sema {
                         c.name.clone(),
                         Symbol::Class(ClassInfo {
                             fields,
-                            parent: None,
+                            parent: c.parent.clone(),
                             span: c.span,
                         }),
                     );
@@ -403,8 +422,13 @@ impl Sema {
                     match self.symbols.get(name).cloned() {
                         Some(Symbol::Function(sig)) => {
                             self.stats.calls_checked += 1;
+                            let mut arities = vec![(sig.params.len(), sig.optional)];
+                            arities.extend(sig.other_arities.iter().copied());
+                            let fits = arities.iter().any(|(params, optional)| {
+                                given >= params.saturating_sub(*optional) && given <= *params
+                            });
                             let required = sig.params.len().saturating_sub(sig.optional);
-                            if !sig.varargs && (given < required || given > sig.params.len()) {
+                            if !sig.varargs && !fits {
                                 self.error(
                                     sig.span,
                                     format!(
@@ -462,18 +486,29 @@ impl Sema {
                     if t.pointers == 0 {
                         if let Some(Symbol::Class(info)) = self.symbols.get(&t.base).cloned() {
                             self.stats.members_checked += 1;
-                            match info.fields.get(name) {
-                                Some(ty) => return Some(ty.clone()),
-                                None => {
-                                    if info.parent.is_none() {
-                                        self.error(
-                                            info.span,
-                                            format!("{} has no field {}", t.base, name),
-                                        );
-                                    }
-                                    return None;
+                            // `class MyMass:CMass` inherits the parent's fields, so a
+                            // miss here is only a miss once the parents are asked too.
+                            let mut current = Some(info.clone());
+                            let mut depth = 0;
+                            while let Some(class) = current {
+                                if let Some(ty) = class.fields.get(name) {
+                                    return Some(ty.clone());
                                 }
+                                depth += 1;
+                                if depth > 16 {
+                                    break;
+                                }
+                                current = class
+                                    .parent
+                                    .as_ref()
+                                    .and_then(|p| self.symbols.get(p).cloned())
+                                    .and_then(|s| match s {
+                                        Symbol::Class(c) => Some(c),
+                                        _ => None,
+                                    });
                             }
+                            self.error(info.span, format!("{} has no field {}", t.base, name));
+                            return None;
                         }
                     }
                 }
