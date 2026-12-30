@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 63 unit tests.
+x86-64 backend, with 84 unit tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -82,16 +82,16 @@ it has no way to resolve, and the honest answer is to say so.
 
 `holycpp project <dir>` treats a whole tree as one program, which is how TempleOS is
 built: its source is one namespace compiled together, and most files carry no `#include`
-at all because they expect everything else to be present. On the full mirror that is 506
-files, 1,286,761 tokens, 10,304 top-level items, 6,394 functions, 510 classes, 40,367
-checked calls and 64,271 checked member accesses, in about two seconds. One file of the
-506 still fails to parse, 1,470 semantic errors are reported, and the backend refuses
-41,402 constructs; every one of those numbers is printed by the tool rather than claimed
+at all because they expect everything else to be present. On the full mirror that is 507
+files, 1,275,084 tokens, 10,366 top-level items, 6,333 functions, 606 classes, 39,973
+checked calls and 71,264 checked member accesses, in about two seconds. One file of the
+507 still fails to parse, 1,914 semantic errors are reported, and the backend refuses
+37,824 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
-gets on its own. On the full mirror that is 506 files read, 505 parsed, 493 type-checked
-and 63 compiled to assembly with no refusal at all. The gap between 493 and 63 is where
+gets on its own. On the full mirror that is 507 files read, 506 parsed, 494 type-checked
+and 66 compiled to assembly with no refusal at all. The gap between 494 and 66 is where
 the backend work is, and it is the number to watch: the parser and the checker are close
 to done on this corpus, the code generator is not.
 
