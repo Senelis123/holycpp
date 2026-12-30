@@ -341,6 +341,7 @@ impl<'a> Parser<'a> {
         }
         self.bump(); // '{'
         let mut fields = Vec::new();
+        let mut union_groups: Vec<(usize, usize)> = Vec::new();
         while !self.at(Kind::RBrace) && !self.at(Kind::Eof) {
             let before = self.pos;
             if self.eat(Kind::Semicolon) {
@@ -385,7 +386,15 @@ impl<'a> Parser<'a> {
                     match self.parse_class_item() {
                         Item::Class(nested) => {
                             if !named {
+                                // An anonymous union's fields overlap: remember
+                                // which ones, so the layout can put them at one
+                                // offset instead of one after another.
+                                let start = fields.len();
+                                let is_union = nested.is_union;
                                 fields.extend(nested.fields);
+                                if is_union && fields.len() > start {
+                                    union_groups.push((start, fields.len()));
+                                }
                             }
                         }
                         Item::Decl(d) => fields.push(d),
@@ -431,6 +440,7 @@ impl<'a> Parser<'a> {
             parent,
             fields,
             is_union,
+            union_groups,
             span,
         })
     }
@@ -1158,7 +1168,10 @@ impl<'a> Parser<'a> {
             // `MOV U64 [RSI],R13` and `ADD RCX,R12` are assembly operand lines: a
             // mnemonic, then a size word, a bracket or a register. A declaration
             // cannot look like that, because a register name is never a declarator.
+            // A name the compiler already knows as a type is a declaration, not a
+            // mnemonic: `UU u;` is a variable of class UU.
             _ if matches!(self.peek(), Kind::Ident)
+                && !self.is_type_start(self.peek())
                 && looks_like_macro(&self.peek_token().text)
                 && (self.is_type_start(self.peek_at(1))
                     || self.peek_at(1) == Kind::LBracket
