@@ -91,17 +91,17 @@ never pasted next to a string literal, where it would stop being text, and never
 dot, where it names a field rather than a macro. A file also sees the classes written next to it before the rest of the tree, because
 several programs define the same class name differently: `Unit` is a checkers piece in one
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
-that is 507 files, 1,296,968 tokens, 10,417 top-level items, 6,332 functions, 606 classes,
-39,973 checked calls and 71,582 checked member accesses, in about two seconds. One file of
+that is 507 files, 1,296,968 tokens, 10,429 top-level items, 6,332 functions, 606 classes,
+1,288 globals, 39,973 checked calls and 71,582 checked member accesses, in about two seconds. One file of
 the 507 still fails to parse, 1,946 semantic errors are reported, and the backend refuses
-3,235 constructs; every one of those numbers is printed by the tool rather than claimed
+3,102 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
-file expects. On the full mirror that is 507 files read, 506 parsed, 494 type-checked and
-341 compiled to assembly with no refusal at all. The gap between 494 and 341 is where the
+file expects. On the full mirror that is 507 files read, 506 parsed, 500 type-checked and
+358 compiled to assembly with no refusal at all. The gap between 500 and 358 is where the
 backend work is, and it is the number to watch: the parser and the checker are close to
 done on this corpus, the code generator is not.
 
