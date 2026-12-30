@@ -42,6 +42,11 @@ pub struct Codegen {
     current: String,
     /// Types of locals and parameters, so `a[i]` knows its element size.
     types: std::collections::HashMap<String, Type>,
+    /// Types of the file's global variables. Without them `gr.dc2->body` has no
+    /// type to read a field from, which was the backend's largest refusal.
+    globals: std::collections::HashMap<String, Type>,
+    /// Return types of the file's functions, so a call's result has a type.
+    returns: std::collections::HashMap<String, Type>,
     /// String literals, emitted once each in .rodata.
     strings: Vec<String>,
     /// Where `break` jumps: the end label of the innermost loop or switch.
@@ -50,6 +55,8 @@ pub struct Codegen {
     layouts: std::collections::HashMap<String, Vec<(String, i64, Type)>>,
     /// Total size of each class.
     sizes: std::collections::HashMap<String, i64>,
+    /// The class each class extends, so a field lookup can walk up.
+    parents: std::collections::HashMap<String, Option<String>>,
 }
 
 impl Default for Codegen {
@@ -69,10 +76,13 @@ impl Codegen {
             functions: Vec::new(),
             current: String::new(),
             types: std::collections::HashMap::new(),
+            globals: std::collections::HashMap::new(),
+            returns: std::collections::HashMap::new(),
             strings: Vec::new(),
             breaks: Vec::new(),
             layouts: std::collections::HashMap::new(),
             sizes: std::collections::HashMap::new(),
+            parents: std::collections::HashMap::new(),
         }
     }
 
@@ -128,10 +138,42 @@ impl Codegen {
             })
             .collect();
 
-        for item in &program.items {
-            if let Item::Class(c) = item {
-                self.layout(c);
+        // A class that extends another needs its parent laid out first, and the
+        // file order does not always give that, so lay out in passes.
+        let classes: Vec<&ClassDef> = program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Class(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        let mut pending: Vec<&ClassDef> = classes;
+        let mut guard = 0;
+        while !pending.is_empty() && guard < 32 {
+            guard += 1;
+            let before = pending.len();
+            let mut deferred: Vec<&ClassDef> = Vec::new();
+            for class in pending.drain(..) {
+                let ready = match &class.parent {
+                    Some(parent) => self.layouts.contains_key(parent),
+                    None => true,
+                };
+                if ready {
+                    self.layout(class);
+                } else {
+                    deferred.push(class);
+                }
             }
+            if deferred.len() == before {
+                // A cycle, or a parent defined outside this program: lay the rest
+                // out as they are rather than loop forever.
+                for class in deferred {
+                    self.layout(class);
+                }
+                break;
+            }
+            pending = deferred;
         }
 
         let mut text = String::new();
@@ -170,9 +212,18 @@ impl Codegen {
     /// laid out as a word and the class is marked unresolvable, because a wrong offset
     /// is a silent miscompile.
     fn layout(&mut self, class: &ClassDef) {
+        // `class MyMass:CMass` starts at the end of its parent, so the inherited
+        // fields keep their offsets.
+        let mut fields = Vec::new();
         let mut offset: i64 = 0;
         let mut align: i64 = 1;
-        let mut fields = Vec::new();
+        if let Some(parent) = &class.parent {
+            if let Some(inherited) = self.layouts.get(parent).cloned() {
+                offset = self.sizes.get(parent).copied().unwrap_or(0);
+                align = 8;
+                fields = inherited;
+            }
+        }
         for field in &class.fields {
             let size = size_of(&field.ty);
             let a = size.clamp(1, 8);
@@ -185,6 +236,8 @@ impl Codegen {
         if !class.name.is_empty() {
             self.sizes.insert(class.name.clone(), total);
             self.layouts.insert(class.name.clone(), fields);
+            self.parents
+                .insert(class.name.clone(), class.parent.clone());
         }
     }
 
@@ -193,18 +246,36 @@ impl Codegen {
     }
 
     fn field(&self, class: &str, field: &str) -> Option<(i64, Type)> {
-        self.layouts
-            .get(class)?
-            .iter()
-            .find(|(n, _, _)| n == field)
-            .map(|(_, off, ty)| (*off, ty.clone()))
+        let mut current = Some(class.to_string());
+        let mut depth = 0;
+        while let Some(name) = current {
+            if let Some(found) = self
+                .layouts
+                .get(&name)?
+                .iter()
+                .find(|(n, _, _)| n == field)
+                .map(|(_, off, ty)| (*off, ty.clone()))
+            {
+                return Some(found);
+            }
+            depth += 1;
+            if depth > 16 {
+                break;
+            }
+            current = self.parents.get(&name).cloned().flatten();
+        }
+        None
     }
 
     /// What type an expression has, when this subset can tell. Used to resolve
     /// `p->field` and `a[i]`, never to guess: `None` means the backend refuses.
     fn expr_type(&self, expr: &Expr) -> Option<Type> {
         match expr {
-            Expr::Ident(name) => self.types.get(name).cloned(),
+            Expr::Ident(name) => self
+                .types
+                .get(name)
+                .or_else(|| self.globals.get(name))
+                .cloned(),
             Expr::Member { base, name, arrow } => {
                 let t = self.expr_type(base)?;
                 let base_type = if *arrow {
@@ -241,6 +312,10 @@ impl Codegen {
                 }
             }
             Expr::Cast { ty, .. } => Some(ty.clone()),
+            Expr::Call { callee, .. } => match &**callee {
+                Expr::Ident(name) => self.returns.get(name).cloned(),
+                _ => None,
+            },
             Expr::Binary { op, lhs, rhs } => match op {
                 BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
                     Some(Type {
