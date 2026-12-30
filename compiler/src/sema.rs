@@ -1,0 +1,531 @@
+//! The semantic pass: names, signatures and the checks that a syntax tree alone
+//! cannot make.
+//!
+//! It runs in two passes. The first collects what the file defines: classes and
+//! their fields, function signatures, globals. The second walks the bodies and
+//! checks what the first pass made checkable.
+//!
+//! It is deliberately conservative about names it has never seen. A TempleOS file
+//! is a fragment: `#include` pulls in headers this compiler does not expand yet, so
+//! an unknown name is not an error, it is a name from a header. Only contradictions
+//! the file itself proves are reported: a call to a function defined here with the
+//! wrong number of arguments, a field that a class defined here does not have, a
+//! `break` outside a loop, a `case` outside a switch, two definitions of one
+//! function.
+
+use std::collections::HashMap;
+
+use crate::ast::*;
+use crate::token::Span;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemaError {
+    pub message: String,
+    pub span: Span,
+}
+
+impl std::fmt::Display for SemaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}:{}: {}",
+            self.span.start.line, self.span.start.column, self.message
+        )
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub functions: usize,
+    pub classes: usize,
+    pub globals: usize,
+    pub calls_checked: usize,
+    pub members_checked: usize,
+    pub unresolved_names: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct FnSig {
+    pub params: Vec<Type>,
+    /// How many arguments may be left out, because the parameters have defaults.
+    pub optional: usize,
+    pub varargs: bool,
+    pub ret: Type,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClassInfo {
+    pub fields: HashMap<String, Type>,
+    pub parent: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Symbol {
+    Function(FnSig),
+    Class(ClassInfo),
+    Global(Type),
+    Typedef(Type),
+}
+
+pub struct Sema {
+    symbols: HashMap<String, Symbol>,
+    errors: Vec<SemaError>,
+    stats: Stats,
+    /// Loop depth and switch depth, so `break` and `case` can be placed.
+    loops: usize,
+    switches: usize,
+    /// Names the body being checked introduces: parameters and locals. They are
+    /// what make `p->field` checkable at all.
+    locals: HashMap<String, Type>,
+    /// The span of the function being checked, used for statements that carry no
+    /// span of their own. A diagnostic that points at the function is honest; one
+    /// that points at nothing is not.
+    current: Span,
+}
+
+impl Default for Sema {
+    fn default() -> Self {
+        Sema::new()
+    }
+}
+
+impl Sema {
+    pub fn new() -> Self {
+        Sema {
+            symbols: HashMap::new(),
+            errors: Vec::new(),
+            stats: Stats::default(),
+            loops: 0,
+            switches: 0,
+            locals: HashMap::new(),
+            current: Span::default(),
+        }
+    }
+
+    pub fn errors(&self) -> &[SemaError] {
+        &self.errors
+    }
+
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
+    pub fn symbols(&self) -> &HashMap<String, Symbol> {
+        &self.symbols
+    }
+
+    fn error(&mut self, span: Span, message: impl Into<String>) {
+        self.errors.push(SemaError {
+            message: message.into(),
+            span,
+        });
+    }
+
+    pub fn check(mut self, program: &Program) -> (Stats, Vec<SemaError>) {
+        for item in &program.items {
+            self.collect(item);
+        }
+        for item in &program.items {
+            match item {
+                Item::Function(f) => {
+                    if let Some(body) = &f.body {
+                        self.current = f.span;
+                        self.locals = f
+                            .params
+                            .iter()
+                            .filter(|p| !p.name.is_empty())
+                            .map(|p| (p.name.clone(), p.ty.clone()))
+                            .collect();
+                        self.stmt(body);
+                        self.locals.clear();
+                    }
+                }
+                Item::Stmt(s) => self.stmt(s),
+                Item::Decl(d) => {
+                    if let Some(init) = &d.init {
+                        self.expr(init);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (self.stats, self.errors)
+    }
+
+    // ---- pass one: what the file defines ---------------------------------
+
+    fn collect(&mut self, item: &Item) {
+        match item {
+            Item::Function(f) => {
+                let optional = f.params.iter().filter(|p| p.default.is_some()).count();
+                let varargs = f.varargs;
+                let sig = FnSig {
+                    params: f.params.iter().map(|p| p.ty.clone()).collect(),
+                    optional,
+                    varargs,
+                    ret: f.ret.clone(),
+                    span: f.span,
+                };
+                self.stats.functions += 1;
+                if let Some(Symbol::Function(existing)) = self.symbols.get(&f.name) {
+                    // Two definitions with the same name are only a problem when they
+                    // are both definitions, which the parser has already decided.
+                    if f.body.is_some() && existing.params.len() != sig.params.len() {
+                        self.error(
+                            f.span,
+                            format!(
+                                "{} is defined twice with different numbers of parameters",
+                                f.name
+                            ),
+                        );
+                    }
+                }
+                self.symbols.insert(f.name.clone(), Symbol::Function(sig));
+            }
+            Item::Class(c) => {
+                let mut fields = HashMap::new();
+                for field in &c.fields {
+                    fields.insert(field.name.clone(), field.ty.clone());
+                }
+                self.stats.classes += 1;
+                if !c.name.is_empty() {
+                    self.symbols.insert(
+                        c.name.clone(),
+                        Symbol::Class(ClassInfo {
+                            fields,
+                            parent: None,
+                            span: c.span,
+                        }),
+                    );
+                }
+            }
+            Item::Enum(e) => {
+                if let Some(name) = &e.name {
+                    self.symbols
+                        .insert(name.clone(), Symbol::Typedef(Type::named("I64", e.span)));
+                }
+            }
+            Item::Typedef { name, ty, .. } => {
+                self.symbols
+                    .insert(name.clone(), Symbol::Typedef(ty.clone()));
+            }
+            Item::Decl(d) => {
+                self.stats.globals += 1;
+                self.symbols
+                    .insert(d.name.clone(), Symbol::Global(d.ty.clone()));
+            }
+            Item::Stmt(_) | Item::Directive { .. } => {}
+        }
+    }
+
+    // ---- pass two: the bodies --------------------------------------------
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Block(list) => {
+                for s in list {
+                    self.stmt(s);
+                }
+            }
+            Stmt::Expr(e) => {
+                self.expr(e);
+            }
+            Stmt::Decl(d) => {
+                if let Some(init) = &d.init {
+                    self.expr(init);
+                }
+                if !d.name.is_empty() {
+                    self.locals.insert(d.name.clone(), d.ty.clone());
+                }
+            }
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr(cond);
+                self.stmt(then);
+                if let Some(o) = otherwise {
+                    self.stmt(o);
+                }
+            }
+            Stmt::While { cond, body } => {
+                self.expr(cond);
+                self.loops += 1;
+                self.stmt(body);
+                self.loops -= 1;
+            }
+            Stmt::DoWhile { body, cond } => {
+                self.loops += 1;
+                self.stmt(body);
+                self.loops -= 1;
+                self.expr(cond);
+            }
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                if let Some(init) = init {
+                    self.stmt(init);
+                }
+                if let Some(cond) = cond {
+                    self.expr(cond);
+                }
+                if let Some(step) = step {
+                    self.expr(step);
+                }
+                self.loops += 1;
+                self.stmt(body);
+                self.loops -= 1;
+            }
+            Stmt::Switch { scrutinee, body } => {
+                self.expr(scrutinee);
+                self.switches += 1;
+                self.stmt(body);
+                self.switches -= 1;
+            }
+            Stmt::Case(e) => {
+                if self.switches == 0 {
+                    self.error(span_of_expr(e), "case outside a switch");
+                }
+                self.expr(e);
+            }
+            Stmt::Default => {
+                if self.switches == 0 {
+                    self.error(self.current, "default outside a switch");
+                }
+            }
+            Stmt::Break => {
+                if self.loops == 0 && self.switches == 0 {
+                    self.error(self.current, "break outside a loop or switch");
+                }
+            }
+            Stmt::Continue => {
+                if self.loops == 0 {
+                    self.error(self.current, "continue outside a loop");
+                }
+            }
+            Stmt::Return(value) => {
+                if let Some(v) = value {
+                    self.expr(v);
+                }
+            }
+            Stmt::Label(_, inner) => self.stmt(inner),
+            Stmt::Asm(_) | Stmt::Directive { .. } | Stmt::Goto(_) | Stmt::Empty => {}
+        }
+    }
+
+    /// The type of an expression, when this pass can name it. `None` means "not
+    /// known here", which is not an error: the name may come from a header.
+    fn expr(&mut self, expr: &Expr) -> Option<Type> {
+        match expr {
+            Expr::Int(_) => Some(Type::named("I64", Span::default())),
+            Expr::Float(_) => Some(Type::named("F64", Span::default())),
+            Expr::Char(_) => Some(Type::named("I64", Span::default())),
+            Expr::Bool(_) => Some(Type::named("Bool", Span::default())),
+            Expr::Str(_) | Expr::DolDoc(_) => {
+                Some(Type::pointer_to(Type::named("U8", Span::default())))
+            }
+            Expr::Null => Some(Type::pointer_to(Type::named("U0", Span::default()))),
+            Expr::Missing => None,
+            Expr::Ident(name) => {
+                match self
+                    .locals
+                    .get(name)
+                    .cloned()
+                    .or_else(|| match self.symbols.get(name) {
+                        Some(Symbol::Global(ty)) => Some(ty.clone()),
+                        Some(Symbol::Typedef(ty)) => Some(ty.clone()),
+                        Some(Symbol::Function(sig)) => Some(sig.ret.clone()),
+                        _ => None,
+                    }) {
+                    Some(ty) => Some(ty),
+                    None => {
+                        if !self.symbols.contains_key(name) {
+                            self.stats.unresolved_names += 1;
+                        }
+                        None
+                    }
+                }
+            }
+
+            Expr::Unary { op, expr: inner } => {
+                let ty = self.expr(inner);
+                match op {
+                    UnOp::AddrOf => ty.map(Type::pointer_to),
+                    UnOp::Deref => ty.and_then(|t| {
+                        if t.pointers > 0 {
+                            let mut t = t;
+                            t.pointers -= 1;
+                            Some(t)
+                        } else {
+                            None
+                        }
+                    }),
+                    UnOp::Not => Some(Type::named("Bool", Span::default())),
+                    _ => ty,
+                }
+            }
+            Expr::Binary { op, lhs, rhs } => {
+                let l = self.expr(lhs);
+                let r = self.expr(rhs);
+                match op {
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
+                        Some(Type::named("Bool", Span::default()))
+                    }
+                    _ => l.or(r),
+                }
+            }
+            Expr::Assign { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs)
+            }
+            Expr::Ternary {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr(cond);
+                let t = self.expr(then);
+                let o = self.expr(otherwise);
+                t.or(o)
+            }
+            Expr::Call { callee, args } => {
+                for a in args {
+                    self.expr(a);
+                }
+                if let Expr::Ident(name) = &**callee {
+                    let given = args.iter().filter(|a| !matches!(a, Expr::Missing)).count();
+                    match self.symbols.get(name).cloned() {
+                        Some(Symbol::Function(sig)) => {
+                            self.stats.calls_checked += 1;
+                            let required = sig.params.len().saturating_sub(sig.optional);
+                            if !sig.varargs && (given < required || given > sig.params.len()) {
+                                self.error(
+                                    sig.span,
+                                    format!(
+                                        "{} takes {} to {} arguments, {} given",
+                                        name,
+                                        required,
+                                        sig.params.len(),
+                                        given
+                                    ),
+                                );
+                            }
+                            Some(sig.ret.clone())
+                        }
+                        Some(Symbol::Global(_)) | Some(Symbol::Typedef(_)) => {
+                            self.error(span_of_expr(callee), format!("{} is not a function", name));
+                            None
+                        }
+                        _ => {
+                            self.stats.unresolved_names += 1;
+                            None
+                        }
+                    }
+                } else {
+                    self.expr(callee)
+                }
+            }
+            Expr::Index { base, index } => {
+                let b = self.expr(base);
+                self.expr(index);
+                b.and_then(|t| {
+                    if t.pointers > 0 {
+                        let mut t = t;
+                        t.pointers -= 1;
+                        Some(t)
+                    } else if t.array.is_some() {
+                        let mut t = t;
+                        t.array = None;
+                        Some(t)
+                    } else {
+                        None
+                    }
+                })
+            }
+            Expr::Member { base, name, arrow } => {
+                let b = self.expr(base);
+                let base_type = match b {
+                    Some(t) if *arrow && t.pointers > 0 => {
+                        let mut t = t;
+                        t.pointers -= 1;
+                        Some(t)
+                    }
+                    other => other,
+                };
+                if let Some(t) = base_type {
+                    if t.pointers == 0 {
+                        if let Some(Symbol::Class(info)) = self.symbols.get(&t.base).cloned() {
+                            self.stats.members_checked += 1;
+                            match info.fields.get(name) {
+                                Some(ty) => return Some(ty.clone()),
+                                None => {
+                                    if info.parent.is_none() {
+                                        self.error(
+                                            info.span,
+                                            format!("{} has no field {}", t.base, name),
+                                        );
+                                    }
+                                    return None;
+                                }
+                            }
+                        }
+                    }
+                }
+                None
+            }
+            Expr::Cast { ty, expr: inner } => {
+                self.expr(inner);
+                Some(ty.clone())
+            }
+            Expr::SizeofType(_) => Some(Type::named("I64", Span::default())),
+            Expr::SizeofExpr(inner) => {
+                self.expr(inner);
+                Some(Type::named("I64", Span::default()))
+            }
+            Expr::Postfix { expr: inner, .. } => self.expr(inner),
+            Expr::Init(list) | Expr::Comma(list) | Expr::Concat(list) => {
+                let mut last = None;
+                for e in list {
+                    last = self.expr(e);
+                }
+                last
+            }
+        }
+    }
+}
+
+impl Type {
+    pub fn named(base: impl Into<String>, span: Span) -> Type {
+        Type {
+            base: base.into(),
+            pointers: 0,
+            array: None,
+            span,
+        }
+    }
+
+    pub fn pointer_to(mut inner: Type) -> Type {
+        inner.pointers += 1;
+        inner.array = None;
+        inner
+    }
+}
+
+fn span_of_expr(expr: &Expr) -> Span {
+    match expr {
+        Expr::Ident(_) => Span::default(),
+        Expr::Cast { ty, .. } => ty.span,
+        _ => Span::default(),
+    }
+}
+
+/// Check one program.
+pub fn check(program: &Program) -> (Stats, Vec<SemaError>) {
+    Sema::new().check(program)
+}
