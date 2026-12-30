@@ -23,7 +23,7 @@ check() {
     failed=1
     return
   fi
-  if ! gcc -no-pie -o "$tmp/$name" "$tmp/$name.s" 2> "$tmp/$name.link"; then
+  if ! gcc -no-pie -o "$tmp/$name" "$tmp/$name.s" -lm 2> "$tmp/$name.link"; then
     echo "FAIL $name: the assembler or linker refused it"
     sed -n '1,3p' "$tmp/$name.link"
     failed=1
@@ -53,6 +53,7 @@ check fnptr 42
 check fnparam 49
 check caserange 42
 check steps 16
+check pow 32
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
