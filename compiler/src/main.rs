@@ -473,7 +473,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         }
     }
     backend_kinds.sort_by(|a, b| b.1.cmp(&a.1));
-    for (text, count) in backend_kinds.iter().take(5) {
+    for (text, count) in backend_kinds.iter().take(12) {
         println!("  backend: {} x{}", text, count);
     }
     println!(
@@ -931,7 +931,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     );
     let mut refusal_kinds: Vec<(&String, &usize)> = refusals.iter().collect();
     refusal_kinds.sort_by(|a, b| b.1.cmp(a.1));
-    for (text, count) in refusal_kinds.iter().take(5) {
+    for (text, count) in refusal_kinds.iter().take(12) {
         println!("  backend: {} x{}", text, count);
     }
     for (label, failure) in [
