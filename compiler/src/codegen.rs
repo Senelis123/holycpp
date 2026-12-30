@@ -1006,6 +1006,10 @@ impl Codegen {
                 }
             }
             Expr::Str(value) => self.text(value),
+            // A `$...$` DolDoc command is documentation that sits in the source. In
+            // value position its text is the honest value; HolyC keeps these out of
+            // the code it runs, and refusing them stopped 36 files from compiling.
+            Expr::DolDoc(value) => self.text(value),
             // `"A" "B"` is one string, and HolyC writes long messages this way. When
             // every part is a literal the join happens here, at compile time.
             Expr::Concat(parts) => {
@@ -1203,6 +1207,20 @@ impl Codegen {
                                 _ => "setne",
                             };
                             let _ = writeln!(self.out, "  {} al\n  movzx rax, al", set);
+                            return;
+                        }
+                        // A shift or a bit operation on a value typed F64 works on
+                        // its 64-bit pattern, which is what TempleOS means when it
+                        // shifts a colour or a flag it declared as F64 by accident.
+                        BinOp::Shl | BinOp::Shr | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => {
+                            self.out.push_str("  movq rax, xmm0\n  movq rcx, xmm1\n");
+                            match op {
+                                BinOp::Shl => self.out.push_str("  shl rax, cl\n"),
+                                BinOp::Shr => self.out.push_str("  shr rax, cl\n"),
+                                BinOp::BitAnd => self.out.push_str("  and rax, rcx\n"),
+                                BinOp::BitOr => self.out.push_str("  or rax, rcx\n"),
+                                _ => self.out.push_str("  xor rax, rcx\n"),
+                            }
                             return;
                         }
                         // `f && g` is a truth test, not a bit operation: each side
