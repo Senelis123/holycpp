@@ -24,6 +24,10 @@ fn main() -> ExitCode {
             Some(path) => parse_file(path),
             None => usage(),
         },
+        Some("project") => match args.get(2) {
+            Some(dir) => project(dir, &include_dirs(&args)),
+            None => usage(),
+        },
         Some("check") => match args.get(2) {
             Some(path) => check_file(path, &include_dirs(&args)),
             None => usage(),
@@ -50,6 +54,7 @@ fn usage() -> ExitCode {
     eprintln!("       holycpp parse <file>");
     eprintln!("       holycpp check <file>");
     eprintln!("       holycpp build <file>   # prints x86-64 assembler on stdout");
+    eprintln!("       holycpp project <dir>  # parse and check a whole tree as one program");
     ExitCode::from(2)
 }
 
@@ -107,6 +112,81 @@ fn lex_file(path: &str) -> ExitCode {
             eprintln!("{}: {}", path, e);
             ExitCode::from(1)
         }
+    }
+}
+
+/// A whole tree, parsed and checked as one program.
+///
+/// This is how TempleOS is built: its source is one namespace compiled together, and
+/// most files carry no `#include` at all because they expect everything else to be
+/// there. Checking file by file measures the wrong thing; this measures the real one.
+fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
+    let mut files = Vec::new();
+    if let Err(e) = collect(dir, &mut files) {
+        eprintln!("{}: {}", dir, e);
+        return ExitCode::from(1);
+    }
+    files.sort();
+    let mut search = includes.to_vec();
+    search.push(std::path::PathBuf::from(dir));
+
+    let mut merged = ast::Program { items: Vec::new() };
+    let mut failed = 0usize;
+    let mut tokens_total = 0usize;
+    for path in &files {
+        let src = match load_expanded(path, &search) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{}", e);
+                failed += 1;
+                continue;
+            }
+        };
+        match lexer::lex(&src) {
+            Ok(tokens) => {
+                tokens_total += tokens.len();
+                let (program, errors) = parser::parse(&tokens, &src);
+                if errors.is_empty() {
+                    merged.items.extend(program.items);
+                } else {
+                    failed += 1;
+                    eprintln!("{}: {}", path, errors[0]);
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("{}: {}", path, e);
+            }
+        }
+    }
+
+    let (stats, sema_errors) = sema::check(&merged);
+    for e in sema_errors.iter().take(10) {
+        eprintln!("sema: {}", e);
+    }
+    let (_, codegen_errors) = codegen::compile(&merged);
+    println!(
+        "{} files, {} tokens, {} items: {} functions, {} classes, {} globals, {} calls, {} members, {} unresolved names",
+        files.len(),
+        tokens_total,
+        merged.items.len(),
+        stats.functions,
+        stats.classes,
+        stats.globals,
+        stats.calls_checked,
+        stats.members_checked,
+        stats.unresolved_names
+    );
+    println!(
+        "{} files failed to read or parse, {} semantic errors, {} backend refusals",
+        failed,
+        sema_errors.len(),
+        codegen_errors.len()
+    );
+    if failed == 0 && sema_errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }
 
