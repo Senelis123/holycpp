@@ -353,3 +353,34 @@ fn a_float_remainder_is_real_arithmetic() {
     assert!(a.contains("cvttsd2si"), "{}", a);
     assert!(a.contains("divsd"), "{}", a);
 }
+
+#[test]
+fn a_field_after_an_anonymous_union_keeps_its_offset() {
+    // `class CMemberLst { union { I64 a; I64 b; } CHashFun *fun_ptr; };` lost the
+    // field that follows the union, which made the class one field short and put
+    // every later offset in the wrong place.
+    let a = asm(
+        "class Bar\n{\n  I64 a;\n  union {\n    I64 x;\n    I64 y;\n  }\n  Baz *fun_ptr;\n};\nclass Baz { I64 n; };\nI64 Main()\n{\n  Bar b;\n  Baz z;\n  b.fun_ptr = &z;\n  return 8;\n}\n",
+    );
+    assert!(a.contains("add rax, 16"), "the field after the union is not at 16:\n{}", a);
+}
+
+#[test]
+fn a_memory_attribute_in_front_of_a_type_is_not_the_type() {
+    // `public _extern SYS_CPU_STRUCTS CCPU *cpu_structs;` declares a CCPU pointer;
+    // reading SYS_CPU_STRUCTS as the type made every field of CCPU unknown.
+    let a = asm(
+        "class CCPU\n{\n  I64 num;\n};\n_extern SYS_CPU_STRUCTS CCPU *cpu_structs;\nI64 Main()\n{\n  CCPU *c;\n  c = cpu_structs;\n  return 9;\n}\n",
+    );
+    assert!(a.contains(".globl cpu_structs"), "{}", a);
+}
+
+#[test]
+fn a_function_pointer_parameter_can_be_called() {
+    // The name inside `I64 (*op)(I64 a,I64 b)` is the parameter's name; dropping
+    // it made every call through it an unknown name.
+    let a = asm(
+        "I64 Add(I64 x,I64 y)\n{\n  return x+y;\n}\nI64 Apply(I64 (*op)(I64 a,I64 b),I64 a,I64 b)\n{\n  return op(a,b);\n}\n",
+    );
+    assert!(a.contains("call r"), "the call through the parameter is not indirect:\n{}", a);
+}
