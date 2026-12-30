@@ -1043,18 +1043,18 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             continue;
         }
         parsed += 1;
-        let (_, sema_errors) = sema::check(&program);
-        if !sema_errors.is_empty() {
-            first_sema_failure.get_or_insert(format!("{}: {}", path, sema_errors[0]));
-            continue;
-        }
-        checked += 1;
         let dir = std::path::Path::new(path)
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
         let empty = ast::Program { items: Vec::new() };
         let prelude = preludes.get(&dir).unwrap_or(&empty);
+        let (_, sema_errors) = sema::check_with(&program, &[prelude]);
+        if !sema_errors.is_empty() {
+            first_sema_failure.get_or_insert(format!("{}: {}", path, sema_errors[0]));
+            continue;
+        }
+        checked += 1;
         if std::env::var("HOLYC_DEBUG_LAYOUT").is_ok() {
             eprintln!("file {}", path);
         }
