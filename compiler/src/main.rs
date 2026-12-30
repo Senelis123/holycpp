@@ -935,6 +935,9 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             *first_refusals
                 .entry(codegen_errors[0].message.clone())
                 .or_insert(0usize) += 1;
+            if std::env::var("HOLYC_DEBUG_FILES").is_ok() {
+                eprintln!("{}: {}", path, codegen_errors[0].message);
+            }
             // What the backend refuses across the whole tree, not just the first
             // file to trip: the first failure says where the work starts, this says
             // where most of it is.
