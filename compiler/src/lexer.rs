@@ -553,7 +553,66 @@ impl<'a> Lexer<'a> {
 
 /// Lex a whole source file. The convenience the rest of the compiler uses.
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
-    Lexer::new(src).tokenize()
+    Ok(join_documented_names(Lexer::new(src).tokenize()?))
+}
+
+/// HolyC lets a name carry documentation inside it: `Θ$SY,3$n$SY,0$` is one
+/// variable called `Θn`, with a DolDoc command telling the editor how to draw it.
+/// The lexer hands back the pieces, and the parser needs the name, so the pieces
+/// are joined here. Only a `$...$` that touches a name on both sides is joined;
+/// a DolDoc line of its own stays a token.
+fn join_documented_names(tokens: Vec<Token>) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::with_capacity(tokens.len());
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index].clone();
+        if token.kind == Kind::Ident {
+            let mut name = token.text.clone();
+            let mut end = token.span.end;
+            let mut next = index + 1;
+            let mut joined = false;
+            loop {
+                // A command that touches the name belongs to it and is dropped: the
+                // name is what the code uses, the markup is for the editor.
+                if next < tokens.len()
+                    && tokens[next].kind == Kind::DolDoc
+                    && tokens[next].span.start == end
+                {
+                    end = tokens[next].span.end;
+                    next += 1;
+                    joined = true;
+                    continue;
+                }
+                // A word that continues the name after the markup is part of it.
+                if next < tokens.len()
+                    && tokens[next].kind == Kind::Ident
+                    && tokens[next].span.start == end
+                    && joined
+                {
+                    name.push_str(&tokens[next].text);
+                    end = tokens[next].span.end;
+                    next += 1;
+                    continue;
+                }
+                break;
+            }
+            if joined {
+                out.push(Token::new(
+                    Kind::Ident,
+                    name,
+                    Span {
+                        start: token.span.start,
+                        end,
+                    },
+                ));
+                index = next;
+                continue;
+            }
+        }
+        out.push(token);
+        index += 1;
+    }
+    out
 }
 
 #[cfg(test)]
