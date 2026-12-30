@@ -1,0 +1,100 @@
+# HolyC++
+
+A modern HolyC. The language of TempleOS stays the base; the compiler and the
+toolchain are new, and the target is the software where memory and tick time decide
+everything: Minecraft servers, clients, mods and launchers.
+
+**Status: phase 0.** There is no compiler yet. What exists is the measurement harness
+that every later claim about speed has to pass through.
+
+## Why a new compiler and not a new language
+
+HolyC already has what most languages spend years adding: everything is compiled and
+executed at once, so there is no build step, no linker and no difference between a
+script and a program. TempleOS code compiles unchanged, and that corpus is the honesty
+check: if the old code stops compiling, the compiler is wrong.
+
+What HolyC lacks, and what this project adds: a real memory model (ownership and
+borrowing, memory safety by default, a garbage collector you can switch off),
+deterministic math that matches Java bit for bit so Minecraft parity is possible, and
+a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 64-bit PC.
+
+## What is here
+
+`bench/harness.py` is the measurement harness. Five programs with golden outputs,
+three workflows each (cold build, warm rebuild after a one-line edit, timed runs),
+peak RSS per child, medians, JSON receipts. A second mode generates a compile-time
+scale ladder at 206, 35,700 and 1,045,000 lines.
+
+The rule that gives the numbers their meaning: **every run must print the workload's
+exact golden line.** If it does not, the run is a failure and its timing is thrown
+away, so a fast wrong answer can never appear as a win.
+
+The five programs are not vendored here. The harness fetches them from a pinned
+commit of the published `anomalyco/blood-benchmarks` suite, so the comparison is
+against a rival's own benchmark rather than one chosen to flatter us, and this
+repository redistributes no third-party source.
+
+## Running it
+
+```sh
+cd bench
+python3 harness.py                        # every installed language arm
+python3 harness.py --arms c --workloads sieve
+python3 harness.py --scale --rungs small,medium
+```
+
+A skipped arm is reported with its reason and never filled in with a guess. Adding an
+arm is one entry in `ARMS`: a build command, a run command, a source path. The HolyC++
+arm is already declared and waits for a compiler.
+
+## First numbers (2026-12-30)
+
+Host: 2 vCPU, 1.9 GiB RAM, Linux x86-64. Median of 3 runs. C is gcc 11.4 at `-O2`,
+Go is 1.26.
+
+| Arm | Workload | Cold build | Warm rebuild | Run |
+|---|---|---|---|---|
+| c | hello | 26.6 ms | 24.2 ms | 1.17 ms |
+| c | sieve | 29.1 ms | 28.8 ms | 44.99 ms |
+| c | mandelbrot | 30.6 ms | 28.8 ms | 198.82 ms |
+| c | nbody | 52.7 ms | 56.4 ms | 230.93 ms |
+| c | heapsort | 37.0 ms | 33.7 ms | 58.87 ms |
+| go | sieve | 4294.1 ms | 114.2 ms | 43.59 ms |
+
+Go's cold build includes rebuilding the standard library into an empty `GOCACHE`;
+that is a cold-cache property, not a language property. Rust, Blood and Calx arms are
+declared and skipped: their toolchains are not on that host. This is a sandbox, not
+the target machine, so these are baselines for the harness, not a verdict.
+
+Scale ladder, generated C: 206 lines checks in 7.3 ms using 11.4 MiB and builds in
+27.7 ms; 35,700 lines checks in 95.3 ms using 46.6 MiB and builds in 828.5 ms. The
+1,045,000-line rung is declared and not run, because 1.9 GiB of RAM and a single
+million-line translation unit are not a real shape. A rung that was not run is written
+as not run.
+
+## The plan in short
+
+Language: HolyC syntax and semantics kept, plus `continue`, `?:`, `typedef`,
+function-like `#define`, UTF-8 identifiers, modules, `match`, `?` for errors, `&`/`&mut`,
+`for x in`, f-strings, literals. Twelve new keywords at most.
+
+Memory: `owned` by default, `shared`, `gc` (opt-in, `--no-gc` removes it), `arena`.
+Memory safety is a requirement, not a feature, and `unsafe` is explicit and counted.
+
+Compiler: our own backend, AOT and JIT from one front end, LLVM or Cranelift only as an
+optional `-O2`. Compile speed and compiler memory are the wins we are chasing, and they
+are lost the moment the optimiser becomes the default.
+
+Devices: Android first, then macOS, then iOS by AOT only, plus Windows, Linux, the
+browser through wasm64, and RISC-V.
+
+Extensions: `.HCP` and `.HCPP` are the new defaults; `.HC` and `.HH` are accepted as
+legacy and marked old-mode, so one toolchain serves both.
+
+## Licence
+
+All rights reserved. This repository is public so the work can be read; no licence is
+granted to copy, modify, distribute or use it. See `LICENSE`.
+
+Copyright (c) 2026 Senelis_Durnelis.
