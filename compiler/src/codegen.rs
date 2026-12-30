@@ -1075,6 +1075,17 @@ impl Codegen {
                 op: UnOp::AddrOf,
                 expr: inner,
             } => {
+                // `&F` is the address of a function, which has no storage to take
+                // the address of in the usual sense: the name is the address.
+                if let Expr::Ident(name) = &**inner {
+                    let known = self.functions.iter().any(|f| f == name)
+                        || self.returns.contains_key(name)
+                        || self.prelude_returns.contains_key(name);
+                    if known {
+                        let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
+                        return;
+                    }
+                }
                 self.lvalue_addr(inner);
             }
             Expr::Unary {
@@ -1242,6 +1253,43 @@ impl Codegen {
                 }
             }
             Expr::Call { callee, args } => {
+                // A call through a function pointer: the address is computed first
+                // and kept on the stack while the arguments are evaluated, then
+                // called through a register the argument loads cannot clobber.
+                // A name that is a function here is a direct call; a name that is a
+                // variable holding a function's address is an indirect one.
+                let direct = match &**callee {
+                    Expr::Ident(name) => {
+                        // `offset(Class.field)` is HolyC's own operator, not a
+                        // function the program declares, so it counts as direct.
+                        name == "offset"
+                            || self.functions.iter().any(|f| f == name)
+                            || self.returns.contains_key(name)
+                            || self.prelude_returns.contains_key(name)
+                    }
+                    _ => false,
+                };
+                if !direct {
+                    const INDIRECT_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+                    if args.len() > INDIRECT_REGS.len() {
+                        self.error(
+                            Span::default(),
+                            "an indirect call with more than six arguments is not supported yet",
+                        );
+                        return;
+                    }
+                    self.expr(callee);
+                    self.out.push_str("  push rax\n");
+                    for arg in args {
+                        self.expr(arg);
+                        self.out.push_str("  push rax\n");
+                    }
+                    for reg in INDIRECT_REGS.iter().take(args.len()).rev() {
+                        let _ = writeln!(self.out, "  pop {}", reg);
+                    }
+                    self.out.push_str("  pop r11\n  call r11\n");
+                    return;
+                }
                 let Expr::Ident(name) = &**callee else {
                     self.error(Span::default(), "indirect calls are not supported yet");
                     return;
