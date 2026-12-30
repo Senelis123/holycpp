@@ -730,6 +730,73 @@ fn collect(dir: &str, out: &mut Vec<String>) -> std::io::Result<()> {
 /// Per file, how far each stage gets. A whole-tree run says how much of the
 /// language is understood; this says how many files become code on their own,
 /// which is the number that moves when the backend grows.
+/// The constants every file in a tree agrees on, by the same rule `project` uses:
+/// literal bodies, capitals or a Greek letter, the same body everywhere, and no
+/// file declaring the name as anything of its own.
+fn tree_context(
+    paths: &[String],
+    search: &[std::path::PathBuf],
+) -> (
+    std::collections::HashMap<String, Vec<token::Token>>,
+    ast::Program,
+) {
+    let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut defined: std::collections::HashMap<String, Option<Vec<token::Token>>> =
+        std::collections::HashMap::new();
+    let mut prelude = ast::Program { items: Vec::new() };
+    for path in paths {
+        let Ok(src) = load_expanded(path, search) else {
+            continue;
+        };
+        let Ok(tokens) = lexer::lex(&src) else {
+            continue;
+        };
+        let own = preprocess::expand_defines(&tokens, &src);
+        let (program, errors) = parser::parse(&own, &src);
+        if errors.is_empty() {
+            collect_declared(&program, &mut declared);
+            // The rest of the tree is what this file is allowed to know about: its
+            // classes, its globals and its signatures.
+            prelude
+                .items
+                .extend(program.items.iter().filter_map(|item| match item {
+                    ast::Item::Class(_) | ast::Item::Decl(_) => Some(item.clone()),
+                    ast::Item::Function(f) => Some(ast::Item::Function(ast::Function {
+                        body: None,
+                        ..f.clone()
+                    })),
+                    _ => None,
+                }));
+        }
+        for (name, body) in preprocess::defines_in(&tokens, &src) {
+            let text: Vec<String> = body.iter().map(|t| t.text.clone()).collect();
+            match defined.get(&name) {
+                None => {
+                    defined.insert(name, Some(body));
+                }
+                Some(Some(previous)) => {
+                    let previous: Vec<String> = previous.iter().map(|t| t.text.clone()).collect();
+                    if previous != text {
+                        defined.insert(name, None);
+                    }
+                }
+                Some(None) => {}
+            }
+        }
+    }
+    let mut shared = std::collections::HashMap::new();
+    for (name, body) in defined {
+        if declared.contains(&name) || !is_constant_name(&name) {
+            continue;
+        }
+        let Some(body) = body else { continue };
+        if !body.is_empty() && body.iter().all(is_literal_token) {
+            shared.insert(name, body);
+        }
+    }
+    (shared, prelude)
+}
+
 fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut paths = Vec::new();
     if let Err(e) = collect(dir, &mut paths) {
@@ -739,6 +806,10 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     paths.sort();
     let mut search = includes.to_vec();
     search.push(std::path::PathBuf::from(dir));
+    // The constants the whole tree agrees on, so a file compiled on its own still
+    // sees what TempleOS would have shown it. This is the same rule `project`
+    // uses, and it is what turns "one file alone" into "one file in its system".
+    let (shared, prelude) = tree_context(&paths, &search);
     let (mut read, mut parsed, mut checked, mut built) = (0usize, 0usize, 0usize, 0usize);
     let mut first_parse_failure: Option<String> = None;
     let mut first_sema_failure: Option<String> = None;
@@ -751,7 +822,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         let Ok(tokens) = lexer::lex(&src) else {
             continue;
         };
-        let tokens = preprocess::expand_defines(&tokens, &src);
+        let tokens = preprocess::expand_defines_with(&tokens, &src, &shared);
         let (program, errors) = parser::parse(&tokens, &src);
         if !errors.is_empty() {
             first_parse_failure.get_or_insert(format!("{}: {}", path, errors[0]));
@@ -764,7 +835,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             continue;
         }
         checked += 1;
-        let (_, codegen_errors) = codegen::compile(&program);
+        let (_, codegen_errors) = codegen::Codegen::new().compile_with(&program, &prelude);
         if !codegen_errors.is_empty() {
             first_build_failure.get_or_insert(format!("{}: {}", path, codegen_errors[0]));
             continue;
