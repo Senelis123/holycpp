@@ -248,3 +248,53 @@ fn a_define_continued_with_a_backslash_stays_one_directive() {
     assert_eq!(items.len(), 2);
     assert!(matches!(&items[0], Item::Directive { name, .. } if name == "define"));
 }
+
+#[test]
+fn an_assembly_operand_line_is_a_statement_of_its_own() {
+    // `MOV U64 [RSI],R13` is not an expression. Before this, the mnemonic glued
+    // itself to the line after it and the whole function stopped parsing.
+    let items = items("U0 F()\n{\n  MOV\tU64 [RSI],R13\n  ADD\tRSI,R12\n  CLI\n  x=1;\n}\n");
+    let Item::Function(f) = &items[0] else {
+        panic!("expected a function");
+    };
+    assert!(matches!(f.body, Some(Stmt::Block(_))));
+    assert_eq!(errors("U0 F()\n{\n  MOV\tU64 [RSI],R13\n}\n"), 0);
+}
+
+#[test]
+fn two_macro_names_join_but_two_statements_do_not() {
+    // `Del(TOS_DIR BOOT_DIR "/OldMBR.BIN.C")` is one argument: macros that expand
+    // to strings. `PAUSE` then `task->win_left--` is two statements, and reading
+    // them as one print broke every function with a bare asm mnemonic in it.
+    assert_eq!(
+        errors("U0 F()\n{\n  Del(TOS_DIR BOOT_DIR \"/OldMBR.BIN.C\");\n}\n"),
+        0
+    );
+    assert_eq!(
+        errors("U0 F(CTask *task)\n{\n  PUSHFD\n  CLI\n  task->win_left--;\n}\n"),
+        0
+    );
+}
+
+#[test]
+fn a_field_can_carry_a_format_word_and_a_default() {
+    // `I64 age print_str "%2d" dft_val 38;` and `I64 rank print_str "%1d" dft_val 6/2 output_fun &RankOut;`
+    // from ClassMeta.HC.
+    let items = items(
+        "class T\n{\n  I64 age print_str \"%2d\" dft_val 38;\n  I64 rank print_str \"%1d\" dft_val 6/2 output_fun &RankOut;\n  Bool pop_up format \"$$CB$$\";\n};\n",
+    );
+    let Item::Class(c) = &items[0] else {
+        panic!("expected a class");
+    };
+    assert_eq!(c.fields.len(), 3);
+    assert!(c.fields[0].init.is_some());
+    assert!(c.fields[2].init.is_none());
+}
+
+#[test]
+fn a_class_may_be_named_with_a_keyword() {
+    // `union U16 { ... }` and `public I64 class CDate { ... }` both appear in the
+    // kernel headers, and HolyC treats the words as names.
+    assert_eq!(errors("union U16\n{\n  I8 i8[2];\n};\n"), 0);
+    assert_eq!(errors("public I64 class CDate\n{\n  I64 days;\n};\n"), 0);
+}
