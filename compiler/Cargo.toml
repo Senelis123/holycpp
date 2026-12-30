@@ -1,0 +1,12 @@
+[package]
+name = "holycpp"
+version = "0.1.0"
+edition = "2021"
+description = "The HolyC++ compiler"
+license-file = "../LICENSE"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+panic = "abort"
