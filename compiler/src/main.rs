@@ -172,10 +172,17 @@ fn collect_locals(stmt: &ast::Stmt, out: &mut std::collections::HashSet<String>)
 /// Pick the names that are one constant for the whole tree.
 ///
 /// A name qualifies when every file that defines it agrees, no file declares it as
-/// anything of its own, it is spelled like a constant, and its body is a literal or
-/// a parenthesised expression of literals and other shared constants. The
-/// parentheses matter: `(1<<BLK_SIZE_BITS)` can be pasted anywhere without the
-/// surrounding operators changing what it means, and `1<<BLK_SIZE_BITS` cannot.
+/// anything of its own, and its body is a literal or a parenthesised expression of
+/// literals and other shared constants. The parentheses matter:
+/// `(1<<BLK_SIZE_BITS)` can be pasted anywhere without the surrounding operators
+/// changing what it means, and `1<<BLK_SIZE_BITS` cannot.
+///
+/// Spelling is not part of the rule. An earlier version shared only names in
+/// capitals, which looked prudent and quietly excluded TempleOS's mixed-case
+/// constants (`SCf_SHIFT`, and every `SCF_*` key flag written in terms of it). What
+/// actually protects a file is the declared-name check and the two rules in the
+/// preprocessor: a member access is not a macro use, and a name is not pasted next
+/// to a string literal.
 fn select_shared(
     defined: &std::collections::HashMap<String, Option<Vec<token::Token>>>,
     declared: &std::collections::HashSet<String>,
@@ -187,10 +194,9 @@ fn select_shared(
     for (name, body) in defined {
         if !watch.is_empty() && *name == watch {
             eprintln!(
-                "constant {}: declared={} constant-shaped={} defined={}",
+                "constant {}: declared={} defined={}",
                 name,
                 declared.contains(name),
-                is_constant_name(name),
                 match body {
                     Some(b) =>
                         format!("{:?}", b.iter().map(|t| t.text.clone()).collect::<Vec<_>>()),
@@ -198,7 +204,7 @@ fn select_shared(
                 }
             );
         }
-        if declared.contains(name) || !is_constant_name(name) {
+        if declared.contains(name) {
             continue;
         }
         if let Some(body) = body {
@@ -248,15 +254,6 @@ fn is_constant_body(
                 "(" | ")" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
             )
     })
-}
-
-/// Whether a name looks like a constant rather than an identifier: capitals,
-/// digits and underscores, or letters outside ASCII such as `π`.
-fn is_constant_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.chars().all(|c| {
-            !c.is_ascii_lowercase() && (c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii())
-        })
 }
 
 /// A token a constant can be made of: a number, a character or a string, or the
@@ -869,6 +866,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut first_parse_failure: Option<String> = None;
     let mut first_sema_failure: Option<String> = None;
     let mut first_build_failure: Option<String> = None;
+    let mut refusals: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for path in &paths {
         let Ok(src) = load_expanded(path, &search) else {
             continue;
@@ -893,6 +891,12 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         let (_, codegen_errors) = codegen::Codegen::new().compile_with(&program, &prelude);
         if !codegen_errors.is_empty() {
             first_build_failure.get_or_insert(format!("{}: {}", path, codegen_errors[0]));
+            // What the backend refuses across the whole tree, not just the first
+            // file to trip: the first failure says where the work starts, this says
+            // where most of it is.
+            for e in &codegen_errors {
+                *refusals.entry(e.message.clone()).or_insert(0usize) += 1;
+            }
             continue;
         }
         built += 1;
@@ -901,6 +905,11 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         "{} files read, {} parsed, {} type-checked, {} compiled to assembly",
         read, parsed, checked, built
     );
+    let mut refusal_kinds: Vec<(&String, &usize)> = refusals.iter().collect();
+    refusal_kinds.sort_by(|a, b| b.1.cmp(a.1));
+    for (text, count) in refusal_kinds.iter().take(5) {
+        println!("  backend: {} x{}", text, count);
+    }
     for (label, failure) in [
         ("first parse failure", &first_parse_failure),
         ("first semantic failure", &first_sema_failure),
