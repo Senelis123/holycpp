@@ -522,6 +522,13 @@ impl<'a> Parser<'a> {
             while matches!(self.peek_at(j), Kind::Ident) {
                 j += 1;
             }
+            // `_extern _HASH_FIND CHash *HashFind(...)`: the type is a name too, so
+            // the giveaway is a run of three or more names. Two names are a type
+            // and a declarator (`CColor x;`), and skipping there loses the type.
+            if j >= 3 {
+                self.bump();
+                continue;
+            }
             let next = self.peek_at(j);
             let is_kw = matches!(
                 next,
@@ -606,9 +613,10 @@ impl<'a> Parser<'a> {
             // the name sits inside the parens and the signature follows them.
             if self.at(Kind::LParen) && self.peek_at(1) == Kind::Star {
                 self.bump(); // '('
-                self.bump(); // '*'
                 let mut fp_ty = ty.clone();
-                fp_ty.pointers += 1;
+                while self.eat(Kind::Star) {
+                    fp_ty.pointers += 1;
+                }
                 let fp_name = if let Kind::Ident = self.peek() {
                     self.bump().text
                 } else {
@@ -672,21 +680,37 @@ impl<'a> Parser<'a> {
             // candidate, the candidate was an attribute: its stars belong to the
             // declarator and the next name is the real one.
             loop {
+                // Look at the run of names and stars that follows the candidate.
                 let mut ahead = 0usize;
-                while self.peek_at(ahead) == Kind::Star {
-                    ahead += 1;
+                let mut names = 0usize;
+                loop {
+                    match self.peek_at(ahead) {
+                        Kind::Star => ahead += 1,
+                        Kind::Ident => {
+                            names += 1;
+                            ahead += 1;
+                        }
+                        _ => break,
+                    }
                 }
-                if self.peek_at(ahead) != Kind::Ident
+                if names == 0
                     || !matches!(
-                        self.peek_at(ahead + 1),
-                        Kind::LBracket | Kind::Assign | Kind::Comma | Kind::Semicolon | Kind::Star
+                        self.peek_at(ahead),
+                        Kind::LBracket | Kind::Assign | Kind::Comma | Kind::Semicolon
                     )
                 {
                     break;
                 }
-                for _ in 0..ahead {
-                    self.bump();
-                    leading_stars += 1;
+                // The candidate was an attribute; the last name in the run is the
+                // declarator and the stars along the way belong to it.
+                while names > 1 || self.peek_at(0) == Kind::Star {
+                    if self.peek() == Kind::Star {
+                        self.bump();
+                        leading_stars += 1;
+                    } else {
+                        self.bump();
+                        names -= 1;
+                    }
                 }
                 name = self.bump().text;
             }
@@ -732,10 +756,15 @@ impl<'a> Parser<'a> {
             }
             // `U8 date[512] format "%s";` is HolyC's formatted initializer: the
             // value follows the word `format` with no `=` in between.
-            let formatted =
-                matches!(self.peek(), Kind::Ident) && self.peek_token().text == "format";
+            // `U8 date[512] format "%s";` and `I64 age print_str "%2d" dft_val 38;`
+            // both put the initializer after a word instead of an `=`.
+            let formatted = matches!(self.peek(), Kind::Ident)
+                && matches!(self.peek_token().text.as_str(), "format" | "print_str");
             if formatted {
                 self.bump();
+                if matches!(self.peek(), Kind::Ident) && self.peek_token().text == "dft_val" {
+                    self.bump();
+                }
             }
             let mut init = if formatted || self.eat(Kind::Assign) {
                 self.parse_assign()
@@ -771,6 +800,11 @@ impl<'a> Parser<'a> {
                 span,
             }));
             if self.eat(Kind::Comma) {
+                // `I64 cur_dc,;` leaves a hole where a declarator would go.
+                if self.at(Kind::Semicolon) {
+                    self.bump();
+                    return Some(items);
+                }
                 continue;
             }
             self.expect(Kind::Semicolon, ";");
@@ -1424,12 +1458,51 @@ impl<'a> Parser<'a> {
         // Text written next to text joins it: `ST_WARN_ST "Not .HC File\n"`, and
         // `DIR "/" FILE` where the middle is a literal. Names take part because a
         // macro that expands to a string is a name to this parser.
-        if self.at(Kind::Str) || (self.at(Kind::Ident) && expr_is_text(&expr)) {
+        // HolyC joins a value to a string by juxtaposition: `"x=" x`. A bare name
+        // may start one only when the run of names after it ends in a string
+        // (`Del(TOS_DIR BOOT_DIR "/OldMBR.BIN.C")`). Without that, a name followed
+        // by a name is two statements (`PAUSE` then `task->x--`), not a print.
+        // `TOS_DISTRO_DIR BOOT_DIR_KERNEL_BIN_C` is two macros that expand to
+        // strings, so a run of macro-shaped names also starts a join.
+        let mut ahead = 0usize;
+        let mut run_ends_in_string = false;
+        let mut macro_run = false;
+        loop {
+            match self.peek_at(ahead) {
+                Kind::Ident => {
+                    let text = self
+                        .tokens
+                        .get(self.pos + ahead)
+                        .map(|t| t.text.as_str())
+                        .unwrap_or("");
+                    if !looks_like_macro(text) {
+                        break;
+                    }
+                    macro_run = true;
+                    ahead += 1;
+                }
+                Kind::Str => {
+                    run_ends_in_string = true;
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if self.at(Kind::Str)
+            || ((self.at(Kind::Ident) || self.at(Kind::DolDoc))
+                && (matches!(expr, Expr::Str(_) | Expr::DolDoc(_) | Expr::Concat(_))
+                    || run_ends_in_string
+                    || macro_run))
+        {
             let mut parts = vec![expr];
             loop {
                 if self.at(Kind::Str) {
                     let tok = self.bump();
                     parts.push(Expr::Str(unescape(&tok.text)));
+                } else if self.at(Kind::DolDoc) {
+                    // `$HL,0$$FG,6$` is two markup pieces in a row.
+                    let tok = self.bump();
+                    parts.push(Expr::DolDoc(tok.text));
                 } else if self.at(Kind::Ident) {
                     let name = self.bump().text;
                     parts.push(Expr::Ident(name));
@@ -1565,6 +1638,15 @@ fn is_name(kind: Kind) -> bool {
 }
 
 /// Whether an expression is text that a following name or literal can join.
+/// Whether a name looks like a preprocessor macro: upper case letters and digits,
+/// no lower case. TempleOS leans on this shape, and the parser has no macro table
+/// to ask, so the shape is the signal.
+fn looks_like_macro(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().any(|c| c.is_ascii_uppercase())
+        && !text.chars().any(|c| c.is_ascii_lowercase())
+}
+
 fn expr_is_text(expr: &Expr) -> bool {
     matches!(
         expr,
