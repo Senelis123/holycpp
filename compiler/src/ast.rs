@@ -67,6 +67,8 @@ pub struct VarDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDef {
     pub name: String,
+    /// `class MyMass:CMass` names the class it extends.
+    pub parent: Option<String>,
     pub fields: Vec<VarDecl>,
     pub is_union: bool,
     pub span: Span,
