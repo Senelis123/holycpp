@@ -1065,9 +1065,14 @@ impl<'a> Parser<'a> {
                         self.bump(); // '('
                         self.bump(); // '*'
                         ty.pointers += 1;
-                        if matches!(self.peek(), Kind::Ident) {
-                            self.bump();
-                        }
+                        // The name inside the parens is the parameter's name, and
+                        // dropping it left every call through `fp_plot` an unknown
+                        // name in the backend.
+                        let fp_name = if let Kind::Ident = self.peek() {
+                            self.bump().text
+                        } else {
+                            String::new()
+                        };
                         self.expect(Kind::RParen, ")");
                         if self.at(Kind::LParen) {
                             let mut depth = 0;
@@ -1096,7 +1101,7 @@ impl<'a> Parser<'a> {
                             None
                         };
                         params.push(Param {
-                            name: String::new(),
+                            name: fp_name,
                             ty,
                             default,
                         });
