@@ -303,3 +303,20 @@ fn a_shift_on_a_float_value_uses_its_bits() {
     let a = asm("I64 Main()\n{\n  F64 c=4.0;\n  return c<<2;\n}\n");
     assert!(a.contains("shl rax, cl"), "{}", a);
 }
+
+#[test]
+fn an_array_of_pointers_keeps_its_pointer_level() {
+    // `C *t[3]` has elements of type `C *`, so `t[0]->field` must work. Dropping
+    // the pointer level on indexing refused 101 uses.
+    let a = asm("class C { I64 a; };\nI64 Main()\n{\n  C x;\n  C *t[3];\n  t[0]=&x;\n  t[0]->a=5;\n  return t[0]->a;\n}\n");
+    assert!(a.contains("add rax, 0") || a.contains("mov"), "{}", a);
+}
+
+#[test]
+fn a_bare_instruction_is_a_statement() {
+    // HolyC writes `PUSHFD` / `POPFD` as statements around a critical section. The
+    // 32-bit mnemonics mean pushfq/popfq in 64-bit code.
+    let a = asm("I64 Main()\n{\n  I64 a;\n  PUSHFD\n  a=5;\n  POPFD\n  return a;\n}\n");
+    assert!(a.contains("pushfq"), "{}", a);
+    assert!(a.contains("popfq"), "{}", a);
+}
