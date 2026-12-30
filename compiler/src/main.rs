@@ -116,16 +116,10 @@ fn collect_declared(program: &ast::Program, out: &mut std::collections::HashSet<
             }
             ast::Item::Class(c) => {
                 out.insert(c.name.clone());
-                for field in &c.fields {
-                    out.insert(field.name.clone());
-                }
             }
             ast::Item::Enum(e) => {
                 if let Some(name) = &e.name {
                     out.insert(name.clone());
-                }
-                for v in &e.variants {
-                    out.insert(v.clone());
                 }
             }
             ast::Item::Typedef { name, .. } => {
