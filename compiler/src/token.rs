@@ -248,3 +248,30 @@ pub fn keyword(text: &str) -> Option<Kind> {
         _ => return None,
     })
 }
+
+/// A one-word assembly instruction HolyC lets you write as a statement, mapped to
+/// the 64-bit spelling this backend emits. `PUSHFD`/`POPFD` are 32-bit mnemonics;
+/// in 64-bit code they mean `pushfq`/`popfq`.
+pub fn bare_instruction(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "PUSHFD" => "pushfq",
+        "POPFD" => "popfq",
+        "PUSHF" => "pushfq",
+        "POPF" => "popfq",
+        "CLI" => "cli",
+        "STI" => "sti",
+        "HLT" => "hlt",
+        "NOP" => "nop",
+        "CLD" => "cld",
+        "STD" => "std",
+        "PAUSE" => "pause",
+        "CPUID" => "cpuid",
+        "RDTSC" => "rdtsc",
+        "LFENCE" => "lfence",
+        "MFENCE" => "mfence",
+        "SFENCE" => "sfence",
+        "UD2" => "ud2",
+        "IRET" | "IRETD" => "iretq",
+        _ => return None,
+    })
+}
