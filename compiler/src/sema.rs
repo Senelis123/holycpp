@@ -128,6 +128,23 @@ impl Sema {
     }
 
     pub fn check(mut self, program: &Program) -> (Stats, Vec<SemaError>) {
+        self.check_with(program, &[])
+    }
+
+    /// Check a file that is compiled on its own but is not alone: the rest of the
+    /// tree supplies the names it may use. Only the file's own items are checked;
+    /// the prelude is there for its classes, signatures and globals, so
+    /// `class MyMass:CMass` can still see the fields of a `CMass` from a header.
+    pub fn check_with(
+        mut self,
+        program: &Program,
+        prelude: &[&Program],
+    ) -> (Stats, Vec<SemaError>) {
+        for p in prelude {
+            for item in &p.items {
+                self.collect(item);
+            }
+        }
         for item in &program.items {
             self.collect(item);
         }
@@ -570,4 +587,9 @@ fn span_of_expr(expr: &Expr) -> Span {
 /// Check one program.
 pub fn check(program: &Program) -> (Stats, Vec<SemaError>) {
     Sema::new().check(program)
+}
+
+/// Check one program against the names of the rest of the tree.
+pub fn check_with(program: &Program, prelude: &[&Program]) -> (Stats, Vec<SemaError>) {
+    Sema::new().check_with(program, prelude)
 }
