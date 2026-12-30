@@ -1077,6 +1077,14 @@ impl<'a> Parser<'a> {
 
     fn parse_stmt(&mut self) -> Option<Stmt> {
         match self.peek() {
+            // HolyC lets an assembly instruction stand alone as a statement, usually
+            // with no semicolon: `PUSHFD` / `CLI` around a critical section. Without
+            // this the name is read as a type and the statement after it disappears.
+            Kind::Ident if crate::token::bare_instruction(&self.peek_token().text).is_some() => {
+                let token = self.bump();
+                self.eat(Kind::Semicolon);
+                Some(Stmt::Expr(Expr::Ident(token.text)))
+            }
             Kind::LBrace => self.parse_block(),
             Kind::Semicolon => {
                 self.bump();
