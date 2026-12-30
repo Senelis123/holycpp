@@ -94,14 +94,14 @@ app and a soldier in another, and `MySpring` is defined in six files. On the ful
 that is 507 files, 1,296,968 tokens, 10,429 top-level items, 6,332 functions, 606 classes,
 1,288 globals, 39,973 checked calls and 71,582 checked member accesses, in about two seconds. One file of
 the 507 still fails to parse, 1,946 semantic errors are reported, and the backend refuses
-3,102 constructs; every one of those numbers is printed by the tool rather than claimed
+3,004 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 506 parsed, 500 type-checked and
-358 compiled to assembly with no refusal at all. The gap between 500 and 358 is where the
+361 compiled to assembly with no refusal at all. The gap between 500 and 361 is where the
 backend work is, and it is the number to watch: the parser and the checker are close to
 done on this corpus, the code generator is not.
 
