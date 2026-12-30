@@ -148,6 +148,24 @@ fn switch_with_cases() {
 }
 
 #[test]
+fn a_statement_that_starts_with_an_unknown_name_is_an_assignment() {
+    // The bug this guards: an unknown name seen in type position used to be recorded
+    // as a type, so a later `i=0;` read as a declaration and the rest of the file
+    // fell over. `while (*buf=*st++)` is the TempleOS line that found it.
+    let items = items(
+        "U0 F(U8 *st)\n{\n  U8 buf[2];\n  while (*buf=*st++)\n    if (buf[0])\n      break;\n  i=0;\n}\n",
+    );
+    let Item::Function(f) = &items[0] else {
+        panic!("expected a function");
+    };
+    let Some(Stmt::Block(body)) = &f.body else {
+        panic!("expected a block");
+    };
+    assert!(matches!(&body[1], Stmt::While { .. }));
+    assert!(matches!(&body[2], Stmt::Expr(Expr::Assign { .. })));
+}
+
+#[test]
 fn a_broken_file_reports_an_error_instead_of_being_accepted() {
     // The point of the parser is to say no. `U0 F( {` cannot be a program.
     assert!(errors("U0 F( {\n}\n") > 0);
