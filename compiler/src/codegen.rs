@@ -241,6 +241,49 @@ impl Codegen {
                 }
             }
             Expr::Cast { ty, .. } => Some(ty.clone()),
+            Expr::Binary { op, lhs, rhs } => match op {
+                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
+                    Some(Type {
+                        base: "Bool".to_string(),
+                        pointers: 0,
+                        array: None,
+                        span: Span::default(),
+                    })
+                }
+                // Otherwise the wider of the two sides decides, and a float wins:
+                // `v*10.0` is a float because one side is.
+                _ => {
+                    let l = self.expr_type(lhs);
+                    let r = self.expr_type(rhs);
+                    let is_float = |t: &Option<Type>| {
+                        t.as_ref()
+                            .map(|t| t.base == "F64" || t.base == "F32")
+                            .unwrap_or(false)
+                    };
+                    if is_float(&l) || is_float(&r) {
+                        Some(Type {
+                            base: "F64".to_string(),
+                            pointers: 0,
+                            array: None,
+                            span: Span::default(),
+                        })
+                    } else {
+                        l.or(r)
+                    }
+                }
+            },
+            Expr::Int(_) | Expr::Char(_) => Some(Type {
+                base: "I64".to_string(),
+                pointers: 0,
+                array: None,
+                span: Span::default(),
+            }),
+            Expr::Float(_) => Some(Type {
+                base: "F64".to_string(),
+                pointers: 0,
+                array: None,
+                span: Span::default(),
+            }),
             Expr::Str(_) => Some(Type {
                 base: "U8".to_string(),
                 pointers: 1,
@@ -566,6 +609,33 @@ impl Codegen {
             Expr::Char(v) => {
                 let _ = writeln!(self.out, "  mov rax, {}", v);
             }
+            // A float lives in rax as its bit pattern; the arithmetic moves it into
+            // the vector registers and back. That keeps one expression model instead
+            // of two, at the cost of a move per operation, which is fine for a first
+            // backend and is written down here rather than discovered later.
+            Expr::Float(v) => {
+                let _ = writeln!(self.out, "  movabs rax, {}", v.to_bits());
+            }
+            // A cast only converts between a float and an integer in this subset;
+            // anything else is the same value with a different name, and that is what
+            // HolyC's C-style casts mean for the types handled here.
+            Expr::Cast { ty, expr: inner } => {
+                self.expr(inner);
+                let from_float = self
+                    .expr_type(inner)
+                    .map(|t| t.base == "F64" || t.base == "F32")
+                    .unwrap_or(false);
+                let to_float = ty.base == "F64" || ty.base == "F32";
+                match (from_float, to_float) {
+                    (true, false) => self
+                        .out
+                        .push_str("  movq xmm0, rax\n  cvttsd2si rax, xmm0\n"),
+                    (false, true) => self
+                        .out
+                        .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n"),
+                    _ => {}
+                }
+            }
             Expr::Member { .. } => {
                 let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
                 if self.lvalue_addr(expr) {
@@ -690,6 +760,46 @@ impl Codegen {
                 }
             }
             Expr::Binary { op, lhs, rhs } => {
+                let float = self
+                    .expr_type(lhs)
+                    .map(|t| t.base == "F64" || t.base == "F32")
+                    .unwrap_or(false)
+                    || self
+                        .expr_type(rhs)
+                        .map(|t| t.base == "F64" || t.base == "F32")
+                        .unwrap_or(false);
+                if float {
+                    self.expr(lhs);
+                    self.out.push_str("  push rax\n");
+                    self.expr(rhs);
+                    self.out
+                        .push_str("  movq xmm1, rax\n  pop rax\n  movq xmm0, rax\n");
+                    match op {
+                        BinOp::Add => self.out.push_str("  addsd xmm0, xmm1\n"),
+                        BinOp::Sub => self.out.push_str("  subsd xmm0, xmm1\n"),
+                        BinOp::Mul => self.out.push_str("  mulsd xmm0, xmm1\n"),
+                        BinOp::Div => self.out.push_str("  divsd xmm0, xmm1\n"),
+                        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
+                            self.out.push_str("  ucomisd xmm0, xmm1\n");
+                            let set = match op {
+                                BinOp::Lt => "setb",
+                                BinOp::Le => "setbe",
+                                BinOp::Gt => "seta",
+                                BinOp::Ge => "setae",
+                                BinOp::Eq => "sete",
+                                _ => "setne",
+                            };
+                            let _ = writeln!(self.out, "  {} al\n  movzx rax, al", set);
+                            return;
+                        }
+                        _ => self.error(
+                            Span::default(),
+                            "this operator is not supported for floats yet",
+                        ),
+                    }
+                    self.out.push_str("  movq rax, xmm0\n");
+                    return;
+                }
                 self.expr(lhs);
                 self.out.push_str("  push rax\n");
                 self.expr(rhs);
