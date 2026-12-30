@@ -1306,6 +1306,12 @@ impl Codegen {
                             let _ = writeln!(self.out, "  {} rax, rcx", op_instruction);
                             return;
                         }
+                        // `2.0**10` is a real power: the arguments are already in
+                        // xmm0 and xmm1, which is where libm's pow takes them, and
+                        // it returns in xmm0 as well.
+                        BinOp::Pow => {
+                            self.out.push_str(".extern pow\n  call pow\n");
+                        }
                         _ => self.error(
                             Span::default(),
                             format!("the float operator {:?} is not supported yet", op),
