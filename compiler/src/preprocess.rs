@@ -276,10 +276,18 @@ fn collect_into(
         {
             let name = tokens[i + 2].text.clone();
             let mut k = i + 3;
-            // `#define F(x) ...` has its `(` right after the name, on the same line.
+            // `#define F(x) ...` has its `(` touching the name. `#define BLK_SIZE
+            // (1<<9)` is a constant whose body happens to start with a bracket, and
+            // treating it as function-like loses the constant: `return BLK_SIZE`
+            // then compiles to zero. Adjacency is what separates the two, and the
+            // token offsets record it even though whitespace is not a token.
             let function_like = tokens
                 .get(k)
-                .map(|t| t.kind == Kind::LParen && t.span.start.line == tokens[i + 2].span.end.line)
+                .map(|t| {
+                    t.kind == Kind::LParen
+                        && t.span.start.line == tokens[i + 2].span.end.line
+                        && t.span.start.offset == tokens[i + 2].span.end.offset
+                })
                 .unwrap_or(false);
             let mut body = Vec::new();
             let mut last_end = tokens[i + 2].span.end.offset;
