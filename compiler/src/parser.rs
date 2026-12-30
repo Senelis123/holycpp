@@ -333,9 +333,10 @@ impl<'a> Parser<'a> {
             };
         }
         self.type_names.insert(name.clone());
+        let mut parent = None;
         if self.eat(Kind::Colon) {
-            if let Kind::Ident = self.peek() {
-                self.bump();
+            if is_name(self.peek()) {
+                parent = Some(self.bump().text);
             }
         }
         self.bump(); // '{'
@@ -427,6 +428,7 @@ impl<'a> Parser<'a> {
         self.eat(Kind::Semicolon);
         Item::Class(ClassDef {
             name,
+            parent,
             fields,
             is_union,
             span,
@@ -738,6 +740,9 @@ impl<'a> Parser<'a> {
                     }
                     text
                 }
+                // `CGDTEntry null;` names a field with a keyword, and HolyC allows
+                // it: a word is a word.
+                kind if is_name(kind) => self.bump().text,
                 _ => {
                     if top_level {
                         self.error("expected a declarator name");
@@ -1771,6 +1776,9 @@ fn is_name(kind: Kind) -> bool {
     matches!(
         kind,
         Kind::Ident
+            | Kind::KwNull
+            | Kind::KwTrue
+            | Kind::KwFalse
             | Kind::KwConst
             | Kind::KwStatic
             | Kind::KwPublic
