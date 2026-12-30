@@ -54,16 +54,18 @@ honest way to find out what the parser actually covers:
 ```
 $ holycpp corpus corpus/files
 lexed 97/99 files, 133389 tokens, 2 failed
-parsed 82/99 files, 1523 items, 17650 statements, 15 failed
+parsed 85/99 files, 1518 items, 17648 statements, 12 failed
 ```
 
-So 82 of 99 files become a syntax tree and 17 do not yet. The failures are not
-mysterious and they are the next work: an empty character constant (`''`), an array
-literal in an expression, an initializer list of bare names, and three words this
-language reserves as keywords while TempleOS uses them as ordinary identifiers: `match`,
-`throw` and `const`. Those three are a real decision about the dialect rather than a
-bug to paper over, and the numbers above are what the repository reports until they
-change.
+So 85 of 99 files become a syntax tree and 14 do not yet. One decision is already made and it moved
+the number: `match`, `throw` and `const` are contextual keywords, not reserved words,
+because TempleOS uses all three as ordinary names (`I64 match=1`, `U0 throw(I64 ch)`,
+`s.const=10000`) and old code compiling unchanged wins over keyword purity. The parser
+accepts a keyword wherever a field name can appear for the same reason.
+
+The remaining failures are the next work: an empty character constant (`''`), a dot
+that starts an expression, an `=` at the start of a statement, and an initializer list
+of bare names.
 
 `expected.txt` lists the files the front end is known to handle. The test runs over
 that list, so it is a regression guard rather than a claim about the whole sample: a
