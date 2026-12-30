@@ -123,6 +123,8 @@ pub enum Stmt {
         body: Box<Stmt>,
     },
     Case(Expr),
+    /// `case 1...5:` matches any value in the range, both ends included.
+    CaseRange(Expr, Expr),
     Default,
     Break,
     Continue,
