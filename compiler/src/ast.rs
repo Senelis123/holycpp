@@ -71,6 +71,10 @@ pub struct ClassDef {
     pub parent: Option<String>,
     pub fields: Vec<VarDecl>,
     pub is_union: bool,
+    /// Half-open ranges of `fields` that came from an anonymous union inside the
+    /// class. Those fields share one offset, and forgetting that lays them out one
+    /// after another, which compiles and reads the wrong bytes.
+    pub union_groups: Vec<(usize, usize)>,
     pub span: Span,
 }
 
