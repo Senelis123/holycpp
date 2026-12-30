@@ -200,7 +200,11 @@ fn fields_of_an_anonymous_union_share_one_offset() {
             }
         })
         .collect();
-    assert!(offsets.is_empty(), "no field should need an offset: {:?}", offsets);
+    assert!(
+        offsets.is_empty(),
+        "no field should need an offset: {:?}",
+        offsets
+    );
 }
 
 #[test]
@@ -209,4 +213,15 @@ fn a_class_named_in_capitals_still_declares_a_variable() {
     // declaration vanished. TempleOS names classes CD, CGDT, CCPU.
     let a = asm("class CD { I64 days; };\nI64 F()\n{\n  CD d;\n  d.days=7;\n  return d.days;\n}\n");
     assert!(a.contains("mov qword ptr [rbp-8], 0"), "{}", a);
+}
+
+#[test]
+fn a_class_that_declares_its_instance_keeps_the_class() {
+    // TempleOS writes `public class CGrGlbls { ... } gr;`, a class and its single
+    // instance in one statement. Keeping only `gr` left every field read through
+    // it without a layout.
+    let a = asm("class C { I64 a; I64 b; } one;\nI64 F()\n{\n  one.b=7;\n  return one.b;\n}\n");
+    // The class must be laid out: b sits at offset 8 and the instance is 16 bytes.
+    assert!(a.contains("add rax, 8"), "{}", a);
+    assert!(a.contains(".zero 16"), "{}", a);
 }
