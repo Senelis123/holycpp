@@ -961,17 +961,27 @@ fn tree_context(
     let mut preludes: std::collections::HashMap<String, ast::Program> =
         std::collections::HashMap::new();
     for dir in &dirs {
-        let mut items: Vec<ast::Item> = tree_items
-            .iter()
-            .filter(|(d, _)| d != dir)
-            .map(|(_, item)| item.clone())
-            .collect();
-        items.extend(
-            tree_items
-                .iter()
-                .filter(|(d, _)| d == dir)
-                .map(|(_, item)| item.clone()),
-        );
+        // Nearest definitions win: a file's own directory first, then the
+        // directories above it, then the rest of the tree. `class Unit` is a
+        // checkers piece in Demo/Games and a soldier in Apps/ToTheFront, and the
+        // code in ToTheFront/AIs must see the soldier.
+        let mut items: Vec<ast::Item> = Vec::new();
+        for rank in 0..3 {
+            items.extend(tree_items.iter().filter_map(|(d, item)| {
+                let distance = if d == dir {
+                    2
+                } else if dir.starts_with(&format!("{}/", d)) {
+                    1
+                } else {
+                    0
+                };
+                if distance == rank {
+                    Some(item.clone())
+                } else {
+                    None
+                }
+            }));
+        }
         preludes.insert(dir.clone(), ast::Program { items });
     }
     (shared, preludes, classes)
