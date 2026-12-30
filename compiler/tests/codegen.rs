@@ -262,3 +262,13 @@ fn a_prefix_increment_produces_the_new_value() {
     assert!(a.contains("add rax, 1"), "{}", a);
     assert!(a.contains("mov [rcx], rax"), "{}", a);
 }
+
+#[test]
+fn a_function_name_in_a_value_position_is_its_address() {
+    // HolyC fills a callback with a bare name: `draw_it=DrawIt;`. Without the
+    // address the name is unknown, which was the largest refusal in TempleOS.
+    let a = asm(
+        "I64 F()\n{\n  return 1;\n}\nI64 Main()\n{\n  I64 (*fp)(I64 x);\n  fp=F;\n  return 0;\n}\n",
+    );
+    assert!(a.contains("lea rax, [rip+F]"), "{}", a);
+}
