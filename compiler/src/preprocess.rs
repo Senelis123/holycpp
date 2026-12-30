@@ -249,10 +249,17 @@ pub fn expand_defines_with(
         // next to a literal joins two pieces of text: `ST_WARN_ST "Not Text File"`
         // is how TempleOS writes a warning. The rule above exists because a number
         // in that position is not text; a string is.
-        let body_is_text = shared
-            .get(&token.text)
-            .map(|body| body.len() == 1 && body[0].kind == Kind::Str)
-            .unwrap_or(false);
+        let body_is_text = match shared.get(&token.text) {
+            // What counts is the text after the body's own constants are pasted:
+            // `FILEMASK_TXT` is `FILEMASK_DD ";*.TXT*"`, and FILEMASK_DD is a
+            // literal, so the result is a run of string literals.
+            Some(body) => {
+                let mut probe = Vec::new();
+                substitute(body, &defs, &own, 0, &mut probe, token);
+                !probe.is_empty() && probe.iter().all(|t| t.kind == Kind::Str)
+            }
+            None => false,
+        };
         if token.kind == Kind::Ident
             && !after_member
             && (!(near_string && from_elsewhere) || body_is_text)
