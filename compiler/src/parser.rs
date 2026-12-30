@@ -1150,12 +1150,13 @@ impl<'a> Parser<'a> {
                 Kind::Dot | Kind::Arrow => {
                     let arrow = self.at(Kind::Arrow);
                     self.bump();
-                    let name = match self.peek() {
-                        Kind::Ident => self.bump().text,
-                        _ => {
-                            self.error("expected a member name");
-                            break;
-                        }
+                    // A field may be named with a word this language reserves:
+                    // TempleOS code has `s.const=10000`.
+                    let name = if is_name(self.peek()) {
+                        self.bump().text
+                    } else {
+                        self.error("expected a member name");
+                        break;
                     };
                     expr = Expr::Member {
                         base: Box::new(expr),
@@ -1271,6 +1272,26 @@ impl<'a> Parser<'a> {
             }
         }
     }
+}
+
+/// Whether a token can be used as a name. Keywords can: the language does not own
+/// a word strongly enough to break code that already uses it as a field.
+fn is_name(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Ident
+            | Kind::KwConst
+            | Kind::KwStatic
+            | Kind::KwPublic
+            | Kind::KwExtern
+            | Kind::KwMatch
+            | Kind::KwThrow
+            | Kind::KwDefault
+            | Kind::KwCase
+            | Kind::KwIn
+            | Kind::KwWhere
+            | Kind::KwMut
+    )
 }
 
 fn binary_op(kind: Kind) -> Option<(u8, BinOp, bool)> {
