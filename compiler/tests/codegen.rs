@@ -235,3 +235,12 @@ fn a_comma_expression_runs_each_part_and_keeps_the_last() {
     assert!(a.contains("mov rax, 4"), "{}", a);
     assert!(a.contains("add rax, rcx"), "{}", a);
 }
+
+#[test]
+fn adjacent_string_literals_become_one_string() {
+    // HolyC writes long messages as `"A" "B"`, and the parts join at compile time.
+    // Strings are emitted as bytes, so the joined text is 65 66 67 68 (ABCD).
+    let a = asm("I64 Main()\n{\n  \"<%s>\\n\",\"AB\" \"CD\";\n  return 0;\n}\n");
+    let abcd = "  .byte 65\n  .byte 66\n  .byte 67\n  .byte 68\n";
+    assert!(a.contains(abcd), "{}", a);
+}
