@@ -965,6 +965,21 @@ fn tree_context(
         // directories above it, then the rest of the tree. `class Unit` is a
         // checkers piece in Demo/Games and a soldier in Apps/ToTheFront, and the
         // code in ToTheFront/AIs must see the soldier.
+        // A class defined in the file's own directory wins outright: the other
+        // five `class MySpring` definitions in the tree are dropped, because the
+        // one laid out last is the one every later lookup uses and SpanMain.HC was
+        // reading a 16-field MySpring from another app instead of the 23-field one
+        // in Span.HH beside it. Only classes are dropped this way: globals of the
+        // same name are declared all over the tree and collapsing them cost five
+        // files when it was tried.
+        let own_classes: std::collections::HashSet<String> = tree_items
+            .iter()
+            .filter(|(d, _)| d == dir)
+            .filter_map(|(_, item)| match item {
+                ast::Item::Class(c) => Some(c.name.clone()),
+                _ => None,
+            })
+            .collect();
         let mut items: Vec<ast::Item> = Vec::new();
         for rank in 0..3 {
             items.extend(tree_items.iter().filter_map(|(d, item)| {
@@ -975,11 +990,17 @@ fn tree_context(
                 } else {
                     0
                 };
-                if distance == rank {
-                    Some(item.clone())
-                } else {
-                    None
+                if distance != rank {
+                    return None;
                 }
+                if rank < 2 {
+                    if let ast::Item::Class(c) = item {
+                        if own_classes.contains(&c.name) {
+                            return None;
+                        }
+                    }
+                }
+                Some(item.clone())
             }));
         }
         preludes.insert(dir.clone(), ast::Program { items });
@@ -1034,6 +1055,9 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             .unwrap_or_default();
         let empty = ast::Program { items: Vec::new() };
         let prelude = preludes.get(&dir).unwrap_or(&empty);
+        if std::env::var("HOLYC_DEBUG_LAYOUT").is_ok() {
+            eprintln!("file {}", path);
+        }
         let (_, codegen_errors) = codegen::Codegen::new().compile_with(&program, prelude);
         if !codegen_errors.is_empty() {
             first_build_failure.get_or_insert(format!("{}: {}", path, codegen_errors[0]));
