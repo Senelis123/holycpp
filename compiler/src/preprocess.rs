@@ -218,7 +218,7 @@ pub fn expand_defines_with(
     let mut skipped = vec![false; tokens.len()];
     collect_into(tokens, src, &mut own, &mut skipped);
     let mut defs: HashMap<String, Vec<Token>> = shared.clone();
-    for (name, body) in own {
+    for (name, body) in own.clone() {
         defs.insert(name, body);
     }
     if defs.is_empty() {
@@ -229,9 +229,25 @@ pub fn expand_defines_with(
         if skipped[index] {
             continue;
         }
-        if token.kind == Kind::Ident {
+        // `s.flags` and `p->flags` name a field, not the macro `flags`. Expanding
+        // a macro after a dot rewrites the field's name and the file stops
+        // compiling, which is one reason sharing macros across the tree broke
+        // fifty files the first time it was tried.
+        let after_member = matches!(
+            out.last().map(|t: &Token| t.kind),
+            Some(Kind::Dot) | Some(Kind::Arrow)
+        );
+        // HolyC joins a run of string literals into one, and a number in the middle
+        // of such a run is not text. A constant from another file landing there
+        // (`"A" CFG_DBG_DISTRO "B"` with 9 elsewhere) would turn a string into a
+        // syntax error, so a shared name is not expanded next to a string. The
+        // file's own defines still are, which is the behaviour it had before.
+        let near_string = matches!(out.last().map(|t: &Token| t.kind), Some(Kind::Str))
+            || tokens.get(index + 1).map(|t| t.kind) == Some(Kind::Str);
+        let from_elsewhere = shared.contains_key(&token.text) && !own.contains_key(&token.text);
+        if token.kind == Kind::Ident && !after_member && !(near_string && from_elsewhere) {
             if let Some(body) = defs.get(&token.text) {
-                substitute(body, &defs, 0, &mut out, token);
+                substitute(body, &defs, &own, 0, &mut out, token);
                 continue;
             }
         }
@@ -297,6 +313,7 @@ fn collect_into(
 fn substitute(
     body: &[Token],
     defs: &HashMap<String, Vec<Token>>,
+    local: &HashMap<String, Vec<Token>>,
     depth: usize,
     out: &mut Vec<Token>,
     at: &Token,
@@ -304,10 +321,16 @@ fn substitute(
     if depth > 16 {
         return;
     }
-    for token in body {
-        if token.kind == Kind::Ident {
+    for (position, token) in body.iter().enumerate() {
+        // A name from another file is not expanded next to a string literal: the
+        // literal run would gain a number and stop being a string. See the same
+        // rule in `expand_defines_with`.
+        let near_string = position > 0 && body[position - 1].kind == Kind::Str
+            || body.get(position + 1).map(|t| t.kind) == Some(Kind::Str);
+        let from_elsewhere = !local.contains_key(&token.text);
+        if token.kind == Kind::Ident && !(near_string && from_elsewhere) {
             if let Some(inner) = defs.get(&token.text) {
-                substitute(inner, defs, depth + 1, out, at);
+                substitute(inner, defs, local, depth + 1, out, at);
                 continue;
             }
         }
