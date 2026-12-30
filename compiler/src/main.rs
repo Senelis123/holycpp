@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use holycpp::{decode, lexer};
+use holycpp::{ast, decode, lexer, parser};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -18,6 +18,10 @@ fn main() -> ExitCode {
         },
         Some("corpus") => match args.get(2) {
             Some(dir) => corpus(dir),
+            None => usage(),
+        },
+        Some("parse") => match args.get(2) {
+            Some(path) => parse_file(path),
             None => usage(),
         },
         Some("--version") => {
@@ -35,6 +39,7 @@ fn main() -> ExitCode {
 fn usage() -> ExitCode {
     eprintln!("usage: holycpp lex <file>");
     eprintln!("       holycpp corpus <dir>");
+    eprintln!("       holycpp parse <file>");
     ExitCode::from(2)
 }
 
@@ -68,6 +73,97 @@ fn lex_file(path: &str) -> ExitCode {
     }
 }
 
+/// One file, parsed. The counts are the point: an item count of zero on a file
+/// that clearly has functions is a parser that quietly gave up, and the errors
+/// say where.
+fn parse_file(path: &str) -> ExitCode {
+    let src = match load(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let tokens = match lexer::lex(&src) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{}: {}", path, e);
+            return ExitCode::from(1);
+        }
+    };
+    let (program, errors) = parser::parse(&tokens, &src);
+    let counts = Counts::of(&program);
+    for e in errors.iter().take(20) {
+        eprintln!("{}: {}", path, e);
+    }
+    println!(
+        "{}: {} items, {} functions, {} statements, {} errors",
+        path,
+        program.items.len(),
+        counts.functions,
+        counts.statements,
+        errors.len()
+    );
+    if errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+#[derive(Default)]
+struct Counts {
+    functions: usize,
+    statements: usize,
+}
+
+impl Counts {
+    fn of(program: &ast::Program) -> Counts {
+        let mut counts = Counts::default();
+        for item in &program.items {
+            counts.item(item);
+        }
+        counts
+    }
+
+    fn item(&mut self, item: &ast::Item) {
+        match item {
+            ast::Item::Function(f) => {
+                self.functions += 1;
+                if let Some(body) = &f.body {
+                    self.stmt(body);
+                }
+            }
+            ast::Item::Stmt(s) => self.stmt(s),
+            _ => {}
+        }
+    }
+
+    fn stmt(&mut self, stmt: &ast::Stmt) {
+        self.statements += 1;
+        match stmt {
+            ast::Stmt::Block(list) => {
+                for s in list {
+                    self.stmt(s);
+                }
+            }
+            ast::Stmt::If {
+                then, otherwise, ..
+            } => {
+                self.stmt(then);
+                if let Some(o) = otherwise {
+                    self.stmt(o);
+                }
+            }
+            ast::Stmt::While { body, .. } | ast::Stmt::DoWhile { body, .. } => self.stmt(body),
+            ast::Stmt::For { body, .. } => self.stmt(body),
+            ast::Stmt::Switch { body, .. } => self.stmt(body),
+            ast::Stmt::Label(_, inner) => self.stmt(inner),
+            _ => {}
+        }
+    }
+}
+
 /// Every HolyC source under `dir`, lexed. A file that fails prints its first error
 /// and counts against the total; the exit code is non-zero if any file failed, so
 /// this can be a test rather than a report somebody has to read.
@@ -81,6 +177,10 @@ fn corpus(dir: &str) -> ExitCode {
     let mut ok = 0usize;
     let mut failed = 0usize;
     let mut tokens = 0usize;
+    let mut parsed = 0usize;
+    let mut parse_failed = 0usize;
+    let mut items = 0usize;
+    let mut statements = 0usize;
     for path in &files {
         let src = match load(path) {
             Ok(s) => s,
@@ -94,6 +194,16 @@ fn corpus(dir: &str) -> ExitCode {
             Ok(t) => {
                 ok += 1;
                 tokens += t.len();
+                let (program, errors) = parser::parse(&t, &src);
+                let counts = Counts::of(&program);
+                items += program.items.len();
+                statements += counts.statements;
+                if errors.is_empty() {
+                    parsed += 1;
+                } else {
+                    parse_failed += 1;
+                    eprintln!("{}: {}", path, errors[0]);
+                }
             }
             Err(e) => {
                 failed += 1;
@@ -108,7 +218,15 @@ fn corpus(dir: &str) -> ExitCode {
         tokens,
         failed
     );
-    if failed > 0 {
+    println!(
+        "parsed {}/{} files, {} items, {} statements, {} failed",
+        parsed,
+        files.len(),
+        items,
+        statements,
+        parse_failed
+    );
+    if failed > 0 || parse_failed > 0 {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
