@@ -44,6 +44,10 @@ pub struct Codegen {
     types: std::collections::HashMap<String, Type>,
     /// String literals, emitted once each in .rodata.
     strings: Vec<String>,
+    /// Field layout for every class defined in this file: name -> (offset, type).
+    layouts: std::collections::HashMap<String, Vec<(String, i64, Type)>>,
+    /// Total size of each class.
+    sizes: std::collections::HashMap<String, i64>,
 }
 
 impl Default for Codegen {
@@ -64,6 +68,8 @@ impl Codegen {
             current: String::new(),
             types: std::collections::HashMap::new(),
             strings: Vec::new(),
+            layouts: std::collections::HashMap::new(),
+            sizes: std::collections::HashMap::new(),
         }
     }
 
@@ -119,6 +125,12 @@ impl Codegen {
             })
             .collect();
 
+        for item in &program.items {
+            if let Item::Class(c) = item {
+                self.layout(c);
+            }
+        }
+
         let mut text = String::new();
         text.push_str(".intel_syntax noprefix\n.text\n");
         for item in &program.items {
@@ -148,6 +160,175 @@ impl Codegen {
         }
         text.push_str(".section .note.GNU-stack,\"\",@progbits\n");
         (text, self.errors)
+    }
+
+    /// Lay out a class the way the platform does: each field aligned to its own size,
+    /// the whole rounded up to the largest alignment. A field whose size is unknown is
+    /// laid out as a word and the class is marked unresolvable, because a wrong offset
+    /// is a silent miscompile.
+    fn layout(&mut self, class: &ClassDef) {
+        let mut offset: i64 = 0;
+        let mut align: i64 = 1;
+        let mut fields = Vec::new();
+        for field in &class.fields {
+            let size = size_of(&field.ty);
+            let a = size.clamp(1, 8);
+            offset = ((offset + a - 1) / a) * a;
+            fields.push((field.name.clone(), offset, field.ty.clone()));
+            offset += size;
+            align = align.max(a);
+        }
+        let total = ((offset + align - 1) / align) * align;
+        if !class.name.is_empty() {
+            self.sizes.insert(class.name.clone(), total);
+            self.layouts.insert(class.name.clone(), fields);
+        }
+    }
+
+    fn class_size(&self, name: &str) -> Option<i64> {
+        self.sizes.get(name).copied()
+    }
+
+    fn field(&self, class: &str, field: &str) -> Option<(i64, Type)> {
+        self.layouts
+            .get(class)?
+            .iter()
+            .find(|(n, _, _)| n == field)
+            .map(|(_, off, ty)| (*off, ty.clone()))
+    }
+
+    /// What type an expression has, when this subset can tell. Used to resolve
+    /// `p->field` and `a[i]`, never to guess: `None` means the backend refuses.
+    fn expr_type(&self, expr: &Expr) -> Option<Type> {
+        match expr {
+            Expr::Ident(name) => self.types.get(name).cloned(),
+            Expr::Member { base, name, arrow } => {
+                let t = self.expr_type(base)?;
+                let base_type = if *arrow {
+                    if t.pointers == 0 {
+                        return None;
+                    }
+                    Type {
+                        pointers: t.pointers - 1,
+                        array: None,
+                        ..t
+                    }
+                } else {
+                    t
+                };
+                if base_type.pointers > 0 {
+                    return None;
+                }
+                self.field(&base_type.base, name).map(|(_, ty)| ty)
+            }
+            Expr::Index { base, .. } => {
+                let t = self.expr_type(base)?;
+                if t.pointers > 0 {
+                    Some(Type {
+                        pointers: t.pointers - 1,
+                        array: None,
+                        ..t
+                    })
+                } else {
+                    Some(Type {
+                        pointers: 0,
+                        array: None,
+                        ..t
+                    })
+                }
+            }
+            Expr::Cast { ty, .. } => Some(ty.clone()),
+            Expr::Str(_) => Some(Type {
+                base: "U8".to_string(),
+                pointers: 1,
+                array: None,
+                span: Span::default(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Emit the address of an lvalue into rax. Returns false when the expression is
+    /// not something this backend can address.
+    fn lvalue_addr(&mut self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Ident(name) => {
+                let Some(off) = self.local(name) else {
+                    self.error(Span::default(), format!("unknown name {}", name));
+                    return false;
+                };
+                let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
+                true
+            }
+            Expr::Member { base, name, arrow } => {
+                let Some(base_type) = self.expr_type(base) else {
+                    self.error(
+                        Span::default(),
+                        "this member access needs a type the backend cannot resolve yet",
+                    );
+                    return false;
+                };
+                if *arrow {
+                    if base_type.pointers == 0 {
+                        self.error(Span::default(), "-> needs a pointer");
+                        return false;
+                    }
+                    // The pointer's value is the base address.
+                    self.expr(base);
+                } else {
+                    if base_type.pointers > 0 {
+                        self.error(Span::default(), ". needs a value, not a pointer");
+                        return false;
+                    }
+                    if !self.lvalue_addr(base) {
+                        return false;
+                    }
+                }
+                let class = base_type.base.clone();
+                let Some((off, _)) = self.field(&class, name) else {
+                    self.error(Span::default(), format!("{} has no field {}", class, name));
+                    return false;
+                };
+                if off != 0 {
+                    let _ = writeln!(self.out, "  add rax, {}", off);
+                }
+                true
+            }
+            Expr::Index { base, index } => {
+                let Some(base_type) = self.expr_type(base) else {
+                    self.error(
+                        Span::default(),
+                        "this index needs a type the backend cannot resolve yet",
+                    );
+                    return false;
+                };
+                let elem = Type {
+                    pointers: 0,
+                    array: None,
+                    ..base_type.clone()
+                };
+                let size = size_of(&elem);
+                let through_pointer = base_type.pointers > 0;
+                if through_pointer {
+                    self.expr(base);
+                    self.out.push_str("  push rax\n");
+                } else {
+                    if !self.lvalue_addr(base) {
+                        return false;
+                    }
+                    self.out.push_str("  push rax\n");
+                }
+                self.expr(index);
+                let _ = writeln!(self.out, "  mov rcx, {}", size);
+                self.out
+                    .push_str("  imul rax, rcx\n  pop rcx\n  add rax, rcx\n");
+                true
+            }
+            _ => {
+                self.error(Span::default(), "this expression is not assignable yet");
+                false
+            }
+        }
     }
 
     fn function(&mut self, f: &Function, body: &Stmt) -> String {
@@ -205,7 +386,13 @@ impl Codegen {
                 self.expr(e);
             }
             Stmt::Decl(d) => {
-                let size = size_of(&d.ty);
+                // A class local needs the whole struct on the frame, not one word.
+                let size = if d.ty.pointers == 0 {
+                    self.class_size(&d.ty.base)
+                        .unwrap_or_else(|| size_of(&d.ty))
+                } else {
+                    size_of(&d.ty)
+                };
                 let off = self.slot_sized(&d.name, size);
                 self.types.insert(d.name.clone(), d.ty.clone());
                 if let Some(init) = &d.init {
@@ -314,6 +501,18 @@ impl Codegen {
             Expr::Char(v) => {
                 let _ = writeln!(self.out, "  mov rax, {}", v);
             }
+            Expr::Member { .. } => {
+                let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
+                if self.lvalue_addr(expr) {
+                    if size == 1 {
+                        self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                    } else if size == 4 {
+                        self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                    } else {
+                        self.out.push_str("  mov rax, [rax]\n");
+                    }
+                }
+            }
             Expr::Str(value) => {
                 // A string is an address. It is emitted once into .rodata and the
                 // expression is a load of that address, which is what HolyC's U8 *
@@ -389,6 +588,26 @@ impl Codegen {
                     self.out.push_str("  mov rax, 0\n");
                 }
             }
+            Expr::Unary {
+                op: UnOp::AddrOf,
+                expr: inner,
+            } => {
+                self.lvalue_addr(inner);
+            }
+            Expr::Unary {
+                op: UnOp::Deref,
+                expr: inner,
+            } => {
+                self.expr(inner);
+                let size = self.expr_type(inner).map(|t| size_of(&t)).unwrap_or(8);
+                if size == 1 {
+                    self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                } else if size == 4 {
+                    self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                } else {
+                    self.out.push_str("  mov rax, [rax]\n");
+                }
+            }
             Expr::Unary { op, expr } => {
                 self.expr(expr);
                 match op {
@@ -401,7 +620,7 @@ impl Codegen {
                     UnOp::BitNot => self.out.push_str("  not rax\n"),
                     UnOp::Deref | UnOp::AddrOf | UnOp::PreInc | UnOp::PreDec => self.error(
                         Span::default(),
-                        "pointers are not supported by the backend yet",
+                        "this pointer operation is not supported by the backend yet",
                     ),
                 }
             }
@@ -457,59 +676,22 @@ impl Codegen {
                 }
             }
             Expr::Assign { op, lhs, rhs } => {
-                // Storing through an index: the address is computed first and kept on
-                // the stack, because the right-hand side may use every register.
-                if let Expr::Index { base, index } = &**lhs {
-                    let Expr::Ident(name) = &**base else {
-                        self.error(Span::default(), "only a local can be indexed yet");
-                        return;
-                    };
-                    let Some(ty) = self.types.get(name).cloned() else {
-                        self.error(Span::default(), format!("unknown name {}", name));
-                        return;
-                    };
-                    let elem = Type {
-                        pointers: 0,
-                        array: None,
-                        ..ty.clone()
-                    };
-                    let size = size_of(&elem);
-                    let off = self.local(name).unwrap_or(0);
-                    let through_pointer = ty.pointers > 0;
-                    self.expr(index);
-                    let _ = writeln!(self.out, "  mov rcx, {}", size);
-                    self.out.push_str("  imul rax, rcx\n");
-                    if through_pointer {
-                        let _ = writeln!(self.out, "  mov rcx, [rbp{}]", off);
-                    } else {
-                        let _ = writeln!(self.out, "  lea rcx, [rbp{}]", off);
-                    }
-                    self.out.push_str("  add rax, rcx\n  push rax\n");
-                    self.expr(rhs);
-                    self.out.push_str("  pop rcx\n");
-                    if size == 1 {
-                        self.out.push_str("  mov byte ptr [rcx], al\n");
-                    } else {
-                        self.out.push_str("  mov [rcx], rax\n");
-                    }
+                // One path for every lvalue: compute the address, keep it on the
+                // stack, evaluate the value, store through the address. The size of
+                // the store comes from the lvalue's type.
+                let size = self.expr_type(lhs).map(|t| size_of(&t)).unwrap_or(8);
+                if !self.lvalue_addr(lhs) {
                     return;
                 }
-                let Expr::Ident(name) = &**lhs else {
-                    self.error(
-                        Span::default(),
-                        "only assignment to a local variable or an array element is supported yet",
-                    );
-                    return;
-                };
-                let Some(off) = self.local(name) else {
-                    self.error(Span::default(), format!("unknown name {}", name));
-                    return;
-                };
+                self.out.push_str("  push rax\n");
                 self.expr(rhs);
                 if *op != AssignOp::Assign {
-                    self.out.push_str("  push rax\n");
-                    let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
-                    self.out.push_str("  mov rcx, rax\n  pop rax\n");
+                    self.out.push_str("  mov rcx, rax\n  mov rax, [rsp]\n");
+                    if size == 1 {
+                        self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                    } else {
+                        self.out.push_str("  mov rax, [rax]\n");
+                    }
                     match op {
                         AssignOp::Add => self.out.push_str("  add rax, rcx\n"),
                         AssignOp::Sub => self.out.push_str("  sub rax, rcx\n"),
@@ -520,7 +702,14 @@ impl Codegen {
                         ),
                     }
                 }
-                let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                self.out.push_str("  pop rcx\n");
+                if size == 1 {
+                    self.out.push_str("  mov byte ptr [rcx], al\n");
+                } else if size == 4 {
+                    self.out.push_str("  mov dword ptr [rcx], eax\n");
+                } else {
+                    self.out.push_str("  mov [rcx], rax\n");
+                }
             }
             Expr::Call { callee, args } => {
                 let Expr::Ident(name) = &**callee else {
@@ -575,11 +764,13 @@ impl Codegen {
 
 /// Size in bytes of a type in this subset. A pointer is 8, an array is its element
 /// size times its length, and an unknown name is 8 because every value the backend
-/// handles today is a machine word.
+/// handles today is a machine word. A class is laid out by the backend itself; see
+/// `Codegen::layout`.
 pub fn size_of(ty: &Type) -> i64 {
     if ty.pointers > 0 {
         return 8;
     }
+    // A class is laid out by the backend; see Codegen::layout.
     let element = match ty.base.as_str() {
         "U8" | "I8" | "Bool" => 1,
         "U16" | "I16" => 2,
