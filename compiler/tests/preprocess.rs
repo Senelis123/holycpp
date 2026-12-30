@@ -148,3 +148,26 @@ fn a_field_name_is_not_a_macro_use() {
     let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
     assert!(texts.contains(&"flags"), "{:?}", texts);
 }
+
+#[test]
+fn a_define_whose_body_starts_with_a_bracket_is_a_constant() {
+    // `#define BLK_SIZE (1<<9)` is a constant with a parenthesised body, not a
+    // function-like macro. Reading it as one dropped the definition and
+    // `return BLK_SIZE;` compiled to zero: wrong code with no diagnostic.
+    let src = "#define BLK_SIZE (1<<9)\nI64 F()\n{\n  return BLK_SIZE;\n}\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(!texts.contains(&"BLK_SIZE"), "{:?}", texts);
+    assert!(texts.contains(&"9"), "{:?}", texts);
+}
+
+#[test]
+fn a_function_like_define_is_still_left_alone() {
+    // The bracket that touches the name is what makes it function-like.
+    let src = "#define ADD(a,b) ((a)+(b))\nI64 F()\n{\n  return ADD(1,2);\n}\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"ADD"), "{:?}", texts);
+}
