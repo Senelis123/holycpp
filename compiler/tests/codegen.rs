@@ -1,0 +1,80 @@
+//! Backend tests. They check the shape of the emitted assembler and that the backend
+//! refuses what it cannot do; the end-to-end proof (assemble, link, run, compare the
+//! answer) is in the README, because it needs gcc and a linker.
+
+use holycpp::ast::Program;
+use holycpp::codegen::compile;
+use holycpp::lexer::lex;
+use holycpp::parser::parse;
+
+fn program(src: &str) -> Program {
+    let tokens = lex(src).expect("lex");
+    let (program, errors) = parse(&tokens, src);
+    assert!(errors.is_empty(), "parse errors: {:?}", errors);
+    program
+}
+
+fn asm(src: &str) -> String {
+    let (text, errors) = compile(&program(src));
+    assert!(errors.is_empty(), "codegen errors: {:?}", errors);
+    text
+}
+
+#[test]
+fn a_function_gets_a_frame_and_a_return_label() {
+    let a = asm("I64 Answer()\n{\n  return 42;\n}\n");
+    assert!(a.contains(".globl Answer"), "{}", a);
+    assert!(a.contains("Answer:"), "{}", a);
+    assert!(a.contains("mov rax, 42"), "{}", a);
+    assert!(a.contains(".Lret_Answer:"), "{}", a);
+    assert!(a.contains("leave"), "{}", a);
+    assert!(a.contains("ret"), "{}", a);
+}
+
+#[test]
+fn parameters_arrive_in_the_system_v_registers() {
+    let a = asm("I64 Add(I64 a,I64 b)\n{\n  return a+b;\n}\n");
+    assert!(a.contains("mov [rbp-8], rdi"), "{}", a);
+    assert!(a.contains("mov [rbp-16], rsi"), "{}", a);
+    assert!(a.contains("add rax, rcx"), "{}", a);
+}
+
+#[test]
+fn a_call_passes_its_arguments_in_registers() {
+    let a = asm("I64 F(I64 x)\n{\n  return x;\n}\nI64 G()\n{\n  return F(7);\n}\n");
+    assert!(a.contains("call F"), "{}", a);
+    assert!(a.contains("pop rdi"), "{}", a);
+}
+
+#[test]
+fn main_becomes_a_c_entry_point() {
+    let a = asm("I64 Main()\n{\n  return 0;\n}\n");
+    assert!(a.contains(".globl main"), "{}", a);
+    assert!(a.contains("call Main"), "{}", a);
+}
+
+#[test]
+fn a_while_loop_branches_back() {
+    let a = asm("I64 F(I64 n)\n{\n  while (n>0)\n    n=n-1;\n  return n;\n}\n");
+    assert!(a.contains(".Lwhile"), "{}", a);
+    assert!(a.contains("jmp .Lwhile"), "{}", a);
+}
+
+#[test]
+fn an_unsupported_statement_is_refused_not_guessed() {
+    let (_, errors) = compile(&program(
+        "I64 F(I64 x)\n{\n  switch (x) {\n    case 1: return 1;\n  }\n  return 0;\n}\n",
+    ));
+    assert!(!errors.is_empty(), "switch must be refused, not compiled");
+    assert!(
+        errors[0].message.contains("not supported"),
+        "{:?}",
+        errors[0].message
+    );
+}
+
+#[test]
+fn a_string_is_refused_rather_than_miscompiled() {
+    let (_, errors) = compile(&program("I64 F()\n{\n  return \"x\";\n}\n"));
+    assert!(!errors.is_empty(), "a string has no backend yet");
+}
