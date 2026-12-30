@@ -1,0 +1,248 @@
+//! The shape of a HolyC++ translation unit.
+//!
+//! It is deliberately close to HolyC and not to C: a file is a list of items, and
+//! an item may be a declaration, a definition, or a statement. Statements at the
+//! top level are legal and run at compile time, which is the difference that
+//! makes a C parser unusable here.
+
+use crate::token::{Span, Token};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Program {
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Function(Function),
+    Decl(VarDecl),
+    Class(ClassDef),
+    Enum(EnumDef),
+    Typedef {
+        name: String,
+        ty: Type,
+        span: Span,
+    },
+    /// A `#...` line, kept whole. The parser does not act on it yet, and it must
+    /// not lose it either: `#define` and `#include` decide what the tokens mean.
+    Directive {
+        name: String,
+        tokens: Vec<Token>,
+        span: Span,
+    },
+    /// Top-level code. HolyC runs this while compiling, so it is an item, not a
+    /// mistake.
+    Stmt(Stmt),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Function {
+    pub name: String,
+    pub ret: Type,
+    pub params: Vec<Param>,
+    pub body: Option<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub ty: Type,
+    /// A default value, as in `I64 flags=0`. HolyC fills the missing argument at
+    /// the call site, so the default belongs to the declaration.
+    pub default: Option<Expr>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VarDecl {
+    pub name: String,
+    pub ty: Type,
+    pub init: Option<Expr>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassDef {
+    pub name: String,
+    pub fields: Vec<VarDecl>,
+    pub is_union: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnumDef {
+    pub name: Option<String>,
+    pub variants: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Type {
+    /// `I64`, `U8`, `F64`, or the name of a class, union or typedef.
+    pub base: String,
+    pub pointers: u32,
+    pub array: Option<usize>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stmt {
+    Block(Vec<Stmt>),
+    Expr(Expr),
+    Decl(VarDecl),
+    If {
+        cond: Expr,
+        then: Box<Stmt>,
+        otherwise: Option<Box<Stmt>>,
+    },
+    While {
+        cond: Expr,
+        body: Box<Stmt>,
+    },
+    DoWhile {
+        body: Box<Stmt>,
+        cond: Expr,
+    },
+    For {
+        init: Option<Box<Stmt>>,
+        cond: Option<Expr>,
+        step: Option<Expr>,
+        body: Box<Stmt>,
+    },
+    Switch {
+        scrutinee: Expr,
+        body: Box<Stmt>,
+    },
+    Case(Expr),
+    Default,
+    Break,
+    Continue,
+    Return(Option<Expr>),
+    Goto(String),
+    Label(String, Box<Stmt>),
+    /// `asm { ... }`: the tokens are kept verbatim for the backend to hand to the
+    /// assembler, because rewriting them would change what the program does.
+    Asm(Vec<Token>),
+    Directive {
+        name: String,
+        tokens: Vec<Token>,
+        span: Span,
+    },
+    Empty,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expr {
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Char(i64),
+    Ident(String),
+    Bool(bool),
+    Null,
+    /// A `{...}` initializer list, as in `Complex zeros[4]={{1.0,0}}`.
+    Init(Vec<Expr>),
+    /// `a, b, c` as one expression. HolyC uses it for the print statement:
+    /// a statement that begins with a string literal and a comma prints.
+    Comma(Vec<Expr>),
+    /// Text that is written next to other text and joins it: a macro that expands
+    /// to a string, followed by a literal, as in `PopUpCancelOk(ST_WARN_ST "x")`.
+    Concat(Vec<Expr>),
+    /// An argument the caller left out: `FileFind("~/x",,FUF_JUST_DIRS)`. HolyC
+    /// allows it and fills the default, so the parser keeps the hole.
+    Missing,
+    /// A `$...$` DolDoc command used as a value.
+    DolDoc(String),
+    Unary {
+        op: UnOp,
+        expr: Box<Expr>,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    Assign {
+        op: AssignOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    Ternary {
+        cond: Box<Expr>,
+        then: Box<Expr>,
+        otherwise: Box<Expr>,
+    },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
+    Member {
+        base: Box<Expr>,
+        name: String,
+        arrow: bool,
+    },
+    Cast {
+        ty: Type,
+        expr: Box<Expr>,
+    },
+    SizeofType(Type),
+    SizeofExpr(Box<Expr>),
+    Postfix {
+        expr: Box<Expr>,
+        increment: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Pos,
+    Not,
+    BitNot,
+    Deref,
+    AddrOf,
+    PreInc,
+    PreDec,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Pow,
+    Shl,
+    Shr,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    BitAnd,
+    BitXor,
+    BitOr,
+    And,
+    Or,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssignOp {
+    Assign,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    BitAnd,
+    BitXor,
+    BitOr,
+}
