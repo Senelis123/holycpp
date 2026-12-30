@@ -10,6 +10,7 @@ pub mod codegen;
 pub mod decode;
 pub mod lexer;
 pub mod parser;
+pub mod preprocess;
 pub mod sema;
 pub mod token;
 
@@ -17,5 +18,6 @@ pub use codegen::{compile, Codegen, CodegenError};
 pub use decode::{decode, Encoding};
 pub use lexer::{lex, LexError};
 pub use parser::{parse, ParseError, Parser};
+pub use preprocess::{expand, includes_in, Expansion};
 pub use sema::{check, Sema, SemaError, Stats};
 pub use token::{Kind, Pos, Span, Token};
