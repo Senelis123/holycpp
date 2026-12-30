@@ -910,6 +910,27 @@ impl Codegen {
                 }
                 let _ = writeln!(self.out, "  call {}", name);
             }
+            // `"value %d\n",x;` is HolyC's print statement: a statement that begins
+            // with a string literal prints it with the values that follow.
+            Expr::Comma(list) if matches!(list.first(), Some(Expr::Str(_))) => {
+                const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+                for arg in list.iter().skip(ARG_REGS.len()).rev() {
+                    self.expr(arg);
+                    self.out.push_str("  push rax\n");
+                }
+                for arg in list.iter().take(ARG_REGS.len()) {
+                    self.expr(arg);
+                    self.out.push_str("  push rax\n");
+                }
+                for reg in ARG_REGS.iter().take(list.len().min(ARG_REGS.len())).rev() {
+                    let _ = writeln!(self.out, "  pop {}", reg);
+                }
+                self.out.push_str("  mov al, 0\n  call printf\n");
+                let extra = list.len().saturating_sub(ARG_REGS.len());
+                if extra > 0 {
+                    let _ = writeln!(self.out, "  add rsp, {}", extra * 8);
+                }
+            }
             Expr::Postfix { expr, increment } => {
                 let Expr::Ident(name) = &**expr else {
                     self.error(Span::default(), "only a local can be incremented yet");
