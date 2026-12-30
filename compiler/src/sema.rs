@@ -313,6 +313,13 @@ impl Sema {
                 }
                 self.expr(e);
             }
+            Stmt::CaseRange(low, high) => {
+                if self.switches == 0 {
+                    self.error(span_of_expr(low), "case outside a switch");
+                }
+                self.expr(low);
+                self.expr(high);
+            }
             Stmt::Default => {
                 if self.switches == 0 {
                     self.error(self.current, "default outside a switch");
