@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use holycpp::{ast, codegen, decode, lexer, parser, preprocess, sema, token};
+use holycpp::{ast, codegen, consteval, decode, lexer, parser, preprocess, sema, token};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -902,6 +902,11 @@ fn tree_context(
     let mut classes: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut defined: std::collections::HashMap<String, Option<Vec<token::Token>>> =
         std::collections::HashMap::new();
+    // `DefinePrint("DCOS","%12.9f",...)` creates a constant at compile time, and
+    // the whole tree can use it afterwards. These are folded from the expressions
+    // in the corpus itself; a value that cannot be folded stays absent.
+    let mut constants: std::collections::HashMap<String, consteval::Value> =
+        std::collections::HashMap::new();
     let mut tree_items: Vec<(String, ast::Item)> = Vec::new();
     for path in paths {
         let Ok(src) = load_expanded(path, search) else {
@@ -916,6 +921,7 @@ fn tree_context(
             collect_declared(&program, &mut declared);
             collect_classes(&program, &mut classes);
             defineprint_names(&tokens, &mut declared);
+            consteval::collect_in_items(&program.items, &mut constants);
             // The rest of the tree is what this file is allowed to know about: its
             // classes, its globals and its signatures.
             let dir = std::path::Path::new(path)
@@ -951,6 +957,23 @@ fn tree_context(
         }
     }
     let shared = select_shared(&defined, &declared, &classes);
+
+    // A second pass with the tree's constants pasted in, so `DefinePrint` calls can
+    // be folded: their expressions are written in terms of shared constants like
+    // `HEX_SIDE` and `pi`, which the first pass has not expanded yet.
+    for path in paths {
+        let Ok(src) = load_expanded(path, search) else {
+            continue;
+        };
+        let Ok(tokens) = lexer::lex(&src) else {
+            continue;
+        };
+        let tokens = preprocess::expand_defines_with(&tokens, &src, &shared);
+        let (program, errors) = parser::parse(&tokens, &src);
+        if errors.is_empty() {
+            consteval::collect_in_items(&program.items, &mut constants);
+        }
+    }
     // A class name can be defined in several files, each in its own program:
     // `Unit` is a game piece in one app and a font unit in another. A file sees the
     // rest of the tree first and then its own directory's definitions, so the ones
@@ -1003,7 +1026,30 @@ fn tree_context(
                 Some(item.clone())
             }));
         }
+        for (name, value) in &constants {
+            items.push(ast::Item::Decl(ast::VarDecl {
+                name: name.clone(),
+                ty: ast::Type {
+                    base: if value.integer { "I64" } else { "F64" }.to_string(),
+                    pointers: 0,
+                    array: None,
+                    span: token::Span::default(),
+                },
+                init: Some(if value.integer {
+                    ast::Expr::Int(value.v as i64)
+                } else {
+                    ast::Expr::Float(value.v)
+                }),
+                span: token::Span::default(),
+            }));
+        }
         preludes.insert(dir.clone(), ast::Program { items });
+    }
+    if std::env::var("HOLYC_DEBUG_CONSTANT").is_ok() {
+        eprintln!("defineprint constants: {}", constants.len());
+        for (name, v) in &constants {
+            eprintln!("  {} = {}", name, v.v);
+        }
     }
     (shared, preludes, classes)
 }
