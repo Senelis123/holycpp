@@ -244,3 +244,13 @@ fn adjacent_string_literals_become_one_string() {
     let abcd = "  .byte 65\n  .byte 66\n  .byte 67\n  .byte 68\n";
     assert!(a.contains(abcd), "{}", a);
 }
+
+#[test]
+fn a_function_pointer_call_goes_through_the_register() {
+    // `fp=&F; fp(3)` is a call through a variable: the address is kept on the stack
+    // while the arguments are evaluated, then called through r11.
+    let a = asm("I64 F(I64 x)\n{\n  return x+x;\n}\nI64 Main()\n{\n  I64 (*fp)(I64 x);\n  fp=&F;\n  return fp(21);\n}\n");
+    assert!(a.contains("lea rax, [rip+F]"), "{}", a);
+    assert!(a.contains("call r11"), "{}", a);
+    assert!(!a.contains("call fp"), "{}", a);
+}
