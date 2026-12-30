@@ -662,6 +662,25 @@ impl<'a> Parser<'a> {
                 self.bump();
                 self.bump().text
             }
+            // The same shape, but the type is defined in another file of the tree:
+            // `public _extern SYS_CODE_BP CBlkPool *sys_code_bp;` in KernelB.HH
+            // names a class from KernelA.HH, so this file does not know it yet.
+            // An all-caps first name in front of a CamelCase second one is a
+            // memory attribute, not a type: HolyC's types are CamelCase or all
+            // caps, and a declaration whose type is a single CamelCase name keeps
+            // working because that branch above is tried first.
+            Kind::Ident
+                if !self.is_known_type(&self.peek_token().text)
+                    && is_shouty(&self.peek_token().text)
+                    && self
+                        .tokens
+                        .get(self.pos + 1)
+                        .map(|t| t.kind == Kind::Ident && is_camel(&t.text))
+                        .unwrap_or(false) =>
+            {
+                self.bump();
+                self.bump().text
+            }
             Kind::Ident => self.bump().text,
             kind if self.is_type_start(kind) => self.bump().text,
             Kind::KwClass | Kind::KwUnion => {
@@ -2024,4 +2043,20 @@ pub fn parse_with_types(
     types: &HashSet<String>,
 ) -> (Program, Vec<ParseError>) {
     Parser::new(tokens, src).with_types(types).parse_program()
+}
+
+/// All caps, digits and underscores: `SYS_CODE_BP`, `_extern`, `I64`.
+fn is_shouty(name: &str) -> bool {
+    name.contains('_')
+        && name.chars().any(|c| c.is_ascii_uppercase())
+        && !name.chars().any(|c| c.is_ascii_lowercase())
+}
+
+/// A name with a lower-case letter in it and an upper-case start: `CBlkPool`.
+fn is_camel(name: &str) -> bool {
+    name.chars()
+        .next()
+        .map(|c| c.is_ascii_uppercase())
+        .unwrap_or(false)
+        && name.chars().any(|c| c.is_ascii_lowercase())
 }
