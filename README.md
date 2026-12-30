@@ -94,10 +94,12 @@ the backend refuses 17,141 constructs; every one of those numbers is printed by 
 rather than claimed here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
-gets on its own. On the full mirror that is 507 files read, 506 parsed, 494 type-checked
-and 66 compiled to assembly with no refusal at all. The gap between 494 and 66 is where
-the backend work is, and it is the number to watch: the parser and the checker are close
-to done on this corpus, the code generator is not.
+gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
+signatures and constants of the rest of the tree are loaded first, which is what a HolyC
+file expects. On the full mirror that is 507 files read, 506 parsed, 494 type-checked and
+75 compiled to assembly with no refusal at all. The gap between 494 and 75 is where the
+backend work is, and it is the number to watch: the parser and the checker are close to
+done on this corpus, the code generator is not.
 
 The semantic pass collects classes, signatures and globals in one walk, then checks the
 bodies in a second. It is deliberately quiet about names it has never seen, because a
