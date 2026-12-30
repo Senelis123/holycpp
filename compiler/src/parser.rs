@@ -688,7 +688,21 @@ impl<'a> Parser<'a> {
                     && self
                         .tokens
                         .get(self.pos + 1)
-                        .map(|t| t.kind == Kind::Ident && is_camel(&t.text))
+                        .map(|t| {
+                            t.kind == Kind::Ident
+                                && (is_camel(&t.text)
+                                    // `SYS_CPU_STRUCTS CCPU *cpu_structs;`: the
+                                    // second name is a type whose letters are all
+                                    // caps, so the star after it is what tells the
+                                    // attribute from the type.
+                                    || (t.text.chars().next().map(|c| c.is_ascii_uppercase())
+                                        == Some(true)
+                                        && self
+                                            .tokens
+                                            .get(self.pos + 2)
+                                            .map(|n| n.kind == Kind::Star)
+                                            .unwrap_or(false)))
+                        })
                         .unwrap_or(false) =>
             {
                 self.bump();
