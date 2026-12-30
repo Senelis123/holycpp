@@ -13,14 +13,17 @@ of having one.
 the awkward cases: a `#help_index` directive continued across lines with a trailing
 backslash, and ordinary HolyC declarations.
 
-The rest of the sample is fetched rather than committed. `manifest.json` lists 25
-files picked at random (seed 7) out of the 500 `.HC` files in the mirror, each with
-its size and SHA-256. `fetch.py` downloads them at the pinned commit and refuses a
+The rest of the sample is fetched rather than committed. `manifest.json` lists 100
+files picked at random (seed 7) out of the `.HC` and `.HH` files in the mirror, each
+with its size and SHA-256. `sample.py` makes that choice reproducible and extends it:
+nobody picks the files by hand, so nobody can quietly drop the ones the compiler finds
+hard. `fetch.py` downloads them at the pinned commit and refuses a
 file whose hash does not match:
 
 ```sh
 python3 corpus/fetch.py            # writes into corpus/files/
 python3 corpus/fetch.py --check    # verify what is already there
+python3 corpus/sample.py --add 75  # extend the sample, seed 7, hashes pinned
 ```
 
 The reason the whole sample is not committed is dull and honest: eight of those files
@@ -40,9 +43,23 @@ guessable:
 3. A legacy file ends at its first NUL byte, because some `.HC` files carry binary
    sprite data after the code and the game's loader stops there.
 
-With those rules, all 25 sampled files lex with zero errors, 36,636 tokens in total.
+## Where it stands
+
+The first 25 files in the sample were the ones the front end was built against, and
+they lex and parse with zero errors: 406 top-level items and 4,894 statements.
+
+The sample was then grown to 100 files without touching the parser first, which is the
+honest way to find out what the parser actually covers:
 
 ```
 $ holycpp corpus corpus/files
-lexed 25/25 files, 36636 tokens, 0 failed
+lexed 97/99 files, 133389 tokens, 2 failed
+parsed 74/99 files, 1531 items, 17667 statements, 23 failed
 ```
+
+So 74 of 99 files become a syntax tree and 25 do not yet. The failures are not
+mysterious and they are the next work: array literals in an expression (`[`), a
+`format` keyword used as a name, `class` used as a variable name, an empty character
+constant, and `match`, which this language reserves as a keyword while TempleOS uses it
+as an identifier. Each one is a real decision about the dialect, not a bug to paper
+over, and the numbers above are what the repository reports until they change.
