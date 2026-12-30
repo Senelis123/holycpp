@@ -727,9 +727,14 @@ impl<'a> Parser<'a> {
             }
             let mut name = match self.peek() {
                 Kind::Ident => {
-                    let text = self.bump().text;
+                    // `Θ$SY,3$n$SY,0$` writes a subscript inside the name, so the
+                    // pieces either side of the markup are one name.
+                    let mut text = self.bump().text;
                     while self.at(Kind::DolDoc) {
                         self.bump();
+                        if matches!(self.peek(), Kind::Ident) {
+                            text.push_str(&self.bump().text);
+                        }
                     }
                     text
                 }
@@ -913,6 +918,8 @@ impl<'a> Parser<'a> {
             }
         }
         match (self.peek_at(1), self.peek_at(2)) {
+            // `,Θ$SY,3$n$SY,0$` is the next declarator with markup in its name.
+            (Kind::Ident, Kind::DolDoc) => true,
             (Kind::Ident, Kind::LBracket) => true,
             (Kind::Ident, Kind::Assign) => true,
             (Kind::Ident, Kind::Comma) | (Kind::Ident, Kind::Semicolon) => !had_brackets,
