@@ -5,7 +5,7 @@
 //! instead of a byte offset.
 
 /// A position in a source file, one-based, as an editor shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pos {
     pub line: u32,
     pub column: u32,
@@ -23,7 +23,7 @@ impl Pos {
 }
 
 /// A half-open range of source, from `start` up to but not including `end`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
     pub start: Pos,
     pub end: Pos,
