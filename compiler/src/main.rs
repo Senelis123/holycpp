@@ -293,13 +293,26 @@ fn is_constant_body(
     if !parenthesised {
         return false;
     }
+    // `#define CDIR_SIZE (sizeof(CDirEntry)-offset(CDirEntry.start))` is a
+    // compile-time expression: the backend evaluates sizeof and offset of a
+    // laid-out class itself. A body that asks for a size or an offset therefore has
+    // no run-time name in it, whatever names it mentions, so those names are
+    // allowed where a plain body would not be.
+    let compile_time = body.iter().any(|t| {
+        t.kind == token::Kind::KwSizeof || (t.kind == token::Kind::Ident && t.text == "offset")
+    });
     body.iter().all(|t| {
         is_literal_token(t)
             || shared.contains_key(&t.text)
-            // `#define CDIR_SIZE (sizeof(CDirEntry)-offset(CDirEntry.start))` is a
-            // compile-time expression: the backend evaluates sizeof and offset of a
-            // laid-out class itself, so a class name in the body is not a free name.
             || classes.contains(&t.text)
+            || (compile_time
+                && matches!(
+                    t.kind,
+                    token::Kind::KwSizeof
+                        | token::Kind::Ident
+                        | token::Kind::Dot
+                        | token::Kind::Arrow
+                ))
             || t.text == "sizeof"
             || t.text == "offset"
             // A builtin type name is allowed because HolyC writes a bit pattern as
@@ -309,6 +322,8 @@ fn is_constant_body(
             || matches!(
                 t.text.as_str(),
                 "(" | ")" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
+                    // `offset(CDirEntry.start)` reaches a field with a dot.
+                    | "."
             )
     })
 }
