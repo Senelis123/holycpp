@@ -164,3 +164,11 @@ fn a_segment_builtin_with_no_such_field_is_refused() {
     ));
     assert!(!errors.is_empty());
 }
+
+#[test]
+fn do_while_and_continue_compile() {
+    // `continue` in a `do` body jumps to the condition, in a `for` body to the step.
+    let a = asm("I64 F(I64 n)\n{\n  I64 i=0,t=0;\n  do {\n    i++;\n    if (i==3) continue;\n    t=t+i;\n  } while (i<n);\n  return t;\n}\n");
+    assert!(a.contains(".Ldo"), "{}", a);
+    assert!(a.contains(".Lstep"), "{}", a);
+}
