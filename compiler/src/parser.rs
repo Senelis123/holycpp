@@ -37,6 +37,10 @@ pub struct Parser<'a> {
     src: &'a str,
     pos: usize,
     type_names: HashSet<String>,
+    /// Type names the rest of the tree defines. A file that does not include a
+    /// header still sees its classes here, which is what lets the parser tell a
+    /// memory attribute from a type in `_extern SYS_CODE_BP CBlkPool *p;`.
+    known_types: HashSet<String>,
     errors: Vec<ParseError>,
     /// Extra items produced by one source statement, such as the second and third
     /// declarator of `I64 a, b, c;`. The parser hands them out one at a time.
@@ -44,6 +48,12 @@ pub struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    /// Parse with the tree's type names in hand.
+    pub fn with_types(mut self, names: &HashSet<String>) -> Self {
+        self.known_types = names.clone();
+        self
+    }
+
     pub fn new(tokens: &'a [Token], src: &'a str) -> Self {
         let mut type_names = HashSet::new();
         for name in [
@@ -56,6 +66,7 @@ impl<'a> Parser<'a> {
             src,
             pos: 0,
             type_names,
+            known_types: HashSet::new(),
             errors: Vec::new(),
             pending: Vec::new(),
         }
@@ -95,6 +106,11 @@ impl<'a> Parser<'a> {
             .get(self.pos)
             .map(|t| t.kind)
             .unwrap_or(Kind::Eof)
+    }
+
+    /// Whether a name is a type this file defines or the tree does.
+    fn is_known_type(&self, name: &str) -> bool {
+        self.type_names.contains(name) || self.known_types.contains(name)
     }
 
     fn peek_at(&self, ahead: usize) -> Kind {
@@ -632,6 +648,20 @@ impl<'a> Parser<'a> {
             // here, and one mis-parse then made that name a "type" for the rest of
             // the file, so a later `i=0;` read as a declaration. Only typedef, class
             // and enum definitions register a name now.
+            // `public _extern SYS_CODE_BP CBlkPool *sys_code_bp;` puts a memory
+            // attribute in front of the type. When the first name is not a type this
+            // file knows and the next one is, the first is the attribute.
+            Kind::Ident
+                if !self.is_known_type(&self.peek_token().text)
+                    && self
+                        .tokens
+                        .get(self.pos + 1)
+                        .map(|t| t.kind == Kind::Ident && self.is_known_type(&t.text))
+                        .unwrap_or(false) =>
+            {
+                self.bump();
+                self.bump().text
+            }
             Kind::Ident => self.bump().text,
             kind if self.is_type_start(kind) => self.bump().text,
             Kind::KwClass | Kind::KwUnion => {
@@ -1985,4 +2015,13 @@ fn unescape(text: &str) -> String {
 /// Parse a whole token stream in one call.
 pub fn parse(tokens: &[Token], src: &str) -> (Program, Vec<ParseError>) {
     Parser::new(tokens, src).parse_program()
+}
+
+/// Parse knowing which type names the rest of the tree defines.
+pub fn parse_with_types(
+    tokens: &[Token],
+    src: &str,
+    types: &HashSet<String>,
+) -> (Program, Vec<ParseError>) {
+    Parser::new(tokens, src).with_types(types).parse_program()
 }
