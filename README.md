@@ -100,8 +100,8 @@ here.
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
-file expects. On the full mirror that is 507 files read, 506 parsed, 500 type-checked and
-364 compiled to assembly with no refusal at all. The gap between 500 and 364 is where the
+file expects. On the full mirror that is 507 files read, 506 parsed, 505 type-checked and
+367 compiled to assembly with no refusal at all. The gap between 505 and 367 is where the
 backend work is, and it is the number to watch: the parser and the checker are close to
 done on this corpus, the code generator is not.
 
