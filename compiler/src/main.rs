@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use holycpp::{ast, decode, lexer, parser, sema};
+use holycpp::{ast, codegen, decode, lexer, parser, sema};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -28,6 +28,10 @@ fn main() -> ExitCode {
             Some(path) => check_file(path),
             None => usage(),
         },
+        Some("build") => match args.get(2) {
+            Some(path) => build_file(path),
+            None => usage(),
+        },
         Some("--version") => {
             println!("holycpp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -45,6 +49,7 @@ fn usage() -> ExitCode {
     eprintln!("       holycpp corpus <dir>");
     eprintln!("       holycpp parse <file>");
     eprintln!("       holycpp check <file>");
+    eprintln!("       holycpp build <file>   # prints x86-64 assembler on stdout");
     ExitCode::from(2)
 }
 
@@ -75,6 +80,43 @@ fn lex_file(path: &str) -> ExitCode {
             eprintln!("{}: {}", path, e);
             ExitCode::from(1)
         }
+    }
+}
+
+/// One file, compiled to assembler on stdout. Warnings about constructs the backend
+/// does not support go to stderr, and the exit code is non-zero if there were any:
+/// the output is then incomplete, and saying so is the point.
+fn build_file(path: &str) -> ExitCode {
+    let src = match load(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let tokens = match lexer::lex(&src) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{}: {}", path, e);
+            return ExitCode::from(1);
+        }
+    };
+    let (program, parse_errors) = parser::parse(&tokens, &src);
+    if !parse_errors.is_empty() {
+        for e in parse_errors.iter().take(20) {
+            eprintln!("{}: {}", path, e);
+        }
+        return ExitCode::from(1);
+    }
+    let (asm, errors) = codegen::compile(&program);
+    print!("{}", asm);
+    for e in errors.iter().take(20) {
+        eprintln!("{}: {}", path, e);
+    }
+    if errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }
 
