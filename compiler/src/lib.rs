@@ -5,10 +5,13 @@
 //! span, never a bare string: the first thing a user sees when something is wrong
 //! is the position.
 
+pub mod ast;
 pub mod decode;
 pub mod lexer;
+pub mod parser;
 pub mod token;
 
 pub use decode::{decode, Encoding};
 pub use lexer::{lex, LexError};
+pub use parser::{parse, ParseError, Parser};
 pub use token::{Kind, Pos, Span, Token};
