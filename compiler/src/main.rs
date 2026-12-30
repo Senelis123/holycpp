@@ -169,6 +169,87 @@ fn collect_locals(stmt: &ast::Stmt, out: &mut std::collections::HashSet<String>)
     }
 }
 
+/// Pick the names that are one constant for the whole tree.
+///
+/// A name qualifies when every file that defines it agrees, no file declares it as
+/// anything of its own, it is spelled like a constant, and its body is a literal or
+/// a parenthesised expression of literals and other shared constants. The
+/// parentheses matter: `(1<<BLK_SIZE_BITS)` can be pasted anywhere without the
+/// surrounding operators changing what it means, and `1<<BLK_SIZE_BITS` cannot.
+fn select_shared(
+    defined: &std::collections::HashMap<String, Option<Vec<token::Token>>>,
+    declared: &std::collections::HashSet<String>,
+) -> std::collections::HashMap<String, Vec<token::Token>> {
+    let mut shared: std::collections::HashMap<String, Vec<token::Token>> =
+        std::collections::HashMap::new();
+    let mut candidates: Vec<(&String, &Vec<token::Token>)> = Vec::new();
+    let watch = std::env::var("HOLYC_DEBUG_CONSTANT").unwrap_or_default();
+    for (name, body) in defined {
+        if !watch.is_empty() && *name == watch {
+            eprintln!(
+                "constant {}: declared={} constant-shaped={} defined={}",
+                name,
+                declared.contains(name),
+                is_constant_name(name),
+                match body {
+                    Some(b) =>
+                        format!("{:?}", b.iter().map(|t| t.text.clone()).collect::<Vec<_>>()),
+                    None => "files disagree".to_string(),
+                }
+            );
+        }
+        if declared.contains(name) || !is_constant_name(name) {
+            continue;
+        }
+        if let Some(body) = body {
+            if !body.is_empty() {
+                candidates.push((name, body));
+            }
+        }
+    }
+    // A constant may be written in terms of another one, so keep going until a
+    // pass adds nothing.
+    for _ in 0..8 {
+        let before = shared.len();
+        for (name, body) in &candidates {
+            if shared.contains_key(*name) {
+                continue;
+            }
+            if is_constant_body(body, &shared) {
+                shared.insert((*name).clone(), (*body).clone());
+            }
+        }
+        if shared.len() == before {
+            break;
+        }
+    }
+    shared
+}
+
+/// Whether a macro body can be pasted anywhere: a literal, or a parenthesised
+/// expression built only from literals, operators and constants already shared.
+fn is_constant_body(
+    body: &[token::Token],
+    shared: &std::collections::HashMap<String, Vec<token::Token>>,
+) -> bool {
+    if body.iter().all(is_literal_token) {
+        return true;
+    }
+    let parenthesised = body.first().map(|t| t.kind) == Some(token::Kind::LParen)
+        && body.last().map(|t| t.kind) == Some(token::Kind::RParen);
+    if !parenthesised {
+        return false;
+    }
+    body.iter().all(|t| {
+        is_literal_token(t)
+            || shared.contains_key(&t.text)
+            || matches!(
+                t.text.as_str(),
+                "(" | ")" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
+            )
+    })
+}
+
 /// Whether a name looks like a constant rather than an identifier: capitals,
 /// digits and underscores, or letters outside ASCII such as `π`.
 fn is_constant_name(name: &str) -> bool {
@@ -297,24 +378,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // file declares it as anything, and its body is a literal. Sharing every macro
     // broke about fifty files twice, and this is the shape that survived: what is
     // shared is a number, not code.
-    let mut shared: std::collections::HashMap<String, Vec<token::Token>> =
-        std::collections::HashMap::new();
-    for (name, body) in &defined {
-        if declared.contains(name) {
-            continue;
-        }
-        let Some(body) = body else { continue };
-        // TempleOS spells a constant in capitals (RT_I64, MDF_REG, SCF_SHIFT) or
-        // with a Greek letter (π). A mixed-case name is far more likely to be an
-        // identifier somewhere in the tree, and rewriting one turns a declaration
-        // into nonsense, so those stay in their file.
-        if !is_constant_name(name) {
-            continue;
-        }
-        if !body.is_empty() && body.iter().all(is_literal_token) {
-            shared.insert(name.clone(), body.clone());
-        }
-    }
+    let shared = select_shared(&defined, &declared);
 
     for (path, src, tokens) in &sources {
         let tokens = preprocess::expand_defines_with(tokens, src, &shared);
@@ -784,16 +848,7 @@ fn tree_context(
             }
         }
     }
-    let mut shared = std::collections::HashMap::new();
-    for (name, body) in defined {
-        if declared.contains(&name) || !is_constant_name(&name) {
-            continue;
-        }
-        let Some(body) = body else { continue };
-        if !body.is_empty() && body.iter().all(is_literal_token) {
-            shared.insert(name, body);
-        }
-    }
+    let shared = select_shared(&defined, &declared);
     (shared, prelude)
 }
 
