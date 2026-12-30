@@ -161,8 +161,11 @@ impl<'a> Lexer<'a> {
         }
         // `.5` is a float: TempleOS writes `Rand-.5`, which a lexer that only
         // starts numbers at a digit splits into a dot and a five.
+        // A dot that closes `...` is not the start of a number: `case 0x40...0x4F`
+        // used to read the third dot and the zero as the float `.0`.
+        let after_dots = self.offset > 0 && self.src[..self.offset as usize].ends_with('.');
         if c.is_ascii_digit()
-            || (c == '.' && self.peek_second().is_some_and(|d| d.is_ascii_digit()))
+            || (c == '.' && !after_dots && self.peek_second().is_some_and(|d| d.is_ascii_digit()))
         {
             return self.number(start);
         }
