@@ -82,12 +82,16 @@ it has no way to resolve, and the honest answer is to say so.
 
 `holycpp project <dir>` treats a whole tree as one program, which is how TempleOS is
 built: its source is one namespace compiled together, and most files carry no `#include`
-at all because they expect everything else to be present. On the full mirror that is 507
-files, 1,275,084 tokens, 10,366 top-level items, 6,333 functions, 606 classes, 39,973
-checked calls and 71,264 checked member accesses, in about two seconds. One file of the
-507 still fails to parse, 1,914 semantic errors are reported, and the backend refuses
-37,824 constructs; every one of those numbers is printed by the tool rather than claimed
-here.
+at all because they expect everything else to be present. A constant defined anywhere in
+the tree is visible everywhere, the way `#define RT_I64 10` in a kernel header reaches a
+compiler file that never includes it; only names that are literal constants, spelled in
+capitals, defined the same way everywhere and declared nowhere are shared, and a shared
+name is never expanded next to a string literal, where it would stop being text. On the
+full mirror that is 507 files, 1,275,269 tokens, 10,418 top-level items, 6,332 functions,
+606 classes, 39,973 checked calls and 71,489 checked member accesses, in about two
+seconds. One file of the 507 still fails to parse, 1,983 semantic errors are reported, and
+the backend refuses 17,141 constructs; every one of those numbers is printed by the tool
+rather than claimed here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets on its own. On the full mirror that is 507 files read, 506 parsed, 494 type-checked
