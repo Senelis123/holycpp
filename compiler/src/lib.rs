@@ -6,12 +6,14 @@
 //! is the position.
 
 pub mod ast;
+pub mod codegen;
 pub mod decode;
 pub mod lexer;
 pub mod parser;
 pub mod sema;
 pub mod token;
 
+pub use codegen::{compile, Codegen, CodegenError};
 pub use decode::{decode, Encoding};
 pub use lexer::{lex, LexError};
 pub use parser::{parse, ParseError, Parser};
