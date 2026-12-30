@@ -208,6 +208,39 @@ impl Codegen {
                 ".globl main\nmain:\n  push rbp\n  mov rbp, rsp\n  call Main\n  pop rbp\n  ret\n",
             );
         }
+        // Globals get real storage, or `gr.dc2->body` has an address but no object.
+        if !self.globals.is_empty() {
+            text.push_str(".data\n");
+            let mut emitted: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            for item in &program.items {
+                let Item::Decl(d) = item else { continue };
+                if d.name.is_empty() || !emitted.insert(d.name.as_str()) {
+                    continue;
+                }
+                let size = if d.ty.pointers == 0 {
+                    self.class_size(&d.ty.base)
+                        .unwrap_or_else(|| size_of(&d.ty))
+                } else {
+                    size_of(&d.ty)
+                };
+                let _ = writeln!(text, ".globl {}", d.name);
+                let _ = writeln!(text, "{}:", d.name);
+                match &d.init {
+                    Some(Expr::Int(v)) if size == 8 => {
+                        let _ = writeln!(text, "  .quad {}", v);
+                    }
+                    Some(Expr::Int(v)) if size == 4 => {
+                        let _ = writeln!(text, "  .long {}", v);
+                    }
+                    Some(Expr::Int(v)) if size == 1 => {
+                        let _ = writeln!(text, "  .byte {}", v);
+                    }
+                    _ => {
+                        let _ = writeln!(text, "  .zero {}", size.max(1));
+                    }
+                }
+            }
+        }
         if !self.strings.is_empty() {
             text.push_str(".section .rodata\n");
             for (i, value) in self.strings.iter().enumerate() {
@@ -327,6 +360,36 @@ impl Codegen {
                 }
             }
             Expr::Cast { ty, .. } => Some(ty.clone()),
+            // `&x` is a pointer to x's type, `*p` is what p points at, and the
+            // rest of the unary operators keep the operand's type.
+            Expr::Unary { op, expr } => {
+                let inner = self.expr_type(expr)?;
+                match op {
+                    UnOp::AddrOf => Some(Type {
+                        pointers: inner.pointers + 1,
+                        array: None,
+                        ..inner
+                    }),
+                    UnOp::Deref => {
+                        if inner.pointers == 0 {
+                            None
+                        } else {
+                            Some(Type {
+                                pointers: inner.pointers - 1,
+                                array: None,
+                                ..inner
+                            })
+                        }
+                    }
+                    UnOp::Not => Some(Type::named("Bool", Span::default())),
+                    _ => Some(inner),
+                }
+            }
+            // `a = b` has the type of its target, and `a ? b : c` the type of b.
+            Expr::Assign { lhs, .. } => self.expr_type(lhs),
+            Expr::Ternary { then, .. } => self.expr_type(then),
+            Expr::Comma(list) => list.last().and_then(|e| self.expr_type(e)),
+            Expr::Bool(_) => Some(Type::named("Bool", Span::default())),
             Expr::Call { callee, .. } => match &**callee {
                 Expr::Ident(name) => self.returns.get(name).cloned(),
                 _ => None,
@@ -389,12 +452,16 @@ impl Codegen {
     fn lvalue_addr(&mut self, expr: &Expr) -> bool {
         match expr {
             Expr::Ident(name) => {
-                let Some(off) = self.local(name) else {
-                    self.error(Span::default(), format!("unknown name {}", name));
-                    return false;
-                };
-                let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
-                true
+                if let Some(off) = self.local(name) {
+                    let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
+                    return true;
+                }
+                if self.globals.contains_key(name) {
+                    let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
+                    return true;
+                }
+                self.error(Span::default(), format!("unknown name {}", name));
+                false
             }
             Expr::Member { base, name, arrow } => {
                 let Some(base_type) = self.expr_type(base) else {
@@ -456,6 +523,16 @@ impl Codegen {
                     .push_str("  imul rax, rcx\n  pop rcx\n  add rax, rcx\n");
                 true
             }
+            // `*ptr = x`: the value of the pointer is the address.
+            Expr::Unary {
+                op: UnOp::Deref,
+                expr,
+            } => {
+                self.expr(expr);
+                true
+            }
+            // `(CDate *)p = x` and `((U8 *)p)[i] = x` keep the lvalue inside.
+            Expr::Cast { expr: inner, .. } => self.lvalue_addr(inner),
             _ => {
                 self.error(Span::default(), "this expression is not assignable yet");
                 false
@@ -775,6 +852,16 @@ impl Codegen {
                         let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
                     } else {
                         let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
+                    }
+                } else if let Some(ty) = self.globals.get(name).cloned() {
+                    // A global lives at a fixed address, so it is reached through
+                    // rip. An array name decays to that address.
+                    if ty.array.is_some() || ty.pointers > 0 {
+                        let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
+                    } else if size_of(&ty) == 4 {
+                        let _ = writeln!(self.out, "  movsxd rax, dword ptr [rip+{}]", name);
+                    } else {
+                        let _ = writeln!(self.out, "  mov rax, [rip+{}]", name);
                     }
                 } else {
                     self.error(
