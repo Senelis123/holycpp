@@ -74,7 +74,16 @@ fn an_unsupported_statement_is_refused_not_guessed() {
 }
 
 #[test]
-fn a_string_is_refused_rather_than_miscompiled() {
-    let (_, errors) = compile(&program("I64 F()\n{\n  return \"x\";\n}\n"));
-    assert!(!errors.is_empty(), "a string has no backend yet");
+fn a_string_becomes_an_address_in_read_only_data() {
+    let a = asm("U8 *F()\n{\n  return \"hi\";\n}\n");
+    assert!(a.contains("lea rax, [rip+.Lstr0]"), "{}", a);
+    assert!(a.contains(".section .rodata"), "{}", a);
+    assert!(a.contains(".byte 104"), "{}", a);
+}
+
+#[test]
+fn sizeof_is_a_constant_and_an_array_index_scales_by_the_element() {
+    let a = asm("I64 F(I64 i)\n{\n  I64 v[4];\n  v[1]=7;\n  return v[i]+sizeof(I64);\n}\n");
+    assert!(a.contains("mov rax, 8"), "{}", a);
+    assert!(a.contains("imul rax, rcx"), "{}", a);
 }
