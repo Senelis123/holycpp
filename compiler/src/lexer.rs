@@ -157,12 +157,22 @@ impl<'a> Lexer<'a> {
         if c == '_' || c.is_alphabetic() {
             return Ok(self.ident(start));
         }
-        if c.is_ascii_digit() {
+        // `.5` is a float: TempleOS writes `Rand-.5`, which a lexer that only
+        // starts numbers at a digit splits into a dot and a five.
+        if c.is_ascii_digit()
+            || (c == '.' && self.peek_second().is_some_and(|d| d.is_ascii_digit()))
+        {
             return self.number(start);
         }
         match c {
             '"' => self.string(start),
-            '\'' => self.char_literal(start),
+            '\'' => {
+                if self.peek_second() == Some('\'') {
+                    Ok(self.empty_char(start))
+                } else {
+                    self.char_literal(start)
+                }
+            }
             '$' => self.dolldoc(start),
             _ => self.punctuation(start),
         }
@@ -184,6 +194,36 @@ impl<'a> Lexer<'a> {
 
     fn number(&mut self, start: Pos) -> Result<Token, LexError> {
         let from = self.offset as usize;
+        if self.peek() == Some('.') {
+            // A leading dot: the digits and the rest are read by the float loop.
+            self.bump();
+            let mut text = String::from("0.");
+            while let Some(c) = self.peek() {
+                if c.is_ascii_digit() {
+                    text.push(c);
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            while let Some(c) = self.peek() {
+                if (c == 'e' || c == 'E')
+                    && self
+                        .peek_second()
+                        .is_some_and(|d| d.is_ascii_digit() || d == '+' || d == '-')
+                {
+                    text.push(c);
+                    self.bump();
+                    if let Some(sign @ ('+' | '-')) = self.peek() {
+                        text.push(sign);
+                        self.bump();
+                    }
+                } else {
+                    break;
+                }
+            }
+            return Ok(Token::new(Kind::Float, text, Span::new(start, self.pos())));
+        }
         let radix = if self.peek() == Some('0') {
             match self.peek_second() {
                 Some('x') | Some('X') => 16,
@@ -330,6 +370,20 @@ impl<'a> Lexer<'a> {
         }
         let text = self.slice(from).to_string();
         Ok(Token::new(Kind::Char, text, Span::new(start, self.pos())))
+    }
+
+    /// `''` on its own. TempleOS writes it before an expression it evaluates and
+    /// throws away (`'' cc->token;`), so it is a token the parser must see, not a
+    /// lexical error.
+    fn empty_char(&mut self, start: Pos) -> Token {
+        let from = self.offset as usize;
+        self.bump();
+        self.bump();
+        Token::new(
+            Kind::Char,
+            self.slice(from).to_string(),
+            Span::new(start, self.pos()),
+        )
     }
 
     /// Consume the character after a backslash. Unknown escapes are errors: a
@@ -657,7 +711,9 @@ mod tests {
         assert_eq!(kinds("'a'"), vec![Kind::Char, Kind::Eof]);
         assert_eq!(kinds("'abcd'"), vec![Kind::Char, Kind::Eof]);
         assert!(lex("'abcdefghi'").is_err());
-        assert!(lex("''").is_err());
+        // `''` on its own is the discard marker TempleOS writes before an expression
+        // it evaluates and throws away, so it is a token and not an error.
+        assert_eq!(kinds("''"), vec![Kind::Char, Kind::Eof]);
     }
 
     #[test]
