@@ -54,12 +54,18 @@ honest way to find out what the parser actually covers:
 ```
 $ holycpp corpus corpus/files
 lexed 97/99 files, 133389 tokens, 2 failed
-parsed 74/99 files, 1531 items, 17667 statements, 23 failed
+parsed 82/99 files, 1523 items, 17650 statements, 15 failed
 ```
 
-So 74 of 99 files become a syntax tree and 25 do not yet. The failures are not
-mysterious and they are the next work: array literals in an expression (`[`), a
-`format` keyword used as a name, `class` used as a variable name, an empty character
-constant, and `match`, which this language reserves as a keyword while TempleOS uses it
-as an identifier. Each one is a real decision about the dialect, not a bug to paper
-over, and the numbers above are what the repository reports until they change.
+So 82 of 99 files become a syntax tree and 17 do not yet. The failures are not
+mysterious and they are the next work: an empty character constant (`''`), an array
+literal in an expression, an initializer list of bare names, and three words this
+language reserves as keywords while TempleOS uses them as ordinary identifiers: `match`,
+`throw` and `const`. Those three are a real decision about the dialect rather than a
+bug to paper over, and the numbers above are what the repository reports until they
+change.
+
+`expected.txt` lists the files the front end is known to handle. The test runs over
+that list, so it is a regression guard rather than a claim about the whole sample: a
+file that is not on it stays visible in the command's output instead of being quietly
+excluded.
