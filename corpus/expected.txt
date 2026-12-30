@@ -21,6 +21,7 @@ DocDblBuf.HC
 DocEd.HC
 DocExt.HC
 DocFile.HC
+DocFind.HC
 DocForm.HC
 DocLink.HC
 DocNew.HC
@@ -42,6 +43,7 @@ GrSpritePlot.HC
 HomeKeyPlugIns.HC
 HomeKeyPlugIns__2.HC
 Install.HC
+KExcept.HC
 KMain.HC
 Load.HC
 Load__2.HC
@@ -61,6 +63,7 @@ PoleZeros.HC
 PredatorPrey.HC
 PrsLib.HC
 RawHide.HC
+RocketScience.HC
 Run.HC
 Sched.HC
 Shadow.HC
