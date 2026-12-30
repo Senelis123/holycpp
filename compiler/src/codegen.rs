@@ -913,6 +913,31 @@ impl Codegen {
         Span::default()
     }
 
+    /// `++x` or `--x`: load the operand, step it, store it back, leave the new value
+    /// in rax. The size comes from the operand's type, so a U8 field steps one byte.
+    fn pre_step(&mut self, inner: &Expr, delta: i64) {
+        let size = self.expr_type(inner).map(|t| size_of(&t)).unwrap_or(8);
+        if !self.lvalue_addr(inner) {
+            return;
+        }
+        self.out.push_str("  mov rcx, rax\n");
+        if size == 1 {
+            self.out.push_str("  movzx rax, byte ptr [rcx]\n");
+        } else if size == 4 {
+            self.out.push_str("  movsxd rax, dword ptr [rcx]\n");
+        } else {
+            self.out.push_str("  mov rax, [rcx]\n");
+        }
+        let _ = writeln!(self.out, "  add rax, {}", delta);
+        if size == 1 {
+            self.out.push_str("  mov byte ptr [rcx], al\n");
+        } else if size == 4 {
+            self.out.push_str("  mov dword ptr [rcx], eax\n");
+        } else {
+            self.out.push_str("  mov [rcx], rax\n");
+        }
+    }
+
     /// Put a string literal in .rodata and leave its address in rax.
     fn text(&mut self, value: &str) {
         let label = if let Some(i) = self.strings.iter().position(|s| s == value) {
@@ -1102,6 +1127,17 @@ impl Codegen {
                     self.out.push_str("  mov rax, [rax]\n");
                 }
             }
+            // `++x` and `--x` change the value and produce the new one. They are
+            // handled before the general unary arm, which evaluates the operand as a
+            // value first and would repeat any side effect it has.
+            Expr::Unary {
+                op: UnOp::PreInc,
+                expr: inner,
+            } => self.pre_step(inner, 1),
+            Expr::Unary {
+                op: UnOp::PreDec,
+                expr: inner,
+            } => self.pre_step(inner, -1),
             Expr::Unary { op, expr } => {
                 self.expr(expr);
                 match op {
