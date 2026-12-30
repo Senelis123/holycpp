@@ -288,6 +288,7 @@ fn is_constant_body(
     if body.len() == 1 && shared.contains_key(&body[0].text) {
         return true;
     }
+
     let parenthesised = body.first().map(|t| t.kind) == Some(token::Kind::LParen)
         && body.last().map(|t| t.kind) == Some(token::Kind::RParen);
     if !parenthesised {
@@ -894,14 +895,14 @@ fn tree_context(
     search: &[std::path::PathBuf],
 ) -> (
     std::collections::HashMap<String, Vec<token::Token>>,
-    ast::Program,
+    std::collections::HashMap<String, ast::Program>,
     std::collections::HashSet<String>,
 ) {
     let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut classes: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut defined: std::collections::HashMap<String, Option<Vec<token::Token>>> =
         std::collections::HashMap::new();
-    let mut prelude = ast::Program { items: Vec::new() };
+    let mut tree_items: Vec<(String, ast::Item)> = Vec::new();
     for path in paths {
         let Ok(src) = load_expanded(path, search) else {
             continue;
@@ -917,16 +918,21 @@ fn tree_context(
             defineprint_names(&tokens, &mut declared);
             // The rest of the tree is what this file is allowed to know about: its
             // classes, its globals and its signatures.
-            prelude
-                .items
-                .extend(program.items.iter().filter_map(|item| match item {
+            let dir = std::path::Path::new(path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            tree_items.extend(program.items.iter().filter_map(|item| {
+                let kept = match item {
                     ast::Item::Class(_) | ast::Item::Decl(_) => Some(item.clone()),
                     ast::Item::Function(f) => Some(ast::Item::Function(ast::Function {
                         body: None,
                         ..f.clone()
                     })),
                     _ => None,
-                }));
+                };
+                kept.map(|item| (dir.clone(), item))
+            }));
         }
         for (name, body) in preprocess::defines_in(&tokens, &src) {
             let text: Vec<String> = body.iter().map(|t| t.text.clone()).collect();
@@ -945,7 +951,30 @@ fn tree_context(
         }
     }
     let shared = select_shared(&defined, &declared, &classes);
-    (shared, prelude, classes)
+    // A class name can be defined in several files, each in its own program:
+    // `Unit` is a game piece in one app and a font unit in another. A file sees the
+    // rest of the tree first and then its own directory's definitions, so the ones
+    // written next to it win.
+    let mut dirs: Vec<String> = tree_items.iter().map(|(dir, _)| dir.clone()).collect();
+    dirs.sort();
+    dirs.dedup();
+    let mut preludes: std::collections::HashMap<String, ast::Program> =
+        std::collections::HashMap::new();
+    for dir in &dirs {
+        let mut items: Vec<ast::Item> = tree_items
+            .iter()
+            .filter(|(d, _)| d != dir)
+            .map(|(_, item)| item.clone())
+            .collect();
+        items.extend(
+            tree_items
+                .iter()
+                .filter(|(d, _)| d == dir)
+                .map(|(_, item)| item.clone()),
+        );
+        preludes.insert(dir.clone(), ast::Program { items });
+    }
+    (shared, preludes, classes)
 }
 
 fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
@@ -960,7 +989,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // The constants the whole tree agrees on, so a file compiled on its own still
     // sees what TempleOS would have shown it. This is the same rule `project`
     // uses, and it is what turns "one file alone" into "one file in its system".
-    let (shared, prelude, classes) = tree_context(&paths, &search);
+    let (shared, preludes, classes) = tree_context(&paths, &search);
     let (mut read, mut parsed, mut checked, mut built) = (0usize, 0usize, 0usize, 0usize);
     let mut first_parse_failure: Option<String> = None;
     let mut first_sema_failure: Option<String> = None;
@@ -989,7 +1018,13 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             continue;
         }
         checked += 1;
-        let (_, codegen_errors) = codegen::Codegen::new().compile_with(&program, &prelude);
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let empty = ast::Program { items: Vec::new() };
+        let prelude = preludes.get(&dir).unwrap_or(&empty);
+        let (_, codegen_errors) = codegen::Codegen::new().compile_with(&program, prelude);
         if !codegen_errors.is_empty() {
             first_build_failure.get_or_insert(format!("{}: {}", path, codegen_errors[0]));
             // Which refusal is the *first* one a file hits says where a single fix
