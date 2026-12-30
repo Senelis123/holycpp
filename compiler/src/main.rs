@@ -28,6 +28,10 @@ fn main() -> ExitCode {
             Some(dir) => project(dir, &include_dirs(&args)),
             None => usage(),
         },
+        Some("files") => match args.get(2) {
+            Some(dir) => files_report(dir, &include_dirs(&args)),
+            None => usage(),
+        },
         Some("check") => match args.get(2) {
             Some(path) => check_file(path, &include_dirs(&args)),
             None => usage(),
@@ -54,7 +58,10 @@ fn usage() -> ExitCode {
     eprintln!("       holycpp parse <file>");
     eprintln!("       holycpp check <file>");
     eprintln!("       holycpp build <file>   # prints x86-64 assembler on stdout");
-    eprintln!("       holycpp project <dir>  # parse and check a whole tree as one program");
+    eprintln!(
+        "       holycpp project <dir>  # parse and check a whole tree as one program
+       holycpp files <dir>    # per file: parsed, type-checked, compiled"
+    );
     ExitCode::from(2)
 }
 
@@ -530,4 +537,64 @@ fn collect(dir: &str, out: &mut Vec<String>) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Per file, how far each stage gets. A whole-tree run says how much of the
+/// language is understood; this says how many files become code on their own,
+/// which is the number that moves when the backend grows.
+fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
+    let mut paths = Vec::new();
+    if let Err(e) = collect(dir, &mut paths) {
+        eprintln!("{}: {}", dir, e);
+        return ExitCode::from(1);
+    }
+    paths.sort();
+    let mut search = includes.to_vec();
+    search.push(std::path::PathBuf::from(dir));
+    let (mut read, mut parsed, mut checked, mut built) = (0usize, 0usize, 0usize, 0usize);
+    let mut first_parse_failure: Option<String> = None;
+    let mut first_sema_failure: Option<String> = None;
+    let mut first_build_failure: Option<String> = None;
+    for path in &paths {
+        let Ok(src) = load_expanded(path, &search) else {
+            continue;
+        };
+        read += 1;
+        let Ok(tokens) = lexer::lex(&src) else {
+            continue;
+        };
+        let tokens = preprocess::expand_defines(&tokens, &src);
+        let (program, errors) = parser::parse(&tokens, &src);
+        if !errors.is_empty() {
+            first_parse_failure.get_or_insert(format!("{}: {}", path, errors[0]));
+            continue;
+        }
+        parsed += 1;
+        let (_, sema_errors) = sema::check(&program);
+        if !sema_errors.is_empty() {
+            first_sema_failure.get_or_insert(format!("{}: {}", path, sema_errors[0]));
+            continue;
+        }
+        checked += 1;
+        let (_, codegen_errors) = codegen::compile(&program);
+        if !codegen_errors.is_empty() {
+            first_build_failure.get_or_insert(format!("{}: {}", path, codegen_errors[0]));
+            continue;
+        }
+        built += 1;
+    }
+    println!(
+        "{} files read, {} parsed, {} type-checked, {} compiled to assembly",
+        read, parsed, checked, built
+    );
+    for (label, failure) in [
+        ("first parse failure", &first_parse_failure),
+        ("first semantic failure", &first_sema_failure),
+        ("first backend failure", &first_build_failure),
+    ] {
+        if let Some(text) = failure {
+            println!("  {}: {}", label, text);
+        }
+    }
+    ExitCode::SUCCESS
 }
