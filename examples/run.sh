@@ -12,6 +12,7 @@ compiler=${COMPILER:-$here/../compiler/target/release/holycpp}
 tmp=${TMPDIR:-/tmp}/holycpp-examples
 mkdir -p "$tmp"
 failed=0
+count=0
 
 check() {
   name=$1
@@ -31,6 +32,7 @@ check() {
   "$tmp/$name"
   got=$?
   if [ "$got" = "$want" ]; then
+    count=$((count + 1))
     echo "ok   $name = $got"
   else
     echo "FAIL $name: got $got, expected $want"
@@ -48,10 +50,11 @@ check compound 77
 check args 81
 check unions 2
 check fnptr 42
+check fnparam 49
 check caserange 42
 check steps 16
 
 if [ "$failed" = 0 ]; then
-  echo "all 12 examples passed"
+  echo "all $count examples passed"
 fi
 exit "$failed"
