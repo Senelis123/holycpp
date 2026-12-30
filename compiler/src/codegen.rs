@@ -44,6 +44,8 @@ pub struct Codegen {
     types: std::collections::HashMap<String, Type>,
     /// String literals, emitted once each in .rodata.
     strings: Vec<String>,
+    /// Where `break` jumps: the end label of the innermost loop or switch.
+    breaks: Vec<usize>,
     /// Field layout for every class defined in this file: name -> (offset, type).
     layouts: std::collections::HashMap<String, Vec<(String, i64, Type)>>,
     /// Total size of each class.
@@ -68,6 +70,7 @@ impl Codegen {
             current: String::new(),
             types: std::collections::HashMap::new(),
             strings: Vec::new(),
+            breaks: Vec::new(),
             layouts: std::collections::HashMap::new(),
             sizes: std::collections::HashMap::new(),
         }
@@ -435,10 +438,12 @@ impl Codegen {
                 let _ = writeln!(self.out, ".Lwhile{}:", n);
                 self.expr(cond);
                 self.out.push_str("  test rax, rax\n");
-                let _ = writeln!(self.out, "  je .Lendwhile{}", n);
+                let _ = writeln!(self.out, "  je .Lend{}", n);
+                self.breaks.push(n);
                 self.stmt(body);
+                self.breaks.pop();
                 let _ = writeln!(self.out, "  jmp .Lwhile{}", n);
-                let _ = writeln!(self.out, ".Lendwhile{}:", n);
+                let _ = writeln!(self.out, ".Lend{}:", n);
             }
             // `for` lowers to the same shape as `while`, which is what it is.
             Stmt::For {
@@ -455,21 +460,81 @@ impl Codegen {
                 if let Some(cond) = cond {
                     self.expr(cond);
                     self.out.push_str("  test rax, rax\n");
-                    let _ = writeln!(self.out, "  je .Lendfor{}", n);
+                    let _ = writeln!(self.out, "  je .Lend{}", n);
                 }
+                self.breaks.push(n);
                 self.stmt(body);
+                self.breaks.pop();
                 if let Some(step) = step {
                     self.expr(step);
                 }
                 let _ = writeln!(self.out, "  jmp .Lfor{}", n);
-                let _ = writeln!(self.out, ".Lendfor{}:", n);
+                let _ = writeln!(self.out, ".Lend{}:", n);
             }
-            Stmt::Break => {
-                self.error(
-                    self.span_of(stmt),
-                    "break is not supported by the backend yet",
+            // `switch` is a chain of compares against one value kept in a frame slot,
+            // because a case value can be any constant expression and evaluating it
+            // would clobber the register the value is in.
+            Stmt::Switch { scrutinee, body } => {
+                let end = self.next_label();
+                let slot = self.slot_sized(&format!(".switch{}", end), 8);
+                self.expr(scrutinee);
+                let _ = writeln!(self.out, "  mov [rbp{}], rax", slot);
+
+                let Stmt::Block(list) = &**body else {
+                    self.error(self.span_of(stmt), "a switch body must be a block");
+                    return;
+                };
+                let mut labels: Vec<usize> = Vec::new();
+                let mut default_label: Option<usize> = None;
+                for s in list {
+                    match s {
+                        Stmt::Case(_) => labels.push(self.next_label()),
+                        Stmt::Default => default_label = Some(self.next_label()),
+                        _ => {}
+                    }
+                }
+                let mut next = 0usize;
+                for s in list {
+                    if let Stmt::Case(value) = s {
+                        let label = labels[next];
+                        next += 1;
+                        self.expr(value);
+                        let _ = writeln!(self.out, "  mov rcx, [rbp{}]", slot);
+                        self.out.push_str("  cmp rcx, rax\n");
+                        let _ = writeln!(self.out, "  je .Lcase{}", label);
+                    }
+                }
+                let _ = writeln!(
+                    self.out,
+                    "  jmp {}",
+                    default_label
+                        .map(|l| format!(".Lcase{}", l))
+                        .unwrap_or_else(|| format!(".Lend{}", end))
                 );
+
+                let mut next = 0usize;
+                for s in list {
+                    match s {
+                        Stmt::Case(_) => {
+                            let _ = writeln!(self.out, ".Lcase{}:", labels[next]);
+                            next += 1;
+                        }
+                        Stmt::Default => {
+                            if let Some(l) = default_label {
+                                let _ = writeln!(self.out, ".Lcase{}:", l);
+                            }
+                        }
+                        other => self.stmt(other),
+                    }
+                }
+                let _ = writeln!(self.out, ".Lend{}:", end);
             }
+            Stmt::Break => match self.breaks.last().copied() {
+                Some(label) => {
+                    let _ = writeln!(self.out, "  jmp .Lend{}", label);
+                }
+                None => self.error(self.span_of(stmt), "break outside a loop or switch"),
+            },
             Stmt::Continue => {
                 self.error(
                     self.span_of(stmt),
