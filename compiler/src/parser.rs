@@ -445,7 +445,20 @@ impl<'a> Parser<'a> {
         // one statement. Both have to reach the program: keeping only the variable
         // left every field read through `gr` with no layout to look the field up
         // in, which the backend could only refuse.
-        if self.at(Kind::Ident) || self.at(Kind::Star) {
+        // The name that follows a class body is an instance only when it is the
+        // whole declarator: `} gr;`, `} a, b;`, `} *p;`. In `class Foo { union {
+        // ... } CHashFun *fun_ptr; }` the next word starts a new field, and
+        // reading it as an instance swallowed that field: CMemberLst lost
+        // `fun_ptr`, and every `tmpm->fun_ptr` in the compiler was refused.
+        let instance_follows = match self.peek() {
+            Kind::Star => true,
+            Kind::Ident => matches!(
+                self.peek_at(1),
+                Kind::Semicolon | Kind::Comma | Kind::LBracket | Kind::Assign
+            ),
+            _ => false,
+        };
+        if instance_follows {
             let ty = Type {
                 base: if name.is_empty() {
                     "class".to_string()
