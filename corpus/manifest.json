@@ -2,13 +2,62 @@
   "source": "https://github.com/cia-foundation/TempleOS",
   "commit": "4d1bf28c658e44af590045eb2b910eab1e0d1b60",
   "licence": "public domain (TempleOS, Terry A. Davis)",
-  "note": "25 files sampled at random (seed 7) from the 500 .HC files in the mirror, then hash-pinned. Fetched and checked, never edited.",
+  "note": "100 files sampled at random (seed 7) from the 507 .HC and .HH files in the mirror, then hash-pinned. Fetched and checked, never edited.",
   "files": [
     {
       "path": "TempleOSCD/Adam/AutoComplete/ACInit.HC",
       "file": "ACInit.HC",
       "bytes": 3567,
       "sha256": "77daaea6d160a93075ec3b09e690e5a2a0822535507efe1f8c4fa6ad4e739708",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/AutoComplete/ACTask.HC",
+      "file": "ACTask.HC",
+      "bytes": 7294,
+      "sha256": "531790c0e5d20cf3d17310835675a35d1879abb0b5d16edaffe6e3d29a644422",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Asm/AsmAndC1.HC",
+      "file": "AsmAndC1.HC",
+      "bytes": 1893,
+      "sha256": "8956514483014dfa90edc9ef962383bbf5f8eae852f36180b5b52c712771ebe3",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/BSpline.HC",
+      "file": "BSpline.HC",
+      "bytes": 698,
+      "sha256": "27f82b6c82dc66e7d5d75c8828690bb0541a5c41ba8c9655bf45979134a15e83",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Compiler/BackB.HC",
+      "file": "BackB.HC",
+      "bytes": 20053,
+      "sha256": "1f7bedaca6845779bfe07142fc6a3c632e7e762a2a7fdb2c9172a981e45aef69",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Compiler/BackFA.HC",
+      "file": "BackFA.HC",
+      "bytes": 17654,
+      "sha256": "600aff7a73711571ac764f02bbbd6d8cb41e5651867e59dd496182866d93e924",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/Balloon.HC",
+      "file": "Balloon.HC",
+      "bytes": 732,
+      "sha256": "6b8b89ddc23f12785b5c8d7d96ca9d1aa7f08249e28e52a83c2e3e8b87bec3ab",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Apps/Budget/BgtEntry.HC",
+      "file": "BgtEntry.HC",
+      "bytes": 2024,
+      "sha256": "f2608f1e51b8cce9af58c1f7254045edcb1e70b4f86c358601cc49c61bca5fad",
       "ascii": true
     },
     {
@@ -19,11 +68,39 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Apps/Budget/BgtMain.HC",
+      "file": "BgtMain.HC",
+      "bytes": 5096,
+      "sha256": "ba2c006053ef87a13dd86dc51cb218d5134e51a6120bb7278fb1f0605d3076d4",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/BlackDiamond.HC",
+      "file": "BlackDiamond.HC",
+      "bytes": 62044,
+      "sha256": "4e50a71dcafeebe0f529ec0fa524722449ac6b35a4631abd78fb383f4f53b0af",
+      "ascii": false
+    },
+    {
       "path": "TempleOSCD/Demo/Games/BomberGolf.HC",
       "file": "BomberGolf.HC",
       "bytes": 18567,
       "sha256": "4f6856ec0cfb98d4f8a2a53e8236e9d3838d54e349411004e34fb29156a3a542",
       "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/Box.HC",
+      "file": "Box.HC",
+      "bytes": 1223,
+      "sha256": "43ea2bad24e51886412f762999f4e70bc606d7f1877ef945eb11443c1e027e0a",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Compiler/CExcept.HC",
+      "file": "CExcept.HC",
+      "bytes": 6109,
+      "sha256": "4af48a26a34a79094cbdd211b5f586eae81e24d49e08cc74d5fdd0c935a49936",
+      "ascii": true
     },
     {
       "path": "TempleOSCD/Compiler/CExts.HC",
@@ -33,10 +110,45 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Demo/DolDoc/ClickCallBack.HC",
+      "file": "ClickCallBack.HC",
+      "bytes": 1060,
+      "sha256": "f3968589ba33efaba8faac37bece522453853045d895031a276188a186750f44",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/Collision.HC",
+      "file": "Collision.HC",
+      "bytes": 2532,
+      "sha256": "83bcac7fb5c0031b909b8e3d618e309021a8772162b83fd9b5ed00e298bd97c6",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/CompileDemo.HC",
+      "file": "CompileDemo.HC",
+      "bytes": 730,
+      "sha256": "ac530c10a7654de97d530410dcf8d6a41aa55eb42cf36cad4a36c328da478715",
+      "ascii": false
+    },
+    {
       "path": "TempleOSCD/Adam/Ctrls/CtrlsBttn.HC",
       "file": "CtrlsBttn.HC",
       "bytes": 2071,
       "sha256": "be24034b653ef4341e9d07f1df0fa547b4990f0ae6ea9b1054b9c3892eca74ac",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Ctrls/CtrlsSlider.HC",
+      "file": "CtrlsSlider.HC",
+      "bytes": 5105,
+      "sha256": "a99b85f224bed986aa36c83f3d9b25aa06b325e0363ae390bcc0e3e6cee90396",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DevInfo.HC",
+      "file": "DevInfo.HC",
+      "bytes": 5457,
+      "sha256": "362aff99e1e7513bf7113e7cb482a9e0d7e334762a680babdd54e92e47d39052",
       "ascii": true
     },
     {
@@ -47,6 +159,27 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Adam/DolDoc/DocDblBuf.HC",
+      "file": "DocDblBuf.HC",
+      "bytes": 3340,
+      "sha256": "ee9d9527aa646f0f8a619cc18b95215c77e4cde8eb8ea7562d4d4f6cf10da348",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocEd.HC",
+      "file": "DocEd.HC",
+      "bytes": 6565,
+      "sha256": "749746dae191c006baf4ab6c12d29909bd768e8f1854ac5afa34bc11abb6367f",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocExt.HC",
+      "file": "DocExt.HC",
+      "bytes": 653,
+      "sha256": "f492ca1a9a3fd4b319685784d9df7c34cc65a5c2d830ca7426ffcceaffeda2ae",
+      "ascii": true
+    },
+    {
       "path": "TempleOSCD/Adam/DolDoc/DocFile.HC",
       "file": "DocFile.HC",
       "bytes": 9639,
@@ -54,10 +187,31 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Adam/DolDoc/DocFind.HC",
+      "file": "DocFind.HC",
+      "bytes": 14219,
+      "sha256": "157922eb3bc8cd67ce5d10dc96ff6a3d1668bf91612ae24cdd6a0b4613ecabcc",
+      "ascii": true
+    },
+    {
       "path": "TempleOSCD/Adam/DolDoc/DocForm.HC",
       "file": "DocForm.HC",
       "bytes": 9308,
       "sha256": "051ad72fd292886b56a15a5ee067e6ee6e50e4b92d44290764f55ffd92ee5c43",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocHighlight.HC",
+      "file": "DocHighlight.HC",
+      "bytes": 4239,
+      "sha256": "8f087d674a7d0b452b280947906bb62dc2f115fd2d60591ee57cf6caa684ea13",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocLink.HC",
+      "file": "DocLink.HC",
+      "bytes": 8571,
+      "sha256": "6b3fa97ab46facf4543f5abfa5375215f46bc576a3ac2d2d6df12d1ab5f1ee1c",
       "ascii": true
     },
     {
@@ -82,11 +236,123 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Adam/DolDoc/DocTerm.HC",
+      "file": "DocTerm.HC",
+      "bytes": 5697,
+      "sha256": "df69da2c4145ccc28c75f03946bf1c4f2c7bd28bac5e957f2153c024a97b744b",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/DolDoc/DocWidgetWiz.HC",
+      "file": "DocWidgetWiz.HC",
+      "bytes": 29857,
+      "sha256": "ac7b7ca8bd14581a3da2fc86b82eb97eec3d6e1f4971157f97708f9869751a7b",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/Doodle.HC",
+      "file": "Doodle.HC",
+      "bytes": 1014,
+      "sha256": "5ea16eb7fcd9119182a0d57d852bbeea5161e86a0c9d44b48460babebdd7b19d",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Kernel/BlkDev/DskDirContext.HC",
+      "file": "DskDirContext.HC",
+      "bytes": 2195,
+      "sha256": "6dd59c53a80f0ef65800f02f4c20b60d3f3d7b2787bd7b016451913d0b1ee596",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Kernel/BlkDev/DskFind.HC",
+      "file": "DskFind.HC",
+      "bytes": 4035,
+      "sha256": "ca932ae96aa52cfbc0b3647845c87f50dfd5553c233bdfbf10688d9e7d2ebec7",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Kernel/BlkDev/DskStrB.HC",
+      "file": "DskStrB.HC",
+      "bytes": 1884,
+      "sha256": "3a33993791c25969ff6b7350030ae8fc48269cb49eacb106bd4059d22f8bab7b",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/EdSprite.HC",
+      "file": "EdSprite.HC",
+      "bytes": 6619,
+      "sha256": "1df3ac09224a65e487f889784e5e57f1def5937b0c6baad6bd21082fc0959f18",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/Elephant.HC",
+      "file": "Elephant.HC",
+      "bytes": 5136,
+      "sha256": "33ca5597d35e25fc707772c64bd25e1412e75ded3a79da02842f48a67db979f7",
+      "ascii": false
+    },
+    {
       "path": "TempleOSCD/Demo/Games/FlapBat.HC",
       "file": "FlapBat.HC",
       "bytes": 7651,
       "sha256": "82966393565d7c54e44418a25ef7b68de625602732de6e66d6b1d351e32db35d",
       "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/GlblVars.HC",
+      "file": "GlblVars.HC",
+      "bytes": 1424,
+      "sha256": "70d2ef4e34378455ddf42dcf62a77093e3f415f8e73623cca0b3dd68ba8f2d21",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/God/GodBible.HC",
+      "file": "GodBible.HC",
+      "bytes": 7045,
+      "sha256": "15b894ce6ad3ecb0a1a12946d6c6dcaa4b12e4ad88584b735b3eb0fd18253314",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/God/GodDoodle.HC",
+      "file": "GodDoodle.HC",
+      "bytes": 4896,
+      "sha256": "def083c49e47854a6890dcaff7180fa054158647ddde1493bfe57b38a52db2f4",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Gr/GrExt.HC",
+      "file": "GrExt.HC",
+      "bytes": 436,
+      "sha256": "bb4d290d341f1b2db1ff5702e867fd4906f6c798796abe4306ac790ffb58ce8f",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Gr/GrInitB.HC",
+      "file": "GrInitB.HC",
+      "bytes": 5077,
+      "sha256": "4dacfec348e2fa9c16616c34a4cbbf6b97bf5fd2d9058e0aa7875589a658435a",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Gr/GrSpritePlot.HC",
+      "file": "GrSpritePlot.HC",
+      "bytes": 13546,
+      "sha256": "c5be87947b5222b7ae522df9cd7b20b08b9743f94f75871aeb26fc6a923032c5",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Adam/Opt/Utils/HeapLog.HC",
+      "file": "HeapLog.HC",
+      "bytes": 5345,
+      "sha256": "04b76c960eddc36e3607193a215c069e2c265a3ca96fc960d05a8ce3e2823db1",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/God/HolySpirit.HC",
+      "file": "HolySpirit.HC",
+      "bytes": 3790,
+      "sha256": "e8dea55a7f16d628fbe3639dc89e79ceab3b27b9cf480465a79bc25f56709629",
+      "ascii": true
     },
     {
       "path": "TempleOSCD/Demo/AcctExample/HomeKeyPlugIns.HC",
@@ -110,6 +376,13 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Kernel/KExcept.HC",
+      "file": "KExcept.HC",
+      "bytes": 3576,
+      "sha256": "4dbd451002990b2d310e2a19fae380f2fe6a9942578c456e44f214a6485099ad",
+      "ascii": true
+    },
+    {
       "path": "TempleOSCD/Kernel/KMain.HC",
       "file": "KMain.HC",
       "bytes": 6011,
@@ -124,6 +397,34 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Apps/KeepAway/Load.HC",
+      "file": "Load__2.HC",
+      "bytes": 71,
+      "sha256": "d481032d5f5543dccbb9ecedd9810c4d9ad4b068867035203e2dfe1ce306daf3",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Apps/Strut/Load.HC",
+      "file": "Load__2.HC",
+      "bytes": 71,
+      "sha256": "d481032d5f5543dccbb9ecedd9810c4d9ad4b068867035203e2dfe1ce306daf3",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Opt/Boot/MakeBoot.HC",
+      "file": "MakeBoot.HC",
+      "bytes": 109,
+      "sha256": "7ad680cc0025090d1948b2d4ce1ea773b4db53f5526b4f2a2f1e50a224657de8",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Ctrls/MakeCtrls.HC",
+      "file": "MakeCtrls.HC",
+      "bytes": 134,
+      "sha256": "5e38edfd514597402c16d16dd1ebd0d49d314c6cd18d8853edc2b51d8eaa6735",
+      "ascii": true
+    },
+    {
       "path": "TempleOSCD/Adam/Gr/MakeGr.HC",
       "file": "MakeGr.HC",
       "bytes": 578,
@@ -131,10 +432,24 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Apps/GrModels/ManGen.HC",
+      "file": "ManGen.HC",
+      "bytes": 8961,
+      "sha256": "47b6f81eb5fe5f72b3fa628ae12f4fbbb40c0be057c43fb658fc71d9e83609e6",
+      "ascii": false
+    },
+    {
       "path": "TempleOSCD/Adam/Opt/Utils/Merge.HC",
       "file": "Merge.HC",
       "bytes": 2374,
       "sha256": "4f82279f4ebddb31882e7297b7d2d3adebc68e3b925e67be36ac0dac8daf5e74",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Kernel/MultiProc.HC",
+      "file": "MultiProc.HC",
+      "bytes": 9956,
+      "sha256": "3b444d06013ced4f24511837aa47a57741799872ea1afb10bb9c9d00f24cd4c7",
       "ascii": true
     },
     {
@@ -145,10 +460,52 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Demo/AcctExample/Once.HC",
+      "file": "Once.HC",
+      "bytes": 1051,
+      "sha256": "247e955644fe9699e8cd0204f926a514252cd4de03237cbcd60d277a0cb4bc29",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/OnceDemo.HC",
+      "file": "OnceDemo.HC",
+      "bytes": 240,
+      "sha256": "c4d5051131162a2662a9f51dfc0eca328807e68d332f0000c87457067d046207",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Compiler/OptPass4.HC",
+      "file": "OptPass4.HC",
+      "bytes": 18544,
+      "sha256": "46035fa73c1856397a2d2490b35b8a8224ea3abb979e874c83389a6a29814475",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Compiler/OptPass5.HC",
+      "file": "OptPass5.HC",
+      "bytes": 2612,
+      "sha256": "ecffcfb5d633a129845c34ab8abd73da897299fac0dccb70a2dec33fdbcc06c9",
+      "ascii": true
+    },
+    {
       "path": "TempleOSCD/Compiler/OptPass6.HC",
       "file": "OptPass6.HC",
       "bytes": 5815,
       "sha256": "7d00fd544e845423da6c354cd11e0956f45bf3b7bb839b518e01a09afd676253",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Lectures/Optimization.HC",
+      "file": "Optimization.HC",
+      "bytes": 1812,
+      "sha256": "eb5ab761e57e46406a680faa7ef9f45e5f98e20a8e0af2cf67aa2153552ec566",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Lectures/PCIInterrupts.HC",
+      "file": "PCIInterrupts.HC",
+      "bytes": 1373,
+      "sha256": "8cac3da0ce54f4de280f742094ebe10d929585d7d266cc00523d8b4310dfd673",
       "ascii": true
     },
     {
@@ -159,10 +516,38 @@
       "ascii": false
     },
     {
+      "path": "TempleOSCD/Demo/Graphics/PredatorPrey.HC",
+      "file": "PredatorPrey.HC",
+      "bytes": 1616,
+      "sha256": "3868870c1a9c6f389366125ba0884d636db0dc87ad9a5ceb78dabc02daa1b45f",
+      "ascii": true
+    },
+    {
       "path": "TempleOSCD/Compiler/PrsLib.HC",
       "file": "PrsLib.HC",
       "bytes": 7558,
       "sha256": "4c29376dea256cc6ca6cc5e2cb042816fb5ef6dc2aafe54f303143a013a555e1",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/RawHide.HC",
+      "file": "RawHide.HC",
+      "bytes": 26773,
+      "sha256": "925c90966fb8b18dce4bc0c6c747f394641ea88d61efe8a9020d1d9978e3b973",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/RocketScience.HC",
+      "file": "RocketScience.HC",
+      "bytes": 87821,
+      "sha256": "5afe88a0619c06241ab01481e3e0b5fa7ba0850cdd43d91364331de7e0c437dc",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Apps/ToTheFront/Run.HC",
+      "file": "Run.HC",
+      "bytes": 41,
+      "sha256": "e4d1492f241effc0dd7d2e15b57bf9196df78a422e4183c07f9aba03483850ae",
       "ascii": true
     },
     {
@@ -173,10 +558,150 @@
       "ascii": true
     },
     {
+      "path": "TempleOSCD/Demo/Graphics/Shadow.HC",
+      "file": "Shadow.HC",
+      "bytes": 2296,
+      "sha256": "4aee0a53d45cf255319646edb5096d6e1180192d01f7b957d9250afc9d3e24a4",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/Slider.HC",
+      "file": "Slider.HC",
+      "bytes": 3026,
+      "sha256": "30f61bfe583ec1255c020d7ced911f135c322b1244f0b98ee4b5917e9318ce10",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Apps/Span/Span.HH",
+      "file": "Span.HH",
+      "bytes": 903,
+      "sha256": "4f22e1241dee1f9fef98c691f1d39c374484847d3c23b583cd9d17d57d8f7f4a",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Gr/SpriteEd.HC",
+      "file": "SpriteEd.HC",
+      "bytes": 27702,
+      "sha256": "93432ea00e63b7d617326ed109f011234aa3a9a18900b44a704a4afe48f5b7ee",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/SpritePutExt.HC",
+      "file": "SpritePutExt.HC",
+      "bytes": 754,
+      "sha256": "04d2f5c3f4b7fc5b4e327a01e7493357174e10ce6d1accfde6bf6bc05aeda386",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Adam/Gr/SpriteSideBar.HC",
+      "file": "SpriteSideBar.HC",
+      "bytes": 2661,
+      "sha256": "01afde7ee15cc7d1c13b9f4d58df22aeb12793c0ad08fd3053a15408b8a50f08",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/Stadium/Stadium.HC",
+      "file": "Stadium.HC",
+      "bytes": 3801,
+      "sha256": "3cea1de07fe3596e600267abac74416713e6b1378e1295c249767ee48c4ec1f2",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Kernel/StrA.HC",
+      "file": "StrA.HC",
+      "bytes": 12898,
+      "sha256": "3a14834309e6a59a9345606ab64c74ba0e719e3b35b12d1f75554757e4444780",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/AcctExample/TOS/TOSCfg.HC",
+      "file": "TOSCfg.HC",
+      "bytes": 2218,
+      "sha256": "a7302911820cf65667f89a4951e64a925d93e763785e02f36df0db541338df05",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/AcctExample/TOS/TOSDistro.HC",
+      "file": "TOSDistro.HC",
+      "bytes": 9676,
+      "sha256": "cd346d1dd21063d732eac6a664136b8d7f293cba0b3fe7a6321b58b25b743059",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/TicTacToe.HC",
+      "file": "TicTacToe.HC",
+      "bytes": 2305,
+      "sha256": "b2a63ed99cc4a2dfb886a014f66baf55e4420bb334cadc85de2221679342df2d",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Apps/TimeClock/TimeClk.HC",
+      "file": "TimeClk.HC",
+      "bytes": 3191,
+      "sha256": "ea0574db2d51cc57b3b5197cb0d3fdf3c4179a65bd142838b2381c5e6764e599",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Apps/Titanium/Titanium.HC",
+      "file": "Titanium.HC",
+      "bytes": 106011,
+      "sha256": "62e206c7696d53833a8b611045af7f8b8f9ea61332193e06d68773357c5d9c0d",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/ToHtmlToTXTDemo/ToHtml.HC",
+      "file": "ToHtml.HC",
+      "bytes": 10759,
+      "sha256": "b6833d2d1eb3b8cc53f8f3ad4fedb7e7dc63284f63581f2752c5450c612d8818",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Adam/Opt/Utils/ToTXT.HC",
+      "file": "ToTXT.HC",
+      "bytes": 2854,
+      "sha256": "ef50656c673ded0d4f9d65a06bbd7120b30feaf05547268ec1cddf2c32d1d673",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/Dsk/UnusedSpaceRep.HC",
+      "file": "UnusedSpaceRep.HC",
+      "bytes": 271,
+      "sha256": "82cad3fa5dc51111649193ca2690d0d43e8b4abdc3ca4cb497f0ab65a7c837cf",
+      "ascii": true
+    },
+    {
       "path": "TempleOSCD/Demo/Games/Varoom.HC",
       "file": "Varoom.HC",
       "bytes": 22215,
       "sha256": "e5b55cf0d8f0de88ba0d0ad7161b17440c1359e0fc7596175b2fe37b324b1199",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Adam/WallPaper.HC",
+      "file": "WallPaper.HC",
+      "bytes": 4847,
+      "sha256": "c92eb3bf8b394cfceeb8efcfa9921fc4e90a1460a9f22d39c5b18af53e79f097",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Graphics/WallPaperCtrl.HC",
+      "file": "WallPaperCtrl.HC",
+      "bytes": 3072,
+      "sha256": "9617e9643beeced03fc9038f92588f1c43770caf49ec3c406a0ae072e523dfb3",
+      "ascii": true
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/Wenceslas.HC",
+      "file": "Wenceslas.HC",
+      "bytes": 64392,
+      "sha256": "0bfb7ace009579a22cb65012426cf081e8f3960cd36ffbe063c4ca3ffbe3555b",
+      "ascii": false
+    },
+    {
+      "path": "TempleOSCD/Demo/Games/ZoneOut.HC",
+      "file": "ZoneOut.HC",
+      "bytes": 111685,
+      "sha256": "67d5d76c0ae867f4136cb602ba9f1a1b8ca05278041543a462c897f6a4d6e048",
       "ascii": false
     }
   ]
