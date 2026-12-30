@@ -254,6 +254,8 @@ impl<'a> Parser<'a> {
         let is_union = self.at(Kind::KwUnion);
         let span = self.span();
         self.bump();
+        // `class CFoo:CBar` inherits; the base is recorded by name and resolved
+        // later, when headers are expanded.
         // `class {...} head, *tail;` defines a type and its variables in one go.
         let anonymous = self.at(Kind::LBrace);
         let name = if let Kind::Ident = self.peek() {
@@ -264,7 +266,7 @@ impl<'a> Parser<'a> {
             self.error("expected a name after class or union");
             String::new()
         };
-        if !self.at(Kind::LBrace) {
+        if !self.at(Kind::LBrace) && !self.at(Kind::Colon) {
             // `class Foo *ptr;` - a use of the type, not a definition.
             self.type_names.insert(name.clone());
             let mut ty = Type {
@@ -288,6 +290,11 @@ impl<'a> Parser<'a> {
             };
         }
         self.type_names.insert(name.clone());
+        if self.eat(Kind::Colon) {
+            if let Kind::Ident = self.peek() {
+                self.bump();
+            }
+        }
         self.bump(); // '{'
         let mut fields = Vec::new();
         while !self.at(Kind::RBrace) && !self.at(Kind::Eof) {
@@ -453,6 +460,12 @@ impl<'a> Parser<'a> {
     /// `_TASK_CONTEXT_RESTORE`. They are attributes, and the giveaway is that a
     /// real type keyword follows them.
     fn skip_modifiers(&mut self) {
+        while matches!(
+            self.peek(),
+            Kind::KwStatic | Kind::KwConst | Kind::KwExtern | Kind::KwPublic
+        ) {
+            self.bump();
+        }
         while matches!(self.peek(), Kind::Ident) {
             let mut j = 1;
             while matches!(self.peek_at(j), Kind::Ident) {
@@ -582,7 +595,8 @@ impl<'a> Parser<'a> {
             while self.eat(Kind::Star) {
                 decl_ty.pointers += 1;
             }
-            if self.eat(Kind::LBracket) {
+            // `I64 grid[4][4]` is legal: one pair of brackets per dimension.
+            while self.eat(Kind::LBracket) {
                 // The size is an expression: `I32 bugs_x[BUGS_NUM]`. A constant
                 // the parser cannot fold yet is not an error, it is a later pass.
                 if !self.at(Kind::RBracket) {
@@ -592,7 +606,14 @@ impl<'a> Parser<'a> {
                 }
                 self.expect(Kind::RBracket, "]");
             }
-            let init = if self.eat(Kind::Assign) {
+            // `U8 date[512] format "%s";` is HolyC's formatted initializer: the
+            // value follows the word `format` with no `=` in between.
+            let formatted =
+                matches!(self.peek(), Kind::Ident) && self.peek_token().text == "format";
+            if formatted {
+                self.bump();
+            }
+            let init = if formatted || self.eat(Kind::Assign) {
                 self.parse_assign()
             } else {
                 None
@@ -647,7 +668,8 @@ impl<'a> Parser<'a> {
                 }
                 None => break,
             }
-            if !self.eat(Kind::Comma) {
+            // TempleOS writes `I64 num;I64 width` in a few signatures.
+            if !self.eat(Kind::Comma) && !self.eat(Kind::Semicolon) {
                 break;
             }
         }
@@ -772,6 +794,10 @@ impl<'a> Parser<'a> {
             Kind::KwCase => {
                 self.bump();
                 let value = self.parse_assign()?;
+                // `case 1..5:` is a range, and it is one case label, not two.
+                if self.eat(Kind::DotDot) || self.eat(Kind::DotDotEq) {
+                    let _ = self.parse_assign();
+                }
                 self.expect(Kind::Colon, ":");
                 Some(Stmt::Case(value))
             }
@@ -875,6 +901,18 @@ impl<'a> Parser<'a> {
                 };
                 Some(Stmt::Label(name, Box::new(stmt)))
             }
+            Kind::KwClass | Kind::KwUnion => {
+                // A class defined inside a body, usually an anonymous union used to
+                // give one storage several shapes.
+                match self.parse_class_item() {
+                    Item::Decl(d) => Some(Stmt::Decl(d)),
+                    _ => Some(Stmt::Empty),
+                }
+            }
+            Kind::KwEnum => {
+                self.parse_enum_item();
+                Some(Stmt::Empty)
+            }
             kind if self.is_decl_start(kind) || self.looks_like_decl() => {
                 self.skip_modifiers();
                 let ty = self.parse_type()?;
@@ -920,9 +958,14 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_paren_expr(&mut self) -> Option<Expr> {
+        // HolyC accepts square brackets where C wants parentheses: `switch [x]`.
         if self.eat(Kind::LParen) {
             let expr = self.parse_expr()?;
             self.expect(Kind::RParen, ")");
+            Some(expr)
+        } else if self.eat(Kind::LBracket) {
+            let expr = self.parse_expr()?;
+            self.expect(Kind::RBracket, "]");
             Some(expr)
         } else {
             // HolyC requires the parentheses; if they are missing, parse what is
@@ -1050,7 +1093,13 @@ impl<'a> Parser<'a> {
                     // HolyC writes a cast after the value: `ptr(I64 *)` is
                     // `(I64 *)ptr`. That is the one syntax a C parser cannot
                     // guess, and TempleOS code uses it everywhere.
-                    if self.is_type_start(self.peek_at(1)) {
+                    // `(CDate *)` is a cast even when this file never defines CDate:
+                    // the definition lives in a header that `#include` brings in and
+                    // the parser does not expand yet. A pointer star after a name is
+                    // the signal that keeps this from stealing ordinary calls.
+                    let pointer_cast = matches!(self.peek_at(1), Kind::Ident)
+                        && matches!(self.peek_at(2), Kind::Star);
+                    if self.is_type_start(self.peek_at(1)) || pointer_cast {
                         let save = self.pos;
                         self.bump(); // '('
                         if let Some(ty) = self.parse_type() {
