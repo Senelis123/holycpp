@@ -323,7 +323,10 @@ impl Codegen {
                 .types
                 .get(name)
                 .or_else(|| self.globals.get(name))
-                .cloned(),
+                .cloned()
+                // TempleOS keeps the current task and CPU behind segment bases:
+                // the FS base points at the CTask and the GS base at the CCPU.
+                .or_else(|| segment_builtin(name)),
             Expr::Member { base, name, arrow } => {
                 let t = self.expr_type(base)?;
                 let base_type = if *arrow {
@@ -460,11 +463,19 @@ impl Codegen {
                     let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
                     return true;
                 }
+                if segment_register(name).is_some() {
+                    // The value is the address, so a store through it needs no `lea`.
+                    self.expr(expr);
+                    return true;
+                }
                 self.error(Span::default(), format!("unknown name {}", name));
                 false
             }
             Expr::Member { base, name, arrow } => {
                 let Some(base_type) = self.expr_type(base) else {
+                    if std::env::var("HOLYC_DEBUG_MEMBERS").is_ok() {
+                        eprintln!("member miss: base={:?} field={}", base, name);
+                    }
                     self.error(
                         Span::default(),
                         "this member access needs a type the backend cannot resolve yet",
@@ -853,6 +864,9 @@ impl Codegen {
                     } else {
                         let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
                     }
+                } else if let Some(segment) = segment_register(name) {
+                    // `Fs` is the task the CPU is running, `Gs` its core state.
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {}:[0]", segment);
                 } else if let Some(ty) = self.globals.get(name).cloned() {
                     // A global lives at a fixed address, so it is reached through
                     // rip. An array name decays to that address.
@@ -1200,4 +1214,44 @@ fn expr_name(expr: &Expr) -> &'static str {
 /// Compile a program to assembler text.
 pub fn compile(program: &Program) -> (String, Vec<CodegenError>) {
     Codegen::new().compile(program)
+}
+
+/// A short description of an expression, for the debugging switch only.
+fn expr_shape(expr: &Expr) -> String {
+    match expr {
+        Expr::Ident(name) => format!("name {}", name),
+        Expr::Member { name, .. } => format!("member .{}", name),
+        Expr::Index { .. } => "index".to_string(),
+        Expr::Call { callee, .. } => match &**callee {
+            Expr::Ident(name) => format!("call {}", name),
+            _ => "call".to_string(),
+        },
+        Expr::Cast { ty, .. } => format!("cast to {}", ty.base),
+        Expr::Unary { .. } => "unary".to_string(),
+        other => expr_name(other).to_string(),
+    }
+}
+
+/// The two segment-base builtins, as the register that holds them.
+fn segment_register(name: &str) -> Option<&'static str> {
+    match name {
+        "Fs" => Some("fs"),
+        "Gs" => Some("gs"),
+        _ => None,
+    }
+}
+
+/// `Fs` is `CTask *` and `Gs` is `CCPU *`, by the same rule TempleOS uses.
+fn segment_builtin(name: &str) -> Option<Type> {
+    let base = match name {
+        "Fs" => "CTask",
+        "Gs" => "CCPU",
+        _ => return None,
+    };
+    Some(Type {
+        base: base.to_string(),
+        pointers: 1,
+        array: None,
+        span: Span::default(),
+    })
 }
