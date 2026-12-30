@@ -23,12 +23,27 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 ## What is here
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
-source decoding, the token set, the lexer, the parser and the semantic pass, with 43 unit
-tests.
+source decoding, the token set, the lexer, the parser, the semantic pass and a first
+x86-64 backend, with 51 unit tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
 much of the file it could actually see.
+
+The backend emits x86-64 assembler for a first subset: I64 and U8 arithmetic,
+comparisons, locals, parameters, calls between functions in the same file, if/else, while
+and for, and return. Everything else is refused with the line it came from, because a
+backend that silently miscompiles is worse than one that says "not yet". `holycpp build`
+prints the assembler, and the end-to-end check is one command:
+
+```sh
+cargo run -- build ../examples/fib.HC > /tmp/fib.s
+gcc -no-pie /tmp/fib.s -o /tmp/fib && /tmp/fib; echo "exit $?"
+```
+
+`examples/fib.HC` is a recursive Fibonacci plus a loop that sums the first ten terms, and
+the binary exits with 88, which is the right answer. That is the first HolyC program this
+project compiles to something that runs.
 
 The semantic pass collects classes, signatures and globals in one walk, then checks the
 bodies in a second. It is deliberately quiet about names it has never seen, because a
