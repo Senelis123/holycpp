@@ -913,6 +913,17 @@ impl Codegen {
         Span::default()
     }
 
+    /// Put a string literal in .rodata and leave its address in rax.
+    fn text(&mut self, value: &str) {
+        let label = if let Some(i) = self.strings.iter().position(|s| s == value) {
+            i
+        } else {
+            self.strings.push(value.to_string());
+            self.strings.len() - 1
+        };
+        let _ = writeln!(self.out, "  lea rax, [rip+.Lstr{}]", label);
+    }
+
     fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::Int(v) => {
@@ -969,14 +980,26 @@ impl Codegen {
                     }
                 }
             }
-            Expr::Str(value) => {
-                let label = if let Some(i) = self.strings.iter().position(|s| s == value) {
-                    i
+            Expr::Str(value) => self.text(value),
+            // `"A" "B"` is one string, and HolyC writes long messages this way. When
+            // every part is a literal the join happens here, at compile time.
+            Expr::Concat(parts) => {
+                let mut joined = String::new();
+                let mut literal = true;
+                for part in parts {
+                    match part {
+                        Expr::Str(text) => joined.push_str(text),
+                        _ => literal = false,
+                    }
+                }
+                if literal {
+                    self.text(&joined);
                 } else {
-                    self.strings.push(value.clone());
-                    self.strings.len() - 1
-                };
-                let _ = writeln!(self.out, "  lea rax, [rip+.Lstr{}]", label);
+                    self.error(
+                        Span::default(),
+                        "concatenated text is not supported by the backend yet",
+                    );
+                }
             }
             Expr::Null | Expr::Missing => {
                 self.out.push_str("  xor rax, rax\n");
