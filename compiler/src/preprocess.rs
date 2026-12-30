@@ -354,7 +354,18 @@ fn substitute(
         let near_string = position > 0 && body[position - 1].kind == Kind::Str
             || body.get(position + 1).map(|t| t.kind) == Some(Kind::Str);
         let from_elsewhere = !local.contains_key(&token.text);
-        if token.kind == Kind::Ident && !(near_string && from_elsewhere) {
+        // A name whose body is text can be pasted inside a string run even when it
+        // came from another file: `FILEMASK_DD ";*.TXT*"` is a run of literals once
+        // FILEMASK_DD's own text is in place.
+        let body_is_text = match defs.get(&token.text) {
+            Some(inner) => {
+                let mut probe = Vec::new();
+                substitute(inner, defs, local, depth + 1, &mut probe, at);
+                !probe.is_empty() && probe.iter().all(|t| t.kind == Kind::Str)
+            }
+            None => false,
+        };
+        if token.kind == Kind::Ident && (!(near_string && from_elsewhere) || body_is_text) {
             if let Some(inner) = defs.get(&token.text) {
                 substitute(inner, defs, local, depth + 1, out, at);
                 continue;
