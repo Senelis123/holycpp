@@ -33,7 +33,9 @@ much of the file it could actually see.
 The backend emits x86-64 assembler for a first subset: I64 and U8 arithmetic,
 comparisons, locals, arrays, parameters, calls between functions in the same file,
 if/else, while and for, return, string literals as addresses in read-only data, `sizeof`,
-`NULL`, and reads and writes through an index. Everything else is refused with the line it came from, because a
+`NULL`, reads and writes through an index, and structs with a real layout: field offsets
+from the platform's alignment rules, `p->field` and `s.field` both as values and as
+assignment targets, `&` and `*`. Everything else is refused with the line it came from, because a
 backend that silently miscompiles is worse than one that says "not yet". `holycpp build`
 prints the assembler, and the end-to-end check is one command:
 
@@ -45,13 +47,14 @@ gcc -no-pie /tmp/fib.s -o /tmp/fib && /tmp/fib; echo "exit $?"
 `examples/fib.HC` is a recursive Fibonacci plus a loop that sums the first ten terms, and
 the binary exits with 88, which is the right answer. `examples/arrays.HC` fills a local
 array in a loop, passes it to a function that takes a pointer, and sums through it: the
-binary exits with 30. Those are the first HolyC programs this project compiles to
+binary exits with 30. `examples/structs.HC` builds a two-field struct, takes its address,
+edits a field through the pointer and sums the fields: the binary exits with 43. Those are the first HolyC programs this project compiles to
 something that runs.
 
 The backend's own score is measured, not claimed: `holycpp corpus corpus/files` reports
 how many files it accepts whole, and today that is 12 of 99, with the 87 refusals counted
-along with the constructs they asked for (11,615 of them, dominated by member access,
-pointer arithmetic and assignment through a field). That number is the honest size of the
+along with the constructs they asked for (9,513 of them, down from 11,615 before structs
+and pointers landed). That number is the honest size of the
 remaining backend work.
 
 The semantic pass collects classes, signatures and globals in one walk, then checks the
