@@ -47,6 +47,10 @@ pub struct Codegen {
     globals: std::collections::HashMap<String, Type>,
     /// Return types of the file's functions, so a call's result has a type.
     returns: std::collections::HashMap<String, Type>,
+    /// The type behind each `typedef` name. `sizeof(MyInt)` and a variable of a
+    /// typedef'd class need the type the name stands for, and without it the
+    /// backend refused the size and read a class as eight bytes.
+    typedefs: std::collections::HashMap<String, Type>,
     /// Values of the enum constants in this program. `enum {A=40,B=2}` gives `A`
     /// and `B` no storage and no type of their own: the number is the answer, and
     /// before this the backend called them unknown names.
@@ -106,6 +110,7 @@ impl Codegen {
             types: std::collections::HashMap::new(),
             globals: std::collections::HashMap::new(),
             returns: std::collections::HashMap::new(),
+            typedefs: std::collections::HashMap::new(),
             constants: std::collections::HashMap::new(),
             strings: Vec::new(),
             breaks: Vec::new(),
@@ -272,6 +277,12 @@ impl Codegen {
     /// gave a local array of a class eight bytes of stack and wrote over the saved
     /// frame pointer.
     fn size_of_ty(&self, ty: &Type) -> i64 {
+        // A typedef name stands for a type, and its size is that type's: reading
+        // `typedef I64 MyInt;` as an unknown class gave it eight bytes by luck, and
+        // a typedef of a class gave eight where sixteen was right.
+        if self.typedefs.contains_key(&ty.base) {
+            return self.size_of_ty(&self.resolved(ty));
+        }
         if ty.pointers > 0 {
             // An array of pointers is one pointer per element: returning a single
             // pointer's eight bytes for `P *arr[2]` gave the local one slot, so it
@@ -492,9 +503,41 @@ impl Codegen {
                 _ => {}
             }
         }
+        self.collect_typedefs(prelude);
+        self.collect_typedefs(program);
         self.collect_constants(prelude);
         self.collect_constants(program);
         self.emit(program)
+    }
+
+    /// Record what each `typedef` name stands for.
+    fn collect_typedefs(&mut self, program: &Program) {
+        for item in &program.items {
+            if let Item::Typedef { name, ty, .. } = item {
+                self.typedefs.insert(name.clone(), ty.clone());
+            }
+        }
+    }
+
+    /// The type behind a typedef name, following a chain of them. A typedef that
+    /// adds pointers or dimensions keeps them: `typedef U8 *Str;` makes `Str` a
+    /// `U8 *`, and `Str *p` a `U8 **`.
+    fn resolved(&self, ty: &Type) -> Type {
+        let mut out = ty.clone();
+        for _ in 0..16 {
+            let Some(alias) = self.typedefs.get(&out.base) else {
+                return out;
+            };
+            let mut next = alias.clone();
+            next.pointers += out.pointers;
+            if next.array.is_none() {
+                next.array = out.array;
+                next.more = out.more.clone();
+            }
+            next.span = out.span;
+            out = next;
+        }
+        out
     }
 
     /// Read the value of every enum constant in a program. A variant with no
@@ -1064,6 +1107,11 @@ impl Codegen {
     }
 
     fn class_size(&self, name: &str) -> Option<i64> {
+        if let Some(alias) = self.typedefs.get(name) {
+            if alias.pointers == 0 && alias.array.is_none() && alias.base != name {
+                return self.class_size(&alias.base);
+            }
+        }
         // A built-in type name is a type, never a class. TempleOS's own KernelA.HH
         // declares `I64i union I64` and `I32i union I32`, so the class table really
         // does hold an "I64" of several hundred bytes; letting it answer for the
@@ -1076,7 +1124,14 @@ impl Codegen {
     }
 
     fn field(&self, class: &str, field: &str) -> Option<(i64, Type)> {
-        let mut current = Some(class.to_string());
+        // A typedef name is the class it names: with `typedef P P2;` a `P2 v` has
+        // the fields of `P`, and reading the alias as an unknown class refused the
+        // member.
+        let start = match self.typedefs.get(class) {
+            Some(alias) if alias.pointers == 0 && alias.array.is_none() => alias.base.clone(),
+            _ => class.to_string(),
+        };
+        let mut current = Some(start);
         let mut depth = 0;
         while let Some(name) = current {
             if let Some(found) = self
@@ -2348,6 +2403,18 @@ impl Codegen {
                 }
                 // `sizeof(CD3I32)` names a type, not a value: the class is laid out
                 // even though there is nothing to take the type of.
+                None if matches!(&**inner, Expr::Ident(name)
+                    if self.class_size(name).is_some() || self.typedefs.contains_key(name)) =>
+                {
+                    if let Expr::Ident(name) = &**inner {
+                        let size = match self.class_size(name) {
+                            Some(size) => size,
+                            None => self.size_of_ty(&Type::named(name, Span::default())),
+                        };
+                        let _ = writeln!(self.out, "  mov rax, {}", size);
+                        return;
+                    }
+                }
                 None if matches!(&**inner, Expr::Ident(name) if self.class_size(name).is_some()) => {
                     let size = self
                         .class_size(match &**inner {
