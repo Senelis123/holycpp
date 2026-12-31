@@ -1318,10 +1318,11 @@ impl<'a> Parser<'a> {
             }
             Kind::KwCase => {
                 self.bump();
-                // `case:` with nothing before the colon is the default arm.
+                // `case:` with nothing before the colon takes one more than the case
+                // before it; it is not the default arm.
                 if self.at(Kind::Colon) {
                     self.bump();
-                    return Some(Stmt::Default);
+                    return Some(Stmt::CaseAuto);
                 }
                 let value = self.parse_assign()?;
                 // `case 1..5:` is a range, and it is one case label, not two.
