@@ -204,3 +204,50 @@ fn the_directory_of_the_file_fills_in_dir() {
         .collect();
     assert_eq!(strings, vec!["\"/tree/Apps/Span\""], "{:?}", strings);
 }
+
+#[test]
+fn the_untaken_arm_of_a_conditional_is_dropped() {
+    // Both arms compiled was the silent wrong answer: two `main`s, and the linker
+    // is the only thing that would have complained.
+    let src = "#ifdef X\nI64 main(){ return 1; }\n#else\nI64 main(){ return 42; }\n#endif\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"42"), "{:?}", texts);
+    assert!(!texts.contains(&"1"), "the untaken arm is still there: {:?}", texts);
+}
+
+#[test]
+fn an_if_reads_a_macro_whose_body_is_zero() {
+    // `#if MAKE_DBG` is the same question as `#if 0` once the macro is pasted in.
+    let src = "#define MAKE_DBG 0\n#if MAKE_DBG\nI64 F(){ return 7; }\n#else\nI64 F(){ return 42; }\n#endif\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"42"), "{:?}", texts);
+    assert!(!texts.contains(&"7"), "{:?}", texts);
+}
+
+#[test]
+fn an_elif_takes_the_first_arm_that_is_true() {
+    let src = "#define LEVEL 2\n#if LEVEL == 1\nI64 F(){ return 1; }\n#elif LEVEL == 2\nI64 F(){ return 42; }\n#else\nI64 F(){ return 3; }\n#endif\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"42"), "{:?}", texts);
+    assert!(!texts.contains(&"3"), "{:?}", texts);
+    // The `#if` line itself stays in the stream for the parser to skip, so counting
+    // the arms is what says only one of them survived.
+    assert_eq!(texts.iter().filter(|t| **t == "return").count(), 1, "{:?}", texts);
+}
+
+#[test]
+fn a_stray_endif_leaves_the_code_around_it_alone() {
+    // `Kernel/KernelA.HH` line 2807 closes nothing, and refusing it took the corpus
+    // from 345 compiled files to 104.
+    let src = "I64 F(){ return 42; }\n#endif\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"42"), "{:?}", texts);
+}
