@@ -2427,6 +2427,20 @@ impl Codegen {
                 }
                 if *op != AssignOp::Assign {
                     self.out.push_str("  mov rcx, rax\n  mov rax, [rsp]\n");
+                    // `p+=2` on a pointer moves two elements, not two bytes: the
+                    // compound path added the number as it stood, so `p+=2` on an
+                    // `I64 *` landed inside the first element and read a zero.
+                    if matches!(op, AssignOp::Add | AssignOp::Sub) {
+                        let step = if *op == AssignOp::Add {
+                            BinOp::Add
+                        } else {
+                            BinOp::Sub
+                        };
+                        let scale = self.pointer_scale(lhs, rhs, step);
+                        if scale > 1 {
+                            let _ = writeln!(self.out, "  imul rcx, {}", scale);
+                        }
+                    }
                     if size == 1 {
                         self.out.push_str("  movzx rax, byte ptr [rax]\n");
                     } else {
