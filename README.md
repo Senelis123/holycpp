@@ -414,6 +414,12 @@ One more file of the corpus compiles because of it, the compiled count went from
 345, and the project's backend refusals fell from 2,951 to 2,950.
 `examples/texttable.HC`, gcc-verified at 42.
 
+The gaps above are held by a test, not only by this paragraph:
+`the_known_gaps_are_refused_and_not_answered_wrong` compiles a pointer to an array, an
+anonymous struct in a union, a two-dimensional array parameter and an enum constant, and
+asserts that each one is refused. A gap that starts answering wrong instead of refusing
+turns the suite red.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
