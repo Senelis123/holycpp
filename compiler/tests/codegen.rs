@@ -669,3 +669,9 @@ fn a_name_the_assembler_reads_as_an_operator_is_renamed() {
     let a = asm("I64 Eq(I64 a,I64 b){ return a-b; }\nI64 main(){ return Eq(2,1); }\n");
     assert!(a.contains("hc_Eq"), "{}", a);
 }
+
+#[test]
+fn sizeof_an_array_of_classes_is_the_whole_array() {
+    let a = asm("class P{I64 x,y;};\nI64 main(){ P t[3]; return (I64)sizeof(t); }\n");
+    assert!(a.contains("mov rax, 48"), "{}", a);
+}
