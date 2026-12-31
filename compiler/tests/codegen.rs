@@ -630,3 +630,9 @@ fn a_string_into_a_byte_array_is_bytes() {
     assert!(a.contains("mov byte ptr [rbp"), "{}", a);
     assert!(!a.contains("mov [rbp"), "{}", a);
 }
+
+#[test]
+fn an_array_name_steps_one_element() {
+    let a = asm("class P{I64 x,y;};\nP t[2];\nI64 main(){ P *q=t+1; q->x=1; return t[1].x; }\n");
+    assert!(a.contains("mov rcx, 16"), "{}", a);
+}
