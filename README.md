@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 124 tests.
+x86-64 backend, with 127 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -96,17 +96,17 @@ never pasted next to a string literal, where it would stop being text, and never
 dot, where it names a field rather than a macro. A file also sees the classes written next to it before the rest of the tree, because
 several programs define the same class name differently: `Unit` is a checkers piece in one
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
-that is 507 files, 1,296,961 tokens, 10,467 top-level items, 6,348 functions, 607 classes,
-1,308 globals, 40,132 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
+that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
+1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
 the 507 files parses, 1,946 semantic errors are reported, and the backend refuses
-2,902 constructs; every one of those numbers is printed by the tool rather than claimed
+2,866 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-390 compiled to assembly with no refusal at all. The gap between 507 and 390 is where the
+391 compiled to assembly with no refusal at all. The gap between 507 and 391 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
