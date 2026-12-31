@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all seventy-nine examples. Four of them
+`examples/run.sh` builds, links, runs and checks all ninety-five examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -112,6 +112,13 @@ of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thir
 carries a dimension list, and a global's size multiplies every dimension once - a doubled
 count made `I16 elevations[1024][1024]` a two-terabyte global, which is how the mistake was
 caught: the assembler ran out of room for it.
+
+`examples/rowstep.HC` is the pointer arithmetic on top of that layout. `a+1` on
+`I64 a[3][4]` moved a whole row, but the type of `a+1` was a plain `I64 *`, so `*(a+1)`
+loaded the row's first integer instead of being the row's address, and the `+2` after it
+added sixteen bytes to a number that was never an address: the program segfaulted. A
+pointer whose pointee is a row now keeps the row's dimensions, its step is the row's size,
+and dereferencing it is the row. `*(*(a+1)+2)` answers 6, which is what gcc answers.
 
 `examples/classidx.HC` is the other half of the same work. An index into an array of
 classes steps one class, and the backend was stepping one word: `Big g[3]; g[1]` landed
