@@ -2829,11 +2829,27 @@ pub fn size_of(ty: &Type) -> i64 {
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
 fn symbol(name: &str) -> String {
-    if is_register_name(name) {
+    if is_register_name(name) || is_assembler_word(name) {
         format!("hc_{}", name)
     } else {
         name.to_string()
     }
+}
+
+/// Whether gas reads this name as one of its own words in Intel syntax. A function
+/// called `Eq` produced `invalid use of operator "Eq"`: the symbol looked like the
+/// assembler's own operator, and the same happened to `dx` before registers were
+/// renamed. The prefix is applied to the definition and every use, so the link is
+/// unaffected.
+fn is_assembler_word(name: &str) -> bool {
+    const WORDS: [&str; 46] = [
+        "and", "or", "xor", "not", "mod", "shl", "shr", "sal", "sar", "eq", "ne", "lt", "le",
+        "gt", "ge", "offset", "ptr", "byte", "word", "dword", "qword", "tbyte", "near", "far",
+        "short", "flat", "seg", "cs", "ds", "es", "fs", "gs", "ss", "st", "mm", "cr", "dr",
+        "tr", "int", "into", "rep", "lock", "call", "jmp", "mov", "lea",
+    ];
+    let lower = name.to_ascii_lowercase();
+    WORDS.contains(&lower.as_str())
 }
 
 /// Whether gas reads this name as a register.
