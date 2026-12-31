@@ -69,6 +69,8 @@ pub struct Codegen {
     /// A label written in the source, and the unique number its assembler label got.
     /// `PrsExp.HC` writes `start:` in five different functions, and `.Luser_start` in
     /// each of them is one symbol the assembler refuses to see twice.
+    /// Which expression asked for an lvalue address, for `HOLYC_DEBUG_ASSIGN`.
+    lvalue_from: &'static str,
     user_labels: std::collections::HashMap<String, usize>,
     /// Labels a `goto` has already pointed at, waiting for their definition.
     pending_labels: std::collections::HashSet<usize>,
@@ -102,6 +104,7 @@ impl Codegen {
             parents: std::collections::HashMap::new(),
             prelude_globals: std::collections::HashMap::new(),
             prelude_returns: std::collections::HashMap::new(),
+            lvalue_from: "",
             user_labels: std::collections::HashMap::new(),
             pending_labels: std::collections::HashSet::new(),
             user_label_count: 0,
@@ -620,6 +623,7 @@ impl Codegen {
     /// Emit the address of an lvalue into rax. Returns false when the expression is
     /// not something this backend can address.
     fn lvalue_addr(&mut self, expr: &Expr) -> bool {
+        let _ = &self.lvalue_from;
         match expr {
             Expr::Ident(name) => {
                 if let Some(off) = self.local(name) {
@@ -724,6 +728,9 @@ impl Codegen {
             // `(CDate *)p = x` and `((U8 *)p)[i] = x` keep the lvalue inside.
             Expr::Cast { expr: inner, .. } => self.lvalue_addr(inner),
             _ => {
+                if std::env::var("HOLYC_DEBUG_ASSIGN").is_ok() {
+                    eprintln!("assign miss in {} from {}: {:?}", self.current, self.lvalue_from, expr);
+                }
                 self.error(Span::default(), "this expression is not assignable yet");
                 false
             }
@@ -1039,6 +1046,7 @@ impl Codegen {
     /// in rax. The size comes from the operand's type, so a U8 field steps one byte.
     fn pre_step(&mut self, inner: &Expr, delta: i64) {
         let size = self.expr_type(inner).map(|t| size_of(&t)).unwrap_or(8);
+        self.lvalue_from = "prestep";
         if !self.lvalue_addr(inner) {
             return;
         }
@@ -1439,10 +1447,14 @@ impl Codegen {
                 }
             }
             Expr::Assign { op, lhs, rhs } => {
+                if std::env::var("HOLYC_DEBUG_ASSIGN").is_ok() {
+                    eprintln!("assign in {}: lhs={:?}", self.current, lhs);
+                }
                 // One path for every lvalue: compute the address, keep it on the
                 // stack, evaluate the value, store through the address. The size of
                 // the store comes from the lvalue's type.
                 let size = self.expr_type(lhs).map(|t| size_of(&t)).unwrap_or(8);
+                self.lvalue_from = "assign";
                 if !self.lvalue_addr(lhs) {
                     return;
                 }
@@ -1603,6 +1615,7 @@ impl Codegen {
                 // `x++` on anything addressable: a local, a global, a field, an
                 // element. The value produced is the one before the change.
                 let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
+                self.lvalue_from = "postfix";
                 if !self.lvalue_addr(expr) {
                     return;
                 }
