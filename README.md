@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all fifty-seven examples. Four of them
+`examples/run.sh` builds, links, runs and checks all fifty-nine examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -71,6 +71,13 @@ negated as an integer instead of by its sign bit, `I64 a[3]=1,2,3;` storing only
 value in the first element, and `s++` on a `U8 *` moving eight bytes and truncating the
 pointer to a byte - which walked off the end of every string. `F32` is now eight bytes,
 which is not the C ABI's `F32`; use `F64` for anything that has to match C.
+
+`__DATE__` and `__TIME__` are refused, and that is a decision rather than a gap in the
+backend. They are not builtins in TempleOS: `Kernel/KernelA.HH` defines them as
+`#define __DATE__ #exe{StreamPrint("\"%D\"",Now);}` and the same for the time, a DolDoc
+exec that runs at compile time. Three files in the mirror use them. Reproducing that means
+running DolDoc during compilation, which this backend does not do, so it refuses instead of
+inventing a date.
 
 A class larger than sixteen bytes now goes through memory, which is what the C ABI does
 with it: an argument is copied onto the caller's stack and takes no register, and a return
@@ -85,6 +92,11 @@ one function (`bigswap.HC`, 56), nested inside another class (`bignest.HC`, 200)
 seventh argument past the six registers (`bigseven.HC`, 36), and through a function pointer
 (`ifnbig.HC`, 6 - that one answered 9 for 6 before, because an indirect call still handed
 over a single word for it).
+
+Two more shapes of it are in the suite: a field of a class a call returned
+(`bigfield.HC`, 116 - `Make(2).a` has no variable to address, so the base is evaluated
+into the temporary the callee filled), and a whole class copied through a pointer
+(`derefbig.HC`, 200 - `*p=c` and `Big d=*p`).
 
 One part of that shape is still refused rather than answered: a function that promises a
 class of more than sixteen bytes and returns something that is not that class. TempleOS's
