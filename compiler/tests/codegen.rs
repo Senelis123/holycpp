@@ -480,3 +480,26 @@ fn a_class_by_value_takes_two_registers() {
     assert!(a.contains("push qword ptr [rax]"), "{}", a);
     assert!(a.contains("push qword ptr [rax+8]"), "{}", a);
 }
+
+#[test]
+fn a_local_array_of_a_class_gets_its_whole_size() {
+    // `Item a[4]` is four Items. A class name was taken as the size on its own, so the
+    // array got eight bytes of stack and wrote over the saved frame pointer - a
+    // segfault in the demo, and a wrong answer in anything smaller.
+    let a = asm("class Item { I64 v; };\n\nI64 F()\n{\n  Item a[4];\n  I64 i;\n  i=0;\n  a[i].v=1;\n  return a[i].v;\n}\n");
+    // The frame has to hold the array (32 bytes) plus the loop variable.
+    let frame: i64 = a
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("sub rsp, "))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    assert!(frame >= 40, "frame {} is too small for Item a[4]:\n{}", frame, a);
+}
+
+#[test]
+fn a_pointer_sum_moves_whole_elements() {
+    // `p+2` on an `Item *` moves two Items. Scaling by one byte read the wrong element
+    // and returned a plausible number.
+    let a = asm("class Item { I64 v; };\n\nI64 F(Item *p)\n{\n  return (p+2)->v;\n}\n");
+    assert!(a.contains("imul rcx, 8"), "{}", a);
+}
