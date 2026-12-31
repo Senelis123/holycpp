@@ -378,3 +378,29 @@ fn substitute(
         out.push(copy);
     }
 }
+
+/// Lex a file and fill in the names the compiler knows about the source itself.
+///
+/// `__DIR__` is the directory the file lives in, as a string: TempleOS code uses it
+/// (`Cd(__DIR__)`) to work relative to its own place in the tree. The value comes
+/// from the path this compiler read, so it is the compiler's own view of where the
+/// file is.
+pub fn lex_source(
+    src: &str,
+    path: &str,
+) -> Result<Vec<crate::token::Token>, crate::lexer::LexError> {
+    let tokens = crate::lexer::lex(src)?;
+    let dir = std::path::Path::new(path)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut out = Vec::with_capacity(tokens.len());
+    for mut token in tokens {
+        if token.kind == crate::token::Kind::Ident && token.text == "__DIR__" {
+            token.kind = crate::token::Kind::Str;
+            token.text = format!("\"{}\"", dir.replace('\\', "\\\\").replace('"', "\\\""));
+        }
+        out.push(token);
+    }
+    Ok(out)
+}
