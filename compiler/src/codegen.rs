@@ -233,6 +233,24 @@ impl Codegen {
         a == 1 && b == 1
     }
 
+    /// Leave 0 or 1 in rax for the truth of a value the caller already evaluated
+    /// into rax. A float is a truth test on the value, not on its bits: -0.0 has a
+    /// bit set and is false.
+    fn truth_value(&mut self, expr: &Expr) {
+        let is_float = self
+            .expr_type(expr)
+            .map(|t| t.pointers == 0 && (t.base == "F64" || t.base == "F32"))
+            .unwrap_or(false);
+        if is_float {
+            self.out.push_str(
+                "  movq xmm0, rax\n  xorpd xmm1, xmm1\n  ucomisd xmm0, xmm1\n  setne al\n  setp cl\n  or al, cl\n  movzx rax, al\n",
+            );
+        } else {
+            self.out
+                .push_str("  test rax, rax\n  setne al\n  movzx rax, al\n");
+        }
+    }
+
     fn unsigned_binop(&self, lhs: &Expr, rhs: &Expr) -> bool {
         let l = self.expr_type(lhs);
         let r = self.expr_type(rhs);
@@ -2181,6 +2199,33 @@ impl Codegen {
                 let _ = writeln!(self.out, ".Lend{}:", n);
             }
             Expr::Binary { op, lhs, rhs } => {
+                // `&&` and `||` are branches, not arithmetic: the right side is not
+                // evaluated when the left one already decides the answer. Evaluating
+                // both made `0 && (n=5)` set n to 5 anyway, and `1 || (n=5)` did the
+                // same - a side effect C never performs, and a wrong answer that
+                // looks right until the variable is read.
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    let n = self.next_label();
+                    self.expr(lhs);
+                    self.truth_value(lhs);
+                    self.out.push_str("  test rax, rax\n");
+                    if *op == BinOp::And {
+                        let _ = writeln!(self.out, "  je .Lshort{}", n);
+                    } else {
+                        let _ = writeln!(self.out, "  jne .Lshort{}", n);
+                    }
+                    self.expr(rhs);
+                    self.truth_value(rhs);
+                    let _ = writeln!(self.out, "  jmp .Lend{}", n);
+                    let _ = writeln!(self.out, ".Lshort{}:", n);
+                    if *op == BinOp::And {
+                        self.out.push_str("  xor eax, eax\n");
+                    } else {
+                        self.out.push_str("  mov eax, 1\n");
+                    }
+                    let _ = writeln!(self.out, ".Lend{}:", n);
+                    return;
+                }
                 let lhs_float = self.value_is_float(lhs) == Some(true);
                 let rhs_float = self.value_is_float(rhs) == Some(true);
                 let float = lhs_float || rhs_float;
