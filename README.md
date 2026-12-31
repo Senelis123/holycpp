@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 134 tests.
+x86-64 backend, with 136 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -60,12 +60,15 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all twenty-four examples. Four of them
+`examples/run.sh` builds, links, runs and checks all thirty examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
 class in the middle of the argument list, and a varargs call through HolyC's print
-statement. Six more
+statement. Two of the thirty are bugs the probing found in the same evening: a local
+array of a class (`Item a[4]` was given eight bytes of stack, because a class name was
+taken as a size on its own, and it wrote over the saved frame pointer), and `p+2` on a
+class pointer, which moved two bytes instead of two elements. Six more
 are the shapes the corpus itself exposed rather than invented exercises: a bare `case:`
 that takes one more than the case before it, one label name written twice in a function,
 a global named after a register, two declarators on one line, inheritance with a union in
