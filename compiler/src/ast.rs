@@ -123,6 +123,10 @@ pub enum Stmt {
         body: Box<Stmt>,
     },
     Case(Expr),
+    /// `case:` with no value is not the default arm: HolyC takes one more than the
+    /// case before it, and zero when there is none. `Demo/NullCase.HC` says so in a
+    /// comment, and reading it as `default` made four arms of one switch share a label.
+    CaseAuto,
     /// `case 1...5:` matches any value in the range, both ends included.
     CaseRange(Expr, Expr),
     Default,
