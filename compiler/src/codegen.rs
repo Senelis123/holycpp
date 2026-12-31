@@ -1318,10 +1318,8 @@ impl Codegen {
                         BinOp::Pow => {
                             self.out.push_str(".extern pow\n  call pow\n");
                         }
-                        _ => self.error(
-                            Span::default(),
-                            format!("the float operator {:?} is not supported yet", op),
-                        ),
+                        // Every operator is handled above; the compiler checks that
+                        // when the enum grows, which is why there is no catch-all.
                     }
                     self.out.push_str("  movq rax, xmm0\n");
                     return;
