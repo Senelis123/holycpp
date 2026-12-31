@@ -708,3 +708,9 @@ fn a_cast_to_a_class_pointer_parses() {
     let a = asm("class A{I64 v;};\nI64 main(){ A b; A *p=(A *)&b; return p->v; }\n");
     assert!(a.contains("add rax, 0") || a.contains("mov rax, [rax]"), "{}", a);
 }
+
+#[test]
+fn an_indirect_call_returns_a_big_class_through_memory() {
+    let a = asm("class Big{I64 a,b,c;};\nBig Make(I64 x){ Big r; r.a=x; return r; }\nI64 main(){ Big t[2]; Big (*f)(I64)=Make; t[1]=f(7); return t[1].a; }\n");
+    assert!(a.contains("call r11"), "{}", a);
+}
