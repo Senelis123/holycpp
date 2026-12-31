@@ -827,9 +827,15 @@ impl Codegen {
             } else if reg < ARG_REGS.len() {
                 let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[reg]);
             } else {
-                // The seventh parameter is at [rbp+16]: return address, saved rbp.
+                // The seventh parameter is at [rbp+16]: return address, saved rbp. A
+                // class of two words takes two of those slots, and reading only the
+                // first lost its second field (`Sum8(...,q)` returned 31 for 41).
                 let _ = writeln!(self.out, "  mov rax, [rbp+{}]", 16 + 8 * (reg - 6));
                 let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                if words == 2 {
+                    let _ = writeln!(self.out, "  mov rax, [rbp+{}]", 24 + 8 * (reg - 6));
+                    let _ = writeln!(self.out, "  mov [rbp{}], rax", off + 8);
+                }
             }
             reg += words;
         }
@@ -1507,9 +1513,31 @@ impl Codegen {
                         let _ = writeln!(self.out, "  imul rcx, {}", scale);
                     }
                 }
+                // `q-p` on two pointers is a count of elements, not of bytes: the
+                // difference of the addresses is divided by the size of one element.
+                let pointer_difference = *op == BinOp::Sub
+                    && self.expr_type(lhs).map(|t| t.pointers > 0).unwrap_or(false)
+                    && self.expr_type(rhs).map(|t| t.pointers > 0).unwrap_or(false);
                 match op {
                     BinOp::Add => self.out.push_str("  add rax, rcx\n"),
-                    BinOp::Sub => self.out.push_str("  sub rax, rcx\n"),
+                    BinOp::Sub => {
+                        self.out.push_str("  sub rax, rcx\n");
+                        if pointer_difference {
+                            let size = self
+                                .expr_type(lhs)
+                                .map(|mut t| {
+                                    t.pointers -= 1;
+                                    t.array = None;
+                                    self.size_of_ty(&t)
+                                })
+                                .unwrap_or(1)
+                                .max(1);
+                            if size > 1 {
+                                let _ = writeln!(self.out, "  mov rcx, {}", size);
+                                self.out.push_str("  cqo\n  idiv rcx\n");
+                            }
+                        }
+                    }
                     BinOp::Mul => self.out.push_str("  imul rax, rcx\n"),
                     BinOp::Div | BinOp::Rem => {
                         // idiv divides rdx:rax, so the sign is extended first and the
@@ -1611,6 +1639,43 @@ impl Codegen {
                 }
             }
             Expr::Call { callee, args } => {
+                // `ToI64(x)`, `ToF64(x)` and the rest are HolyC's casts written as
+                // calls. They are the compiler's own, not functions the program
+                // declares, so they are folded here instead of being emitted as a call
+                // to a name the linker has never heard of.
+                if let Some(width) = match &**callee {
+                    Expr::Ident(name) => conversion_width(name),
+                    _ => None,
+                } {
+                    if args.len() == 1 {
+                        self.expr(&args[0]);
+                        let from_float = self
+                            .expr_type(&args[0])
+                            .map(|t| t.base == "F64" || t.base == "F32")
+                            .unwrap_or(false);
+                        match width {
+                            Conversion::Float => {
+                                if !from_float {
+                                    self.out
+                                        .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n");
+                                }
+                            }
+                            Conversion::Int(bytes) => {
+                                if from_float {
+                                    self.out
+                                        .push_str("  movq xmm0, rax\n  cvttsd2si rax, xmm0\n");
+                                }
+                                if bytes < 8 {
+                                    // A narrower result keeps its low bits, the way a
+                                    // C cast to that width does.
+                                    let mask: u64 = if bytes == 1 { 0xFF } else { 0xFFFF };
+                                    let _ = writeln!(self.out, "  and rax, {}", mask);
+                                }
+                            }
+                        }
+                        return;
+                    }
+                }
                 // A call through a function pointer: the address is computed first
                 // and kept on the stack while the arguments are evaluated, then
                 // called through a register the argument loads cannot clobber.
@@ -1629,20 +1694,43 @@ impl Codegen {
                 };
                 if !direct {
                     const INDIRECT_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
-                    if args.len() > INDIRECT_REGS.len() {
+                    // A class by value takes two registers here as it does in a direct
+                    // call: `f(q)` through a function pointer returned 204 for 42 when
+                    // only the first word was passed.
+                    let words: Vec<usize> = args
+                        .iter()
+                        .map(|arg| match arg {
+                            Expr::Ident(_) | Expr::Member { .. } | Expr::Index { .. } => {
+                                let ty = self.expr_type(arg);
+                                ty.map(|t| self.param_words(&t)).unwrap_or(1)
+                            }
+                            _ => 1,
+                        })
+                        .collect();
+                    let n: usize = words.iter().sum();
+                    if n > INDIRECT_REGS.len() {
                         self.error(
                             Span::default(),
-                            "an indirect call with more than six arguments is not supported yet",
+                            "an indirect call with more than six registers of arguments is not supported yet",
                         );
                         return;
                     }
                     self.expr(callee);
                     self.out.push_str("  push rax\n");
-                    for arg in args {
-                        self.expr(arg);
-                        self.out.push_str("  push rax\n");
+                    for (arg, count) in args.iter().zip(words.iter()) {
+                        if *count == 2 {
+                            self.lvalue_from = "indirect-call";
+                            if !self.lvalue_addr(arg) {
+                                return;
+                            }
+                            self.out.push_str("  push qword ptr [rax]\n");
+                            self.out.push_str("  push qword ptr [rax+8]\n");
+                        } else {
+                            self.expr(arg);
+                            self.out.push_str("  push rax\n");
+                        }
                     }
-                    for reg in INDIRECT_REGS.iter().take(args.len()).rev() {
+                    for reg in INDIRECT_REGS.iter().take(n).rev() {
                         let _ = writeln!(self.out, "  pop {}", reg);
                     }
                     self.out.push_str("  pop r11\n  call r11\n");
@@ -1883,6 +1971,26 @@ fn kind_name(stmt: &Stmt) -> &'static str {
 /// A label may sit right before a `case`, which TempleOS does in its own source:
 /// `start:` then `case 'π':`. The switch has to treat that pair as one arm, or the
 /// case falls through to the general statement emitter and refuses.
+/// What a HolyC conversion written as a call produces.
+enum Conversion {
+    /// An integer of this many bytes, so a narrow one can be masked.
+    Int(usize),
+    /// A double.
+    Float,
+}
+
+/// `ToI64(x)` and its siblings: HolyC writes casts as calls.
+fn conversion_width(name: &str) -> Option<Conversion> {
+    Some(match name {
+        "ToI64" | "ToU64" => Conversion::Int(8),
+        "ToI32" | "ToU32" => Conversion::Int(4),
+        "ToI16" | "ToU16" => Conversion::Int(2),
+        "ToI8" | "ToU8" | "ToBool" => Conversion::Int(1),
+        "ToF64" | "ToF32" => Conversion::Float,
+        _ => return None,
+    })
+}
+
 /// Whether this expression names storage: a variable, a field, an element or what a
 /// pointer points at. Those can be loaded, and a class among them can be returned by
 /// its words.
