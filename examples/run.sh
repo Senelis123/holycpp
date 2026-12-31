@@ -126,6 +126,8 @@ check globalinit 203
 # A global that holds an address: a string literal, &g, a function's name, and an
 # index into an array of pointers.
 check globptr 237
+# An array of classes passed to a pointer parameter, indexed in a loop.
+check classparam 42
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
