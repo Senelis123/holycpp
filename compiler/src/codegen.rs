@@ -1892,7 +1892,10 @@ impl Codegen {
                     // A pointer is eight bytes whatever it points at. Asking the class
                     // table first made `sizeof(p)` the size of the class `p` points at,
                     // so `sizeof(P)+sizeof(p)` read 32 where gcc says 24.
-                    let size = if ty.pointers > 0 {
+                    // An array is its whole length, class element or not: asking the
+                    // class table first made `sizeof(t)` on `P t[3]` answer one class
+                    // (16) where gcc answers 48.
+                    let size = if ty.pointers > 0 || ty.array.is_some() {
                         self.size_of_ty(&ty)
                     } else {
                         self.class_size(&ty.base).unwrap_or_else(|| size_of(&ty))
