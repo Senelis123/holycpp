@@ -342,7 +342,7 @@ fn a_label_before_a_case_is_still_a_case() {
     // TempleOS writes `start:` then `case 'π':`. The switch must treat the pair as
     // one arm, not let the case fall through to the statement emitter.
     let a = asm("I64 Main()\n{\n  I64 v=5,r=0;\n  switch (v) {\n  again:\n  case 5:\n    r=7;\n    break;\n  default:\n    r=9;\n  }\n  return r;\n}\n");
-    assert!(a.contains(".Luser_again:"), "{}", a);
+    assert!(a.contains("_again:"), "{}", a);
     assert!(a.contains(".Lcase"), "{}", a);
 }
 
@@ -362,7 +362,11 @@ fn a_field_after_an_anonymous_union_keeps_its_offset() {
     let a = asm(
         "class Bar\n{\n  I64 a;\n  union {\n    I64 x;\n    I64 y;\n  }\n  Baz *fun_ptr;\n};\nclass Baz { I64 n; };\nI64 Main()\n{\n  Bar b;\n  Baz z;\n  b.fun_ptr = &z;\n  return 8;\n}\n",
     );
-    assert!(a.contains("add rax, 16"), "the field after the union is not at 16:\n{}", a);
+    assert!(
+        a.contains("add rax, 16"),
+        "the field after the union is not at 16:\n{}",
+        a
+    );
 }
 
 #[test]
@@ -382,5 +386,51 @@ fn a_function_pointer_parameter_can_be_called() {
     let a = asm(
         "I64 Add(I64 x,I64 y)\n{\n  return x+y;\n}\nI64 Apply(I64 (*op)(I64 a,I64 b),I64 a,I64 b)\n{\n  return op(a,b);\n}\n",
     );
-    assert!(a.contains("call r"), "the call through the parameter is not indirect:\n{}", a);
+    assert!(
+        a.contains("call r"),
+        "the call through the parameter is not indirect:\n{}",
+        a
+    );
+}
+
+#[test]
+fn a_global_named_after_a_register_is_renamed() {
+    // `dx` is a global in `Demo/Graphics/Bounce.HC` and the name of a register too, so
+    // `lea rax, [rip+dx]` is not an address the assembler accepts. Twelve files that
+    // counted as compiled produced text gcc refused.
+    let a = asm("I64 dx;\n\nU0 Set()\n{\n  dx = 1;\n}\n");
+    assert!(a.contains("hc_dx:"), "{}", a);
+    assert!(a.contains("[rip+hc_dx]"), "{}", a);
+    assert!(!a.contains("[rip+dx]"), "{}", a);
+}
+
+#[test]
+fn a_label_written_twice_gets_two_assembler_labels() {
+    // `Compiler/PrsExp.HC` writes `start:` twice inside one switch. Two symbols with
+    // one name is not assembler, so each definition gets its own number.
+    let a = asm("U0 F(I64 n)\n{\n  start:\n  if (n) goto start;\n  start:\n  return;\n}\n");
+    let starts: Vec<&str> = a
+        .lines()
+        .filter(|l| l.trim_start().starts_with(".Luser") && l.ends_with(':'))
+        .collect();
+    assert_eq!(starts.len(), 2, "{}", a);
+    assert_ne!(starts[0], starts[1], "{}", a);
+}
+
+#[test]
+fn a_bare_case_takes_one_more_than_the_case_before_it() {
+    // `Demo/NullCase.HC`: `case:` means "the previous case plus one", starting at
+    // zero, and it is not the default arm. Reading it as `default` gave four arms of
+    // one switch the same label, which is silently wrong code.
+    let a = asm(
+        "U0 F(I64 i)\n{\n  switch (i) {\n    case: \"zero\"; break;\n    case: \"one\"; break;\n    case 10: \"ten\"; break;\n    case: \"eleven\"; break;\n  }\n}\n",
+    );
+    for value in ["0", "1", "10", "11"] {
+        assert!(
+            a.contains(&format!("mov rax, {}\n", value)),
+            "case {} missing from:\n{}",
+            value,
+            a
+        );
+    }
 }
