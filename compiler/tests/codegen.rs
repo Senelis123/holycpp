@@ -655,3 +655,11 @@ fn a_float_assigned_to_an_integer_is_converted() {
     let a = asm("I64 main(){ F64 x=3.5; I64 i=x; return i; }\n");
     assert!(a.contains("cvttsd2si"), "{}", a);
 }
+
+#[test]
+fn a_conditional_leaves_one_of_two_values() {
+    let a = asm("I64 main(){ I64 k=1; return k ? 42 : 0; }\n");
+    assert!(a.contains("test rax, rax"), "{}", a);
+    assert!(a.contains("je .Lelse"), "{}", a);
+    assert!(a.contains(".Lend"), "{}", a);
+}
