@@ -154,6 +154,8 @@ check fnptrtable 42
 # A U32 field and a U32 global read back without a sign extension.
 check u32load 42
 # A cast to a pointer of a class, and a prefix read through it.
+check enumconst 42
+check rowstep 6
 check castptr 42
 # A class of more than sixteen bytes returned through a function pointer.
 check fnptrret 42
