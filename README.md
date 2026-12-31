@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all fifty-three examples. Four of them
+`examples/run.sh` builds, links, runs and checks all fifty-seven examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -79,6 +79,12 @@ along. `examples/bigclass.HC` passes and returns a twenty-four byte class in the
 an argument list and at the end of it, and the same program built with gcc gives the same
 answer. What used to be here, a probe of `Outer` with an `Inner` field that returned 1 where
 6 was right, is fixed.
+
+The same class goes through the rest of its shapes in the suite: passed in and returned by
+one function (`bigswap.HC`, 56), nested inside another class (`bignest.HC`, 200), as the
+seventh argument past the six registers (`bigseven.HC`, 36), and through a function pointer
+(`ifnbig.HC`, 6 - that one answered 9 for 6 before, because an indirect call still handed
+over a single word for it).
 
 One part of that shape is still refused rather than answered: a function that promises a
 class of more than sixteen bytes and returns something that is not that class. TempleOS's
