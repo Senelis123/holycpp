@@ -2150,24 +2150,34 @@ fn binary_op(kind: Kind) -> Option<(u8, BinOp, bool)> {
 
 fn parse_int(text: &str) -> Option<i64> {
     let cleaned: String = text.chars().filter(|c| *c != '_').collect();
+    // A literal that does not fit the signed range is still a number: C reads
+    // `0xFFFFFFFFFFFFFFFF` as the unsigned value, and wrapping it to -1 keeps every
+    // store and every comparison right. Returning zero for it was neither honest
+    // nor right - `U64 v=0xFFFFFFFFFFFFFFFF; v=v+2;` answered 2 instead of 1.
     if let Some(rest) = cleaned
         .strip_prefix("0x")
         .or_else(|| cleaned.strip_prefix("0X"))
     {
-        return i64::from_str_radix(rest, 16).ok();
+        return u64::from_str_radix(rest, 16).ok().map(|v| v as i64);
     }
     if let Some(rest) = cleaned
         .strip_prefix("0b")
         .or_else(|| cleaned.strip_prefix("0B"))
     {
-        return i64::from_str_radix(rest, 2).ok();
+        return u64::from_str_radix(rest, 2).ok().map(|v| v as i64);
     }
     if let Ok(v) = cleaned.parse::<i64>() {
         return Some(v);
     }
+    if let Ok(v) = cleaned.parse::<u64>() {
+        return Some(v as i64);
+    }
     // A suffix such as `10i64`: keep the digits.
     let digits: String = cleaned.chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse::<i64>().ok()
+    digits
+        .parse::<i64>()
+        .or_else(|_| digits.parse::<u64>().map(|v| v as i64))
+        .ok()
 }
 
 fn parse_char(text: &str) -> i64 {
