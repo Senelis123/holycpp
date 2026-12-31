@@ -164,6 +164,44 @@ impl Codegen {
     /// A local's stack slot, at least `size` bytes. An array needs its whole size on
     /// the frame: allocating one word for `I64 v[5]` and writing five elements is how
     /// a compiler produces a program that segfaults.
+    /// The size the integer side of a pointer sum has to be scaled by. `p+2` moves two
+    /// elements; `2+p` the same; `p-q` on two pointers is a count of elements.
+    fn pointer_scale(&self, lhs: &Expr, rhs: &Expr, op: BinOp) -> i64 {
+        let element = |ty: Type| -> i64 {
+            let mut pointee = ty.clone();
+            pointee.pointers -= 1;
+            pointee.array = None;
+            self.size_of_ty(&pointee)
+        };
+        let lhs_type = self.expr_type(lhs);
+        let rhs_type = self.expr_type(rhs);
+        let is_pointer = |ty: &Option<Type>| ty.as_ref().map(|t| t.pointers > 0).unwrap_or(false);
+        // Pointer minus pointer is a difference of addresses, and the caller divides
+        // it: that is not this case, so only scale when one side is a pointer.
+        if is_pointer(&lhs_type) && !is_pointer(&rhs_type) {
+            return element(lhs_type.unwrap());
+        }
+        if is_pointer(&rhs_type) && !is_pointer(&lhs_type) && op == BinOp::Add {
+            return element(rhs_type.unwrap());
+        }
+        1
+    }
+
+    /// The size of a value of this type, class or not, array or not. A class name is
+    /// not a size on its own: `Item a[4]` is four of them, and treating it as one
+    /// gave a local array of a class eight bytes of stack and wrote over the saved
+    /// frame pointer.
+    fn size_of_ty(&self, ty: &Type) -> i64 {
+        if ty.pointers > 0 {
+            return size_of(ty);
+        }
+        let element = self.class_size(&ty.base).unwrap_or_else(|| size_of(ty));
+        match ty.array {
+            Some(n) => element * n as i64,
+            None => element,
+        }
+    }
+
     /// How many argument registers a parameter takes: one for everything the backend
     /// handles, two for a class of nine to sixteen bytes, which the C ABI passes in a
     /// pair of registers.
@@ -321,12 +359,7 @@ impl Codegen {
                 if d.name.is_empty() || !emitted.insert(d.name.as_str()) {
                     continue;
                 }
-                let size = if d.ty.pointers == 0 {
-                    self.class_size(&d.ty.base)
-                        .unwrap_or_else(|| size_of(&d.ty))
-                } else {
-                    size_of(&d.ty)
-                };
+                let size = self.size_of_ty(&d.ty);
                 let _ = writeln!(text, ".globl {}", symbol(&d.name));
                 let _ = writeln!(text, "{}:", symbol(&d.name));
                 match &d.init {
@@ -399,12 +432,7 @@ impl Codegen {
                     group_widest = 0;
                 }
             }
-            let size = if field.ty.pointers == 0 {
-                self.class_size(&field.ty.base)
-                    .unwrap_or_else(|| size_of(&field.ty))
-            } else {
-                size_of(&field.ty)
-            };
+            let size = self.size_of_ty(&field.ty);
             let a = size.clamp(1, 8);
             if let Some(gb) = group_base {
                 fields.push((field.name.clone(), gb, field.ty.clone()));
@@ -845,12 +873,7 @@ impl Codegen {
                 self.expr(e);
             }
             Stmt::Decl(d) => {
-                let size = if d.ty.pointers == 0 {
-                    self.class_size(&d.ty.base)
-                        .unwrap_or_else(|| size_of(&d.ty))
-                } else {
-                    size_of(&d.ty)
-                };
+                let size = self.size_of_ty(&d.ty);
                 let off = self.slot_sized(&d.name, size);
                 self.types.insert(d.name.clone(), d.ty.clone());
                 if let Some(init) = &d.init {
@@ -1444,6 +1467,15 @@ impl Codegen {
                 self.out.push_str("  push rax\n");
                 self.expr(rhs);
                 self.out.push_str("  mov rcx, rax\n  pop rax\n");
+                // `p+2` on an `Item *` moves two Items, not two bytes: the integer side
+                // of a pointer sum is scaled by the size of what the pointer points at.
+                // Scaling by one byte read the wrong element, silently.
+                if matches!(op, BinOp::Add | BinOp::Sub) {
+                    let scale = self.pointer_scale(lhs, rhs, *op);
+                    if scale > 1 {
+                        let _ = writeln!(self.out, "  imul rcx, {}", scale);
+                    }
+                }
                 match op {
                     BinOp::Add => self.out.push_str("  add rax, rcx\n"),
                     BinOp::Sub => self.out.push_str("  sub rax, rcx\n"),
