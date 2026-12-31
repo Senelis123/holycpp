@@ -882,11 +882,40 @@ impl Codegen {
                 let size = self.size_of_ty(&d.ty);
                 let off = self.slot_sized(&d.name, size);
                 self.types.insert(d.name.clone(), d.ty.clone());
-                if let Some(init) = &d.init {
-                    self.expr(init);
-                    let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
-                } else {
-                    let _ = writeln!(self.out, "  mov qword ptr [rbp{}], 0", off);
+                let mut initialised = false;
+                // `I64 a[3]=1,2,3;` initialises three elements. Read as one comma
+                // expression it stored only the last value, in the first element, and
+                // the other two stayed zero.
+                if let (Some(init), Some(_)) = (&d.init, d.ty.array) {
+                    if let Expr::Comma(list) = init {
+                        let mut element = d.ty.clone();
+                        element.array = None;
+                        let width = self.size_of_ty(&element).max(1) as i32;
+                        for (i, item) in list.iter().enumerate() {
+                            self.expr(item);
+                            let at = off + i as i32 * width;
+                            match width {
+                                1 => {
+                                    let _ = writeln!(self.out, "  mov byte ptr [rbp{}], al", at);
+                                }
+                                4 => {
+                                    let _ = writeln!(self.out, "  mov dword ptr [rbp{}], eax", at);
+                                }
+                                _ => {
+                                    let _ = writeln!(self.out, "  mov [rbp{}], rax", at);
+                                }
+                            }
+                        }
+                        initialised = true;
+                    }
+                }
+                if !initialised {
+                    if let Some(init) = &d.init {
+                        self.expr(init);
+                        let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr [rbp{}], 0", off);
+                    }
                 }
             }
             Stmt::Return(value) => {
@@ -1148,8 +1177,25 @@ impl Codegen {
 
     /// `++x` or `--x`: load the operand, step it, store it back, leave the new value
     /// in rax. The size comes from the operand's type, so a U8 field steps one byte.
+    /// How far `x++` moves. A pointer steps by what it points at, so `s++` on a `U8 *`
+    /// moves one byte; stepping by the pointer's own eight bytes walked off the end of
+    /// every string.
+    fn step_size(&self, expr: &Expr) -> i64 {
+        let Some(ty) = self.expr_type(expr) else {
+            return 8;
+        };
+        if ty.pointers > 0 {
+            let mut pointee = ty.clone();
+            pointee.pointers -= 1;
+            pointee.array = None;
+            return self.size_of_ty(&pointee).max(1);
+        }
+        // A number steps by one, whatever its width.
+        1
+    }
+
     fn pre_step(&mut self, inner: &Expr, delta: i64) {
-        let size = self.expr_type(inner).map(|t| size_of(&t)).unwrap_or(8);
+        let size = self.step_size(inner);
         self.lvalue_from = "prestep";
         if !self.lvalue_addr(inner) {
             return;
@@ -1380,7 +1426,19 @@ impl Codegen {
                 expr: inner,
             } => {
                 self.expr(inner);
-                let size = self.expr_type(inner).map(|t| size_of(&t)).unwrap_or(8);
+                // `*s` on a `U8 *` loads one byte. Reading a whole word walked past
+                // the terminator of every string and the loop counted garbage.
+                let size = self
+                    .expr_type(inner)
+                    .map(|mut t| {
+                        if t.pointers > 0 {
+                            t.pointers -= 1;
+                        }
+                        t.array = None;
+                        self.size_of_ty(&t)
+                    })
+                    .unwrap_or(8)
+                    .max(1);
                 if size == 1 {
                     self.out.push_str("  movzx rax, byte ptr [rax]\n");
                 } else if size == 4 {
@@ -1401,8 +1459,18 @@ impl Codegen {
                 expr: inner,
             } => self.pre_step(inner, -1),
             Expr::Unary { op, expr } => {
+                // A float is stored as its bits, so `-3.7` is the sign bit flipped, not
+                // the integer negate of a double's bit pattern. Integer negation there
+                // produced a huge number: `x=-3.7` compared as if it were positive.
+                let inner_is_float = self
+                    .expr_type(expr)
+                    .map(|t| t.base == "F64" || t.base == "F32")
+                    .unwrap_or(false);
                 self.expr(expr);
                 match op {
+                    UnOp::Neg if inner_is_float => self
+                        .out
+                        .push_str("  mov rcx, 0x8000000000000000\n  xor rax, rcx\n"),
                     UnOp::Neg => self.out.push_str("  neg rax\n"),
                     UnOp::Pos => {}
                     UnOp::Not => {
@@ -1861,27 +1929,32 @@ impl Codegen {
             Expr::Postfix { expr, increment } => {
                 // `x++` on anything addressable: a local, a global, a field, an
                 // element. The value produced is the one before the change.
-                let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
+                let size = self.step_size(expr);
+                // The slot is as wide as the variable, which is eight bytes for a
+                // pointer; only the step follows the pointee. Using the step as the
+                // store width truncated the pointer to a byte.
+                let slot = self.expr_type(expr).map(|t| self.size_of_ty(&t)).unwrap_or(8);
                 self.lvalue_from = "postfix";
                 if !self.lvalue_addr(expr) {
                     return;
                 }
                 self.out.push_str("  mov rcx, rax\n");
-                if size == 1 {
+                if slot == 1 {
                     self.out.push_str("  movzx rax, byte ptr [rcx]\n");
-                } else if size == 4 {
+                } else if slot == 4 {
                     self.out.push_str("  movsxd rax, dword ptr [rcx]\n");
                 } else {
                     self.out.push_str("  mov rax, [rcx]\n");
                 }
+                let _ = size;
                 if *increment {
-                    self.out.push_str("  lea rdx, [rax+1]\n");
+                    let _ = writeln!(self.out, "  lea rdx, [rax+{}]", size);
                 } else {
-                    self.out.push_str("  lea rdx, [rax-1]\n");
+                    let _ = writeln!(self.out, "  lea rdx, [rax-{}]", size);
                 }
-                if size == 1 {
+                if slot == 1 {
                     self.out.push_str("  mov byte ptr [rcx], dl\n");
-                } else if size == 4 {
+                } else if slot == 4 {
                     self.out.push_str("  mov dword ptr [rcx], edx\n");
                 } else {
                     self.out.push_str("  mov [rcx], rdx\n");
@@ -1909,7 +1982,12 @@ pub fn size_of(ty: &Type) -> i64 {
     let element = match ty.base.as_str() {
         "U8" | "I8" | "Bool" => 1,
         "U16" | "I16" => 2,
-        "U32" | "I32" | "F32" => 4,
+        // `F32` is carried as a double. The backend has one float path, and storing a
+        // four-byte slot while the arithmetic reads eight was silently wrong: `F32 a;
+        // a=1.5; if (a==1.5)` was false. Being eight bytes is not the C ABI's F32, so
+        // it is written down in the README rather than left to surprise anyone.
+        "U32" | "I32" => 4,
+        "F32" => 8,
         _ => 8,
     };
     match ty.array {
