@@ -13,6 +13,7 @@ pub mod lexer;
 pub mod parser;
 pub mod preprocess;
 pub mod sema;
+pub mod share;
 pub mod token;
 
 pub use codegen::{compile, Codegen, CodegenError};
