@@ -91,6 +91,12 @@ pub struct Type {
     pub base: String,
     pub pointers: u32,
     pub array: Option<usize>,
+    /// The dimensions after the first, innermost last: `I64 a[4][6]` is
+    /// `array: Some(4)` and `more: [6]`. One slot was not enough, and a second
+    /// dimension that vanishes turns an array of pointers into a plain pointer:
+    /// `Panel *panels[Y][X]` read as `Panel *panels`, so `panels[y][x]` came out
+    /// as the class instead of a pointer to it.
+    pub more: Vec<usize>,
     pub span: Span,
 }
 
