@@ -130,6 +130,8 @@ check globptr 237
 check classparam 42
 # An array of pointers: one frame slot per element, and a field through each.
 check ptrarray 42
+# A local initialiser list in braces, over a class array and a word array.
+check localinit 61
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
