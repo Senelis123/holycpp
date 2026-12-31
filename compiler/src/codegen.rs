@@ -673,6 +673,78 @@ impl Codegen {
                 return Ok((size.max(1), writes));
             }
         }
+        // A row of a table can hold text and numbers: `class S{U8 n[4]; I64 k;};
+        // S g[2]={{"ab",1},{"cd",2}};`. The values arrive flattened, so walk them a
+        // row's worth of fields at a time: a string fills the byte array it lands in
+        // and everything else is folded as a constant. The slot path cannot do this,
+        // because a string is not a value it can fold.
+        if ty.pointers == 0 && ty.array.is_some() && !flat.is_empty() {
+            let elem = Type {
+                array: None,
+                ..ty.clone()
+            };
+            let row = self.size_of_ty(&elem);
+            let fields = self.layouts.get(&ty.base).cloned();
+            if let Some(fields) = fields {
+                if row > 0 && !fields.is_empty() && flat.len() % fields.len() == 0 {
+                    let mut writes = Vec::new();
+                    let mut ok = true;
+                    for (idx, item) in flat.iter().enumerate() {
+                        let base = (idx / fields.len()) as i64 * row;
+                        let (_, off, fty) = &fields[idx % fields.len()];
+                        let off = *off;
+                        match item {
+                            Expr::Str(text)
+                                if fty.pointers == 0
+                                    && matches!(fty.base.as_str(), "U8" | "I8")
+                                    && fty.array.is_some() =>
+                            {
+                                let room = self.size_of_ty(fty);
+                                let bytes = text.as_bytes();
+                                if bytes.len() + 1 > room as usize {
+                                    ok = false;
+                                    break;
+                                }
+                                for (i, b) in bytes.iter().enumerate() {
+                                    writes.push((
+                                        base + off + i as i64,
+                                        SlotValue::Num(*b as i64),
+                                        1u8,
+                                    ));
+                                }
+                                writes.push((
+                                    base + off + bytes.len() as i64,
+                                    SlotValue::Num(0),
+                                    1u8,
+                                ));
+                            }
+                            other => {
+                                let folded = match crate::consteval::eval(
+                                    other,
+                                    &std::collections::HashMap::new(),
+                                ) {
+                                    Some(f) => f,
+                                    None => {
+                                        ok = false;
+                                        break;
+                                    }
+                                };
+                                let width = self.size_of_ty(fty).clamp(1, 8) as u8;
+                                let bits = if !folded.integer && width == 8 {
+                                    folded.v.to_bits() as i64
+                                } else {
+                                    folded.v as i64
+                                };
+                                writes.push((base + off, SlotValue::Num(bits), width));
+                            }
+                        }
+                    }
+                    if ok {
+                        return Ok((size, writes));
+                    }
+                }
+            }
+        }
         // `U8 names[2][8]={"one","two"};` is a table of rows, and each string starts a
         // row: folding a string as a value refused the whole initialiser, so a table of
         // text could not be written at all.
