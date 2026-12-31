@@ -156,6 +156,8 @@ check u32load 42
 # A cast to a pointer of a class, and a prefix read through it.
 check enumconst 42
 check rowstep 6
+check matrixparam 42
+check rowptr 42
 check castptr 42
 # A class of more than sixteen bytes returned through a function pointer.
 check fnptrret 42
