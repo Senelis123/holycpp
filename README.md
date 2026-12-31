@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all ninety-five examples. Four of them
+`examples/run.sh` builds, links, runs and checks all ninety-six examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -407,11 +407,17 @@ path already computes; the project's backend refusals fell from 2,953 to 2,951.
 
 `I64 Sum(I64 a[3])` and `U8 Fill(U8 s[])` are C's way of writing a pointer parameter, and
 the parser stopped at the bracket, so a C-style prototype could not be written at all. The
-dimensions are read and dropped, and the parameter is a pointer to the element. A parameter
-of more than one dimension is refused by name: that is a pointer to an array, which this
-compiler still has no type for, and a plain pointer would index with the wrong stride and
-read the wrong element without a word of warning. `examples/arrayparam.HC`,
-gcc-verified at 42.
+dimensions are read and dropped, and the parameter is a pointer to the element.
+`examples/arrayparam.HC`, gcc-verified at 42.
+
+A parameter of more than one dimension was refused by name, because that is a pointer to a
+row and the type model had no way to say so; dropping the later dimensions instead would
+index with the wrong stride and read the wrong element without a word of warning. Only the
+first dimension decays now, and the rest stay with the pointee: `I64 sum(I64 m[2][3])`
+steps twenty-four bytes for `i` and eight for `j`, and `I64 m[][3]` says the same with the
+outer length left out. A row of classes steps by the class size times the row length
+(forty-eight bytes for `P m[2][3]` with a sixteen-byte `P`). `examples/matrixparam.HC`,
+gcc-verified at 42, covers numbers and classes.
 
 A table of text is rows of bytes, and folding a string as a value refused the whole
 initialiser: `U8 names[2][8]={"abc","de"}` would not compile, locally or as a global. Each
@@ -468,8 +474,8 @@ parser still cannot work out keeps meaning one element, and gcc agrees on every 
 The gaps above are held by a test, not only by this paragraph:
 `the_known_gaps_are_refused_and_not_answered_wrong` compiles a pointer to an array, an
 anonymous struct in a union and a two-dimensional array parameter, and asserts that each
-one is refused; it also holds the enum constant that used to be on that list, now
-answered. A gap that starts answering wrong instead of refusing turns the suite red.
+one is refused; it also holds the enum constant and the two-dimensional parameter that
+used to be on that list, now answered. A gap that starts answering wrong instead of refusing turns the suite red.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
