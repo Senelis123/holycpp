@@ -298,3 +298,31 @@ fn a_class_may_be_named_with_a_keyword() {
     assert_eq!(errors("union U16\n{\n  I8 i8[2];\n};\n"), 0);
     assert_eq!(errors("public I64 class CDate\n{\n  I64 days;\n};\n"), 0);
 }
+
+#[test]
+fn lock_takes_a_statement_with_or_without_braces() {
+    // `Demo/MultiCore/Lock.HC` writes `lock` and then the statement on the next line,
+    // with a comment saying braces are optional, and `Kernel/KMisc.HC` writes
+    // `lock cnts.jiffies++;`. Both used to leave `lock` in the code as a name.
+    let braced = items("U0 Main()\n{\n  lock cnts.jiffies++;\n}\n");
+    let Item::Function(f) = &braced[0] else {
+        panic!("expected a function");
+    };
+    let Some(Stmt::Block(body)) = &f.body else {
+        panic!("expected a block");
+    };
+    assert_eq!(body.len(), 1, "the statement under lock must survive: {:?}", body);
+    assert!(
+        !matches!(&body[0], Stmt::Expr(Expr::Ident(name)) if name == "lock"),
+        "`lock` must not become an expression of its own"
+    );
+
+    let blocked = items("U0 Main()\n{\n  lock\n  {\n    cnts.jiffies++;\n  }\n}\n");
+    let Item::Function(f) = &blocked[0] else {
+        panic!("expected a function");
+    };
+    let Some(Stmt::Block(body)) = &f.body else {
+        panic!("expected a block");
+    };
+    assert_eq!(body.len(), 1);
+}
