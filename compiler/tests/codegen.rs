@@ -810,3 +810,11 @@ fn a_narrow_return_value_is_cut_to_its_width() {
     let a = asm("U8 Narrow()\n{\n  return -1;\n}\n");
     assert!(a.contains("movzx eax, al"), "{}", a);
 }
+
+#[test]
+fn a_local_class_can_start_from_braces() {
+    // Refused outright before: the values are the ones the global emitter folds.
+    let a = asm("class S { I64 a,b; };\nI64 Main()\n{\n  S s={40,2};\n  return s.a;\n}\n");
+    assert!(a.contains("], 40"), "{}", a);
+    assert!(a.contains("], 2"), "{}", a);
+}
