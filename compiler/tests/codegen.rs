@@ -798,3 +798,15 @@ fn a_narrow_local_is_read_at_its_own_width() {
     assert!(a.contains("movsxd rax, dword ptr [rbp"), "{}", a);
     assert!(a.contains("mov dword ptr [rbp"), "{}", a);
 }
+
+#[test]
+fn a_signed_two_byte_field_is_read_with_a_sign_extension() {
+    let a = asm("class S { I16 h; };\nI64 Main()\n{\n  S s;\n  return (s.h<0);\n}\n");
+    assert!(a.contains("movsx rax, word ptr [rax]"), "{}", a);
+}
+
+#[test]
+fn a_narrow_return_value_is_cut_to_its_width() {
+    let a = asm("U8 Narrow()\n{\n  return -1;\n}\n");
+    assert!(a.contains("movzx eax, al"), "{}", a);
+}
