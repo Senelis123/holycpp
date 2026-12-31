@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all forty-four examples. Four of them
+`examples/run.sh` builds, links, runs and checks all fifty examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -71,6 +71,18 @@ negated as an integer instead of by its sign bit, `I64 a[3]=1,2,3;` storing only
 value in the first element, and `s++` on a `U8 *` moving eight bytes and truncating the
 pointer to a byte - which walked off the end of every string. `F32` is now eight bytes,
 which is not the C ABI's `F32`; use `F64` for anything that has to match C.
+
+One shape is still wrong and is written down rather than hidden: returning a class larger
+than sixteen bytes by value. The C ABI passes a hidden pointer for that, this backend does
+not, and a probe of it (`Outer` with an `Inner` field, twenty-four bytes) returned 1 where
+6 was right. Passing such a class as an argument has the same gap. It is the next thing to
+fix, and until then it is a wrong answer, not a refusal - worth knowing before trusting a
+program that returns a big class.
+
+Six more are the closest thing here to running TempleOS code: a linked-list queue with
+insert and count, a bubble sort over an array reached through a pointer, a byte-copy loop,
+a class passed in and returned by value, a `goto` back to a label inside a loop, and
+`continue` in a nested loop.
 
 Nine more are the rest of that probing batch: a pointer difference in elements, a class
 among stack arguments, a call through a function pointer with a class argument, a class
