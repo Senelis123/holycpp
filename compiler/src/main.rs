@@ -228,6 +228,58 @@ fn collect_locals(stmt: &ast::Stmt, out: &mut std::collections::HashSet<String>)
 /// actually protects a file is the declared-name check and the two rules in the
 /// preprocessor: a member access is not a macro use, and a name is not pasted next
 /// to a string literal.
+
+/// One constant map per directory: the agreed constants, plus the nearest local
+/// definition of every name the files disagree about.
+fn shared_per_dir(
+    defined_dirs: &std::collections::HashMap<String, Vec<(String, Vec<token::Token>)>>,
+    shared: &std::collections::HashMap<String, Vec<token::Token>>,
+    declared: &std::collections::HashSet<String>,
+    classes: &std::collections::HashSet<String>,
+) -> std::collections::HashMap<String, std::collections::HashMap<String, Vec<token::Token>>> {
+    let mut by_dir: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, Vec<token::Token>>,
+    > = std::collections::HashMap::new();
+    let mut dirs: Vec<&String> = defined_dirs
+        .values()
+        .flat_map(|defs| defs.iter().map(|(dir, _)| dir))
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    for dir in dirs {
+        let mut map = shared.clone();
+        for (name, defs) in defined_dirs {
+            if shared.contains_key(name) || declared.contains(name) {
+                continue;
+            }
+            let mut best: Option<(u8, &Vec<token::Token>)> = None;
+            for (d, body) in defs {
+                let rank = if d == dir {
+                    2
+                } else if dir.starts_with(&format!("{}/", d)) {
+                    1
+                } else {
+                    0
+                };
+                if rank == 0 {
+                    continue;
+                }
+                if best.map(|(r, _)| rank > r).unwrap_or(true) {
+                    best = Some((rank, body));
+                }
+            }
+            if let Some((_, body)) = best {
+                if share::is_constant_body(body, shared, classes) {
+                    map.insert(name.clone(), body.clone());
+                }
+            }
+        }
+        by_dir.insert(dir.clone(), map);
+    }
+    by_dir
+}
+
 fn select_shared(
     defined: &std::collections::HashMap<String, Option<Vec<token::Token>>>,
     declared: &std::collections::HashSet<String>,
@@ -360,7 +412,13 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut classes: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut defined: std::collections::HashMap<String, Option<Vec<token::Token>>> =
         std::collections::HashMap::new();
+    let mut defined_dirs: std::collections::HashMap<String, Vec<(String, Vec<token::Token>)>> =
+        std::collections::HashMap::new();
     for path in &files {
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let src = match load_expanded(path, &search) {
             Ok(s) => s,
             Err(e) => {
@@ -385,6 +443,10 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         }
         defineprint_names(&tokens, &mut declared);
         for (name, body) in preprocess::defines_in(&tokens, &src) {
+            defined_dirs
+                .entry(name.clone())
+                .or_default()
+                .push((dir.clone(), body.clone()));
             let text: Vec<String> = body.iter().map(|t| t.text.clone()).collect();
             match defined.get(&name) {
                 None => {
@@ -413,8 +475,14 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // shared is a number, not code.
     let shared = select_shared(&defined, &declared, &classes);
 
+    let project_shared = shared_per_dir(&defined_dirs, &shared, &declared, &classes);
     for (path, src, tokens) in &sources {
-        let tokens = preprocess::expand_defines_with(tokens, src, &shared);
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let map = project_shared.get(&dir).unwrap_or(&shared);
+        let tokens = preprocess::expand_defines_with(tokens, src, map);
         tokens_total += tokens.len();
         let (program, errors) = parser::parse_with_types(&tokens, src, &classes);
         if errors.is_empty() {
@@ -960,51 +1028,7 @@ fn tree_context(
     }
     let shared = select_shared(&defined, &declared, &classes);
 
-    // A name the files disagree about is still a constant for the code beside the
-    // definition it should use, so each directory gets its own map: the agreed
-    // constants plus the nearest local definition of each disputed name.
-    let mut shared_by_dir: std::collections::HashMap<
-        String,
-        std::collections::HashMap<String, Vec<token::Token>>,
-    > = std::collections::HashMap::new();
-    {
-        let mut dirs: Vec<&String> = defined_dirs
-            .values()
-            .flat_map(|defs| defs.iter().map(|(dir, _)| dir))
-            .collect();
-        dirs.sort();
-        dirs.dedup();
-        for dir in dirs {
-            let mut map = shared.clone();
-            for (name, defs) in &defined_dirs {
-                if shared.contains_key(name) || declared.contains(name) {
-                    continue;
-                }
-                let mut best: Option<(u8, &Vec<token::Token>)> = None;
-                for (d, body) in defs {
-                    let rank = if d == dir {
-                        2
-                    } else if dir.starts_with(&format!("{}/", d)) {
-                        1
-                    } else {
-                        0
-                    };
-                    if rank == 0 {
-                        continue;
-                    }
-                    if best.map(|(r, _)| rank > r).unwrap_or(true) {
-                        best = Some((rank, body));
-                    }
-                }
-                if let Some((_, body)) = best {
-                    if share::is_constant_body(body, &shared, &classes) {
-                        map.insert(name.clone(), body.clone());
-                    }
-                }
-            }
-            shared_by_dir.insert(dir.clone(), map);
-        }
-    }
+    let shared_by_dir = shared_per_dir(&defined_dirs, &shared, &declared, &classes);
 
     // A second pass with the tree's constants pasted in, so `DefinePrint` calls can
     // be folded: their expressions are written in terms of shared constants like
