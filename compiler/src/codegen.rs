@@ -533,7 +533,7 @@ impl Codegen {
     /// A global's initialiser as (offset, value, width) writes, with the size the
     /// object needs. The size can come from the initialiser itself, because
     /// `I64 a[]={1,2,3}` writes three words where the type says none.
-    fn global_data(&self, ty: &Type, init: &Expr) -> Result<(i64, Vec<(i64, i64, u8)>), String> {
+    fn global_data(&mut self, ty: &Type, init: &Expr) -> Result<(i64, Vec<(i64, SlotValue, u8)>), String> {
         let mut flat = Vec::new();
         flatten_init(init, &mut flat);
         let mut ty = ty.clone();
@@ -557,9 +557,9 @@ impl Codegen {
                 }
                 let mut writes = Vec::new();
                 for (i, b) in bytes.iter().enumerate() {
-                    writes.push((i as i64, *b as i64, 1u8));
+                    writes.push((i as i64, SlotValue::Num(*b as i64), 1u8));
                 }
-                writes.push((bytes.len() as i64, 0, 1u8));
+                writes.push((bytes.len() as i64, SlotValue::Num(0), 1u8));
                 return Ok((size.max(1), writes));
             }
         }
@@ -572,6 +572,31 @@ impl Codegen {
         }
         let mut writes = Vec::new();
         for (value, (offset, width)) in flat.iter().zip(slots.iter()) {
+            // A pointer slot can hold an address: a string literal, `&global`, or the
+            // name of a function. Writing a number there is not an option, and writing
+            // zero is the silent wrong answer this whole path exists to avoid.
+            if *width == 8 {
+                let address = match value {
+                    Expr::Str(text) => Some(SlotValue::Label(format!(
+                        ".Lstr{}",
+                        self.intern(text)
+                    ))),
+                    Expr::Unary { op: UnOp::AddrOf, expr } => match expr.as_ref() {
+                        Expr::Ident(name) if self.is_global(name) => {
+                            Some(SlotValue::Label(symbol(name)))
+                        }
+                        _ => None,
+                    },
+                    Expr::Ident(name) if self.functions.iter().any(|f| f == name) => {
+                        Some(SlotValue::Label(symbol(name)))
+                    }
+                    _ => None,
+                };
+                if let Some(address) = address {
+                    writes.push((*offset, address, *width));
+                    continue;
+                }
+            }
             let folded = crate::consteval::eval(value, &std::collections::HashMap::new())
                 .ok_or_else(|| "a value that is not a constant".to_string())?;
             if !folded.integer && *width < 8 {
@@ -585,7 +610,7 @@ impl Codegen {
             } else {
                 folded.v as i64
             };
-            writes.push((*offset, bits, *width));
+            writes.push((*offset, SlotValue::Num(bits), *width));
         }
         Ok((size, writes))
     }
@@ -593,8 +618,8 @@ impl Codegen {
     /// Write the writes out, filling the gaps between them with zeros. A write that
     /// starts before the one before it ended is skipped: the list is in source order
     /// and an overlap is the initialiser's problem, not a reason to emit twice.
-    fn emit_global_bytes(&self, text: &mut String, size: i64, writes: &[(i64, i64, u8)]) {
-        let mut sorted: Vec<(i64, i64, u8)> = writes.to_vec();
+    fn emit_global_bytes(&self, text: &mut String, size: i64, writes: &[(i64, SlotValue, u8)]) {
+        let mut sorted: Vec<(i64, SlotValue, u8)> = writes.to_vec();
         sorted.sort_by_key(|w| w.0);
         let mut at: i64 = 0;
         for (offset, value, width) in sorted {
@@ -605,18 +630,25 @@ impl Codegen {
                 let _ = writeln!(text, "  .zero {}", offset - at);
                 at = offset;
             }
-            match width {
-                8 => {
+            match (width, &value) {
+                (8, SlotValue::Label(label)) => {
+                    let _ = writeln!(text, "  .quad {}", label);
+                }
+                (8, SlotValue::Num(value)) => {
                     let _ = writeln!(text, "  .quad {}", value);
                 }
-                4 => {
+                (4, SlotValue::Num(value)) => {
                     let _ = writeln!(text, "  .long {}", value);
                 }
-                2 => {
+                (2, SlotValue::Num(value)) => {
                     let _ = writeln!(text, "  .word {}", value);
                 }
-                _ => {
+                (_, SlotValue::Num(value)) => {
                     let _ = writeln!(text, "  .byte {}", value);
+                }
+                (_, SlotValue::Label(_)) => {
+                    // A label in a slot narrower than a word is not an address.
+                    let _ = writeln!(text, "  .byte 0");
                 }
             }
             at += width as i64;
@@ -1020,11 +1052,23 @@ impl Codegen {
                 } else {
                     Some(rest.remove(0))
                 };
-                let elem = Type {
-                    pointers: 0,
-                    array: next,
-                    more: rest,
-                    ..base_type.clone()
+                // Dropping an array dimension keeps the pointer count, because the
+                // element of `U8 *names[3]` is a pointer: stepping one byte instead of
+                // eight made `names[1]` land inside `names[0]`. Indexing a pointer
+                // itself dereferences one level.
+                let elem = if base_type.array.is_some() || !base_type.more.is_empty() {
+                    Type {
+                        array: next,
+                        more: rest,
+                        ..base_type.clone()
+                    }
+                } else {
+                    Type {
+                        pointers: base_type.pointers.saturating_sub(1),
+                        array: None,
+                        more: Vec::new(),
+                        ..base_type.clone()
+                    }
                 };
                 // The element's size comes from the class table: `Big g[3]` steps
                 // twenty-four bytes an element, and reading the built-in size gave
@@ -1592,14 +1636,25 @@ impl Codegen {
         }
     }
 
-    /// Put a string literal in .rodata and leave its address in rax.
-    fn text(&mut self, value: &str) {
-        let label = if let Some(i) = self.strings.iter().position(|s| s == value) {
+    /// The label index of a string literal, adding it to .rodata if it is new.
+    fn intern(&mut self, value: &str) -> usize {
+        if let Some(i) = self.strings.iter().position(|s| s == value) {
             i
         } else {
             self.strings.push(value.to_string());
             self.strings.len() - 1
-        };
+        }
+    }
+
+    /// Is this name a global of this program? A pointer initialiser may take its
+    /// address, and an address the program never declared is not an address.
+    fn is_global(&self, name: &str) -> bool {
+        self.globals.contains_key(name)
+    }
+
+    /// Put a string literal in .rodata and leave its address in rax.
+    fn text(&mut self, value: &str) {
+        let label = self.intern(value);
         let _ = writeln!(self.out, "  lea rax, [rip+.Lstr{}]", label);
     }
 
@@ -1762,8 +1817,11 @@ impl Codegen {
                     .cloned()
                 {
                     // A global lives at a fixed address, so it is reached through
-                    // rip. An array name decays to that address.
-                    if ty.array.is_some() || ty.pointers > 0 {
+                    // rip. An array name decays to that address; a pointer variable is
+                    // a load, and treating it as an address made `*pg` return the
+                    // pointer instead of what it points at - a silent wrong answer
+                    // with the right shape.
+                    if ty.array.is_some() {
                         let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                     } else if size_of(&ty) == 4 {
                         let _ = writeln!(self.out, "  movsxd rax, dword ptr [rip+{}]", symbol(name));
@@ -2513,6 +2571,15 @@ pub fn is_builtin_name(name: &str) -> bool {
 /// size times its length, and an unknown name is 8 because every value the backend
 /// handles today is a machine word. A class is laid out by the backend itself; see
 /// `Codegen::layout`.
+/// What a global's initialiser puts in a slot: a number, or the address of
+/// something the assembler can name - a string literal, a function, a global.
+/// A pointer array filled with text is the shape that used to be written as zeros.
+#[derive(Clone)]
+enum SlotValue {
+    Num(i64),
+    Label(String),
+}
+
 /// The width a slot of this size is written at, in bytes. A slot of a size no
 /// directive matches is written as a word, which is what an unresolved class is.
 fn slot_width(size: i64) -> u8 {
