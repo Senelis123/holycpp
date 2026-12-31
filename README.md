@@ -370,6 +370,11 @@ written past the slot - `[rbp0]`, which the assembler read as a symbol and the l
 not find. An unsized array of bytes is now as long as its text plus the terminator.
 `examples/localstring.HC`, gcc-verified at 42.
 
+`t+1` on an array of classes kept the array's type instead of becoming a pointer to an
+element, so `(t+1)->v` was refused with "-> needs a pointer" - the shape a struct array is
+normally walked with. A pointer sum now has a pointer type. `examples/elementptr.HC`,
+gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
