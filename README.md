@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 127 tests.
+x86-64 backend, with 128 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -99,16 +99,20 @@ app and a soldier in another, and `MySpring` is defined in six files. On the ful
 that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
 1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
 the 507 files parses, 1,946 semantic errors are reported, and the backend refuses
-2,866 constructs; every one of those numbers is printed by the tool rather than claimed
+2,863 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-391 compiled to assembly with no refusal at all. The gap between 507 and 391 is where the
+394 compiled to assembly with no refusal at all. The gap between 507 and 394 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
+
+`lock` takes one statement, with or without braces: `lock cnts.jiffies++;` is the same
+modifier as `lock { ... }`, and reading it as a name left `lock` in the code as an
+unknown identifier in three files.
 
 A header outranks a source of the same name. TempleOS compiles one `.HC` at a time, so a
 global written in a neighbouring source is not visible to its neighbours, and a header
