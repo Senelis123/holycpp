@@ -54,6 +54,16 @@ check fnparam 49
 check caserange 42
 check steps 16
 check pow 32
+# The six below are the bug shapes found by reading the corpus, not invented
+# exercises: a bare `case:`, one label name twice in a function, a global named
+# after a register, two declarators on one line, inheritance with a union in the
+# middle, and `sizeof` in an array dimension.
+check barecase 63
+check labels 13
+check regname 15
+check multidecl 12
+check inherit 10
+check sizeofconst 19
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
