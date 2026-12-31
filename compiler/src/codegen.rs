@@ -2250,6 +2250,37 @@ impl Codegen {
                         "the power operator is not supported by the backend yet",
                     ),
                 }
+                // A 32-bit operation happens at 32 bits in C, so the result has to be
+                // cut back before anything wider reads it: `U32 a=4000000000,b=1000000000;
+                // I64 c=a+b;` is 705032704, not 5e9, and an `I32` sum wraps to a
+                // negative. The wider side decides, which is the rule expr_type
+                // already uses for the operator's own type.
+                if !matches!(
+                    op,
+                    BinOp::Lt
+                        | BinOp::Le
+                        | BinOp::Gt
+                        | BinOp::Ge
+                        | BinOp::Eq
+                        | BinOp::Ne
+                        | BinOp::And
+                        | BinOp::Or
+                ) {
+                    let node = Expr::Binary {
+                        op: *op,
+                        lhs: lhs.clone(),
+                        rhs: rhs.clone(),
+                    };
+                    match self.expr_type(&node).map(|t| t.base) {
+                        Some(name) if name == "I32" => {
+                            self.out.push_str("  movsxd rax, eax\n");
+                        }
+                        Some(name) if name == "U32" => {
+                            self.out.push_str("  mov eax, eax\n");
+                        }
+                        _ => {}
+                    }
+                }
             }
             Expr::Assign { op, lhs, rhs } => {
                 if std::env::var("HOLYC_DEBUG_ASSIGN").is_ok() {
