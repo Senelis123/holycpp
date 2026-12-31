@@ -720,3 +720,17 @@ fn a_compound_step_on_a_pointer_scales_by_the_element() {
     let a = asm("I64 main(){ I64 a[3]={1,2,3}; I64 *p=&a[0]; p+=2; return *p; }\n");
     assert!(a.contains("imul rcx, 8"), "{}", a);
 }
+
+#[test]
+fn an_unsigned_divide_does_not_extend_the_sign() {
+    let a = asm("I64 f(U64 a)\n{\n  return a/3;\n}\n");
+    assert!(a.contains("div rcx"), "{}", a);
+    assert!(!a.contains("idiv"), "{}", a);
+}
+
+#[test]
+fn a_pointer_difference_is_a_count_and_is_not_scaled_again() {
+    let a = asm("I64 f(I64 *p, I64 *q)\n{\n  return (p-q)+2;\n}\n");
+    assert!(a.contains("idiv rcx"), "{}", a);
+    assert!(!a.contains("imul"), "{}", a);
+}
