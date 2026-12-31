@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all sixty-one examples. Four of them
+`examples/run.sh` builds, links, runs and checks all sixty-two examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -193,7 +193,7 @@ app and a soldier in another, and `MySpring` is defined in six files. On the ful
 that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
 1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
 the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
-2,966 constructs; every one of those numbers is printed by the tool rather than claimed
+2,963 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
@@ -215,10 +215,21 @@ shapes that work, both gcc-verified: `examples/globalinit.HC` exits 203 and
 `examples/globdata.HC` exits 170.
 
 That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
-fifty-two files had globals the backend was zeroing, most of them arrays of pointers
-filled with string literals or with `$IB` sprite data, which needs the address of a
-string rather than a number. Writing those is the next piece of backend work, and until
-it lands the honest number is 340.
+fifty-two files had globals the backend was zeroing. A pointer slot now takes an address
+as well as a number - a string literal, `&global`, or a function's name - so
+`U8 *names[]={"one","two"}` and `I64 (*fn)(I64)=Twice` are data the assembler resolves,
+and `examples/globptr.HC` exits 237 built either way. What is still refused in that class
+is `$IB` sprite data, which needs DolDoc to run at compile time. The compiled count stays
+340 because those files refuse other constructs too; the project's backend refusals fell
+from 2,966 to 2,963.
+
+Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
+as a value was taken as its own address, so `*pg` returned the pointer instead of what it
+points at: a global's storage was reached with `lea` whatever its type, and a pointer
+variable is a load. And an index into an array of pointers stepped one byte instead of
+eight, because dropping an array dimension also dropped the pointer count, so `names[1]`
+landed inside `names[0]` and every read through it was a neighbour's bytes. Both are in
+`examples/globptr.HC`, gcc-verified.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
