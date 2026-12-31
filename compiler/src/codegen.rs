@@ -1170,11 +1170,18 @@ impl Codegen {
                     });
                 }
                 if t.pointers > 0 {
-                    Some(Type {
+                    let mut pointee = Type {
                         pointers: t.pointers - 1,
                         array: None,
-                        ..t
-                    })
+                        ..t.clone()
+                    };
+                    // Indexing a pointer whose pointee is a row gives that row:
+                    // `m[i]` on `I64 m[2][3]` is an `I64[3]`, and reading it as one
+                    // integer made `m[i][j]` step a whole row for `j`.
+                    if pointee.pointers == 0 && !pointee.more.is_empty() {
+                        pointee.array = Some(pointee.more.remove(0));
+                    }
+                    Some(pointee)
                 } else {
                     Some(Type {
                         pointers: 0,
@@ -1436,8 +1443,20 @@ impl Codegen {
                 // element of `U8 *names[3]` is a pointer: stepping one byte instead of
                 // eight made `names[1]` land inside `names[0]`. Indexing a pointer
                 // itself dereferences one level.
-                let elem = if base_type.array.is_some() || !base_type.more.is_empty() {
+                let elem = if base_type.array.is_some() {
                     Type {
+                        array: next,
+                        more: rest,
+                        ..base_type.clone()
+                    }
+                } else if base_type.pointers > 0 && !base_type.more.is_empty() {
+                    // A pointer whose pointee is a row: `m[i]` on the parameter
+                    // `I64 m[2][3]` is the row itself, so the pointer level goes and
+                    // the row's dimensions stay. Keeping the pointer made the step
+                    // eight bytes a row, and a row of classes came out twenty-four
+                    // bytes instead of forty-eight.
+                    Type {
+                        pointers: base_type.pointers - 1,
                         array: next,
                         more: rest,
                         ..base_type.clone()
