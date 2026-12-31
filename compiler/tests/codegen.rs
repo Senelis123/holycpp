@@ -683,3 +683,9 @@ fn a_32_bit_sum_wraps_at_32_bits() {
     let b = asm("I64 main(){ I32 a=1; I32 b=2; return a+b; }\n");
     assert!(b.contains("movsxd rax, eax"), "{}", b);
 }
+
+#[test]
+fn an_array_of_function_pointers_declares_and_calls() {
+    let a = asm("I64 Add(I64 a,I64 b){ return a+b; }\nI64 main(){ I64 (*t[2])(I64,I64); t[0]=Add; return t[0](1,2); }\n");
+    assert!(a.contains("call r11"), "{}", a);
+}
