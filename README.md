@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 183 tests.
+x86-64 backend, with 187 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -423,15 +423,25 @@ program compiles and answers 137 (5001 mod 256), and two thousand nested parenth
 fine. Fifty thousand terms is still slow enough to be worth avoiding - it did not finish in
 two minutes - so the depth is bounded by patience, not by a crash.
 
-Conditional compilation is not implemented, and this is written down because the failure
-is silent: `#ifdef`, `#if`, `#else` and `#endif` are dropped like any other directive, so
-both arms of a conditional block would be compiled. The mirror never shows it - there is
-not one `#ifdef` in the 507 files, only a bare `#endif` in nine of them - and refusing the
-directives instead is not free: the bare `#endif` on line 2807 of `Kernel/KernelA.HH` sits
-in a header every file is compiled against, so a strict refusal took the corpus from 345
-compiled files to 104, measured. A program that really used a conditional would therefore
-be compiled wrong rather than refused, and that is the one shape here where the honest
-answer is still missing.
+Conditional compilation used to be the one place where the honest answer was missing: the
+directives were dropped like any other directive, so both arms of a conditional block were
+compiled and only the linker noticed. `#ifdef`, `#ifndef`, `#if`, `#elif`, `#else`, `#endif`
+and `#undef` now choose which tokens exist at all, before any macro is expanded, so the
+untaken arm never reaches the parser. `#if` works out a constant expression: numbers,
+`defined NAME`, `!`, `~`, unary minus, comparisons, `&&`, `||`, parentheses, and macro
+bodies pasted in first, so `#if MAKE_DBG` with `#define MAKE_DBG 0` is false and
+`#if mp_cnt>1` is false at compile time, where C would also read the variable as zero. An
+expression this compiler cannot work out - `__CMD_LINE__` pastes a `#exe{}` block - keeps
+its arm rather than dropping code the file meant to compile.
+
+A bare `#endif` that closes nothing is ignored instead of refused, and that is not
+laziness: the mirror has one on line 2807 of `Kernel/KernelA.HH`, a header every file is
+compiled against, and refusing it took the corpus from 345 compiled files to 104, measured.
+The mirror barely exercises any of this - ten `#if` lines, three `#else`, one `#ifdef`, all
+now resolved - so the pass is held by four tests (`#ifdef`/`#else`, `#if` of a macro whose
+body is zero, `#elif` picking one arm of three, a stray `#endif`) plus seven probes run
+against gcc, from a conditional with no name defined to nested conditionals and `#elif`
+with `defined`: `ar1`-`ar11` answer 42 on both compilers.
 
 The gaps above are held by a test, not only by this paragraph:
 `the_known_gaps_are_refused_and_not_answered_wrong` compiles a pointer to an array, an
