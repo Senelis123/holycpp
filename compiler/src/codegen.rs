@@ -1924,6 +1924,18 @@ impl Codegen {
                         return;
                     }
                 }
+                // An array member used as a value decays to its address, the way an
+                // array name does. Loading it read the array's first eight bytes as if
+                // they were the value: `Sum(s.v,3)` passed the numbers 40 and 1 as an
+                // address and the call read garbage.
+                let is_array = self
+                    .expr_type(expr)
+                    .map(|t| t.array.is_some() || !t.more.is_empty())
+                    .unwrap_or(false);
+                if is_array {
+                    self.lvalue_addr(expr);
+                    return;
+                }
                 let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
                 // A four-byte load is signed or unsigned by its own type: reading
                 // `U32 v=4000000000` with a sign extension gave -294967296, and a
