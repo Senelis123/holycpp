@@ -466,3 +466,17 @@ fn the_address_of_a_constant_is_refused_and_named() {
         errors[0].message
     );
 }
+
+#[test]
+fn a_class_by_value_takes_two_registers() {
+    // A class of nine to sixteen bytes goes in two argument registers, which is what
+    // the C ABI does. Passing the first word only made `Sum(q)` return 180 for 42,
+    // because the callee read the second half out of the saved frame pointer.
+    let a = asm("class Pair { I64 a; I64 b; };\n\nI64 Sum(Pair p)\n{\n  return p.a+p.b;\n}\n\nI64 F(Pair q)\n{\n  return Sum(q);\n}\n");
+    // The callee writes both incoming registers into its slot.
+    assert!(a.contains("mov [rbp-16], rdi"), "{}", a);
+    assert!(a.contains("mov [rbp-8], rsi"), "{}", a);
+    // The caller pushes both words of the class it was given.
+    assert!(a.contains("push qword ptr [rax]"), "{}", a);
+    assert!(a.contains("push qword ptr [rax+8]"), "{}", a);
+}
