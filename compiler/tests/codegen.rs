@@ -503,3 +503,13 @@ fn a_pointer_sum_moves_whole_elements() {
     let a = asm("class Item { I64 v; };\n\nI64 F(Item *p)\n{\n  return (p+2)->v;\n}\n");
     assert!(a.contains("imul rcx, 8"), "{}", a);
 }
+
+#[test]
+fn a_class_comes_back_in_two_registers() {
+    // A function returning a class of nine to sixteen bytes returns its words in
+    // rax:rdx. Returning the address left `q=Make(20,22)` with 20 in `q.a` and nothing
+    // in `q.b` - a wrong answer, not a refusal.
+    let a = asm("class Pair { I64 a; I64 b; };\n\nPair Make(I64 a,I64 b)\n{\n  Pair p;\n  p.a=a;\n  p.b=b;\n  return p;\n}\n\nI64 F()\n{\n  Pair q;\n  q=Make(20,22);\n  return q.a+q.b;\n}\n");
+    assert!(a.contains("mov rdx, [rax+8]"), "the second word must come back in rdx:\n{}", a);
+    assert!(a.contains("mov [rcx+8], rdx"), "the caller must store the second word:\n{}", a);
+}
