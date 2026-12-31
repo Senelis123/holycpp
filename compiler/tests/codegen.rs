@@ -452,3 +452,17 @@ fn a_bare_instruction_does_not_swallow_the_next_statement() {
         a
     );
 }
+
+#[test]
+fn the_address_of_a_constant_is_refused_and_named() {
+    // `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)` with `#define SPf_SEL 7`,
+    // and the statement right after it passes `SPf_SEL` with no `&`. A temporary's
+    // address is not what was meant, so the refusal says what is wrong.
+    let (_, errors) = compile(&program("I64 Bt(U8 *field,I64 bit);\n\nI64 F(I64 *p)\n{\n  return Bt((U8 *)p,&7);\n}\n"));
+    assert!(!errors.is_empty(), "the address of a constant must be refused");
+    assert!(
+        errors[0].message.contains("address of a constant"),
+        "{}",
+        errors[0].message
+    );
+}
