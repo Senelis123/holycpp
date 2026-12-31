@@ -93,12 +93,6 @@ seventh argument past the six registers (`bigseven.HC`, 36), and through a funct
 (`ifnbig.HC`, 6 - that one answered 9 for 6 before, because an indirect call still handed
 over a single word for it).
 
-`examples/globalinit.HC` is a different kind of silent wrong answer, found by the same
-probing. Values at file scope were dropped: `I64 g[4]=1,2,3,4;` fell through to `.zero`, so
-a global array of constants read back as zeros. Each literal is now written out at its own
-width, a `U8` array takes bytes, and a two-dimension array takes a flat list in row-major
-order.
-
 Two more shapes of it are in the suite: a field of a class a call returned
 (`bigfield.HC`, 116 - `Make(2).a` has no variable to address, so the base is evaluated
 into the temporary the callee filled), and a whole class copied through a pointer
@@ -110,7 +104,7 @@ own `Adam/Opt/Utils/Merge.HC` declares `CDirEntry MGFind(...)` and returns a poi
 copying that pointer's bytes out as if they were the class would be a silent wrong answer,
 so the backend says "this function returns a class of 1536 bytes, but the value is a
 CDirEntry" and stops. Three files are refused for that, which is why the compiled count
-below is 391 and not 394.
+below is 340 and not 394.
 
 `examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
 of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
@@ -199,16 +193,29 @@ app and a soldier in another, and `MySpring` is defined in six files. On the ful
 that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
 1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
 the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
-2,895 constructs; every one of those numbers is printed by the tool rather than claimed
+2,966 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-392 compiled to assembly with no refusal at all. The gap between 507 and 392 is where the
+340 compiled to assembly with no refusal at all. The gap between 507 and 340 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
+
+A global's initialiser is data, and until this was fixed every shape the emitter did not
+recognise was written as zeros. `class P{I64 x,y;}; P g[3]={1,2,3,4,5,6};` compiled to
+`.zero 48`, and the program read six zeros: a silent wrong answer in the one place nobody
+looks, because the assembler was happy and the file "compiled". The emitter now folds the
+values the source wrote - a class, an array of words, a string with no length, a float by
+its bits, a partial list padded with zeros - and refuses what it cannot represent. That
+refusal is why the compiled count fell from 392 to 340 when the bug was fixed: fifty-two
+files had globals the backend was zeroing, most of them arrays of pointers filled with
+string literals or with `$IB` sprite data, which needs the address of a string rather than
+a number. Writing those is the next piece of backend work, and until it lands the honest
+number is 340. `examples/globdata.HC` is the gcc-verified proof of the shapes that do
+work: it exits 170 both ways.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
@@ -218,7 +225,7 @@ accepts that and hands over the address of a temporary, which is not the bit ind
 meant, so this compiler refuses it and says "the address of a constant is not an address"
 rather than reproducing the slip.
 
-Every one of those 392 files also assembles: `examples/assemble.sh` writes each file's
+Every one of those 340 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 That check found twelve files whose output gcc refused. `dx` is an ordinary global in
 `Demo/Graphics/Bounce.HC` and a register name at the same time, so `lea rax, [rip+dx]`
