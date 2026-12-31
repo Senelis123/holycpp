@@ -849,6 +849,23 @@ impl<'a> Parser<'a> {
                     self.expect(Kind::RBracket, "]");
                 }
                 self.expect(Kind::RParen, ")");
+                // `I64 (*p)[2]` is not a function pointer: the brackets after the
+                // parens belong to what `p` points at, so `p` is a pointer whose
+                // pointee is a row of two. Leaving them unconsumed made the file stop
+                // at the `[`, and guessing a plain `I64 *` there would index with the
+                // wrong stride.
+                if self.at(Kind::LBracket) && fp_ty.array.is_none() {
+                    let mut dims: Vec<usize> = Vec::new();
+                    while self.eat(Kind::LBracket) {
+                        let mut n = 0usize;
+                        if !self.at(Kind::RBracket) {
+                            n = self.array_bound();
+                        }
+                        self.expect(Kind::RBracket, "]");
+                        dims.push(n);
+                    }
+                    fp_ty.more = dims;
+                }
                 if self.at(Kind::LParen) {
                     let mut depth = 0i32;
                     while !self.at(Kind::Eof) {
