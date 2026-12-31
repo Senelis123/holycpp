@@ -874,6 +874,7 @@ fn the_known_gaps_are_refused_and_not_answered_wrong() {
     // A parameter of more than one dimension: a plain pointer would index with the
     // wrong stride, so it is refused by name.
     assert!(refusals("I64 F(I64 m[2][3])\n{\n  return 0;\n}\n").contains("more than one dimension"));
-    // An enum constant the backend cannot resolve is an error, not a zero.
-    assert!(refusals("enum {A=40,B=2};\nI64 Main()\n{\n  return A;\n}\n").contains("unknown name"));
+    // An enum constant used to be one of these gaps; it is now a number. The test
+    // stays here so a regression puts it back under the same name.
+    assert!(refusals("enum {A=40,B=2};\nI64 Main()\n{\n  return A+B;\n}\n").is_empty());
 }
