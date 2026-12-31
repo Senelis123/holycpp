@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all seventy-three examples. Four of them
+`examples/run.sh` builds, links, runs and checks all seventy-four examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -286,6 +286,13 @@ name. `examples/keyword.HC`, gcc-verified at 42.
 `P t[3]` gave 16 where gcc gives 48, so a loop sized by `sizeof` walked a third of the
 way. An array is its whole length, class element or not: `examples/sizeofarr.HC`,
 gcc-verified at 80.
+
+A 32-bit operation now happens at 32 bits. `U32 a=4000000000,b=1000000000; I64 c=a+b;`
+kept five billion where C wraps to 705032704, and an `I32` sum did not wrap to a
+negative at all; the result of an operation whose wider side is `I32` or `U32` is cut
+back to that width before anything wider reads it. `examples/wrap32.HC` is gcc-verified
+at 182, and the same change made the earlier `I32` overflow probe agree with gcc for the
+first time.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
