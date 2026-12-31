@@ -75,6 +75,12 @@ pub struct Codegen {
     /// Labels a `goto` has already pointed at, waiting for their definition.
     pending_labels: std::collections::HashSet<usize>,
     user_label_count: usize,
+    /// Where a class of more than sixteen bytes comes back: the caller hands the
+    /// callee a pointer to write the result through, and it waits here until the
+    /// return statement copies the value out.
+    hidden_ret: Option<i32>,
+    /// Numbers the frame slots this function keeps class temporaries in.
+    mem_temps: usize,
 }
 
 impl Default for Codegen {
@@ -108,6 +114,8 @@ impl Codegen {
             user_labels: std::collections::HashMap::new(),
             pending_labels: std::collections::HashSet::new(),
             user_label_count: 0,
+            hidden_ret: None,
+            mem_temps: 0,
         }
     }
 
@@ -197,7 +205,8 @@ impl Codegen {
         }
         let element = self.class_size(&ty.base).unwrap_or_else(|| size_of(ty));
         match ty.array {
-            Some(n) => element * n as i64,
+            // Zero is an array whose length is not a literal yet.
+            Some(n) => element * (n.max(1) as i64),
             None => element,
         }
     }
@@ -213,6 +222,71 @@ impl Codegen {
             Some(size) if size > 8 && size <= 16 => 2,
             _ => 1,
         }
+    }
+
+    /// A class of more than sixteen bytes does not fit the two registers the C ABI
+    /// gives a small one, so it goes through memory: the caller passes the address of
+    /// a copy as an argument, and hands a return a pointer to write through.
+    fn memory_class(&self, ty: &Type) -> Option<i64> {
+        if ty.pointers > 0 || ty.array.is_some() {
+            return None;
+        }
+        match self.class_size(&ty.base) {
+            Some(size) if size > 16 => Some(size),
+            _ => None,
+        }
+    }
+
+    /// A frame slot for a class a call returns, so the callee has somewhere to write.
+    fn mem_temp(&mut self, size: i64) -> i32 {
+        self.mem_temps += 1;
+        let name = format!("$mem{}", self.mem_temps);
+        self.slot_sized(&name, size)
+    }
+
+    /// Copy `size` bytes from one memory operand to another, a word at a time and
+    /// then a byte tail, with rdx as the scratch register.
+    fn copy_mem(&mut self, dst: (&str, i64), src: (&str, i64), size: i64) {
+        let mut at = 0;
+        while at + 8 <= size {
+            let _ = writeln!(
+                self.out,
+                "  mov rdx, {}\n  mov {}, rdx",
+                operand(src.0, src.1 + at),
+                operand(dst.0, dst.1 + at)
+            );
+            at += 8;
+        }
+        while at < size {
+            let _ = writeln!(
+                self.out,
+                "  mov dl, {}\n  mov {}, dl",
+                operand(src.0, src.1 + at),
+                operand(dst.0, dst.1 + at)
+            );
+            at += 1;
+        }
+    }
+
+    /// The address of a class value: an lvalue's address, or the temporary a call
+    /// that returns a class of more than sixteen bytes has already filled.
+    fn value_addr(&mut self, expr: &Expr) -> bool {
+        if is_addressable(expr) {
+            return self.lvalue_addr(expr);
+        }
+        if self
+            .expr_type(expr)
+            .and_then(|t| self.memory_class(&t))
+            .is_some()
+        {
+            self.expr(expr);
+            return true;
+        }
+        self.error(
+            Span::default(),
+            "passing this class by value needs a variable, a field, an element or a call",
+        );
+        false
     }
 
     fn slot_sized(&mut self, name: &str, size: i64) -> i32 {
@@ -458,11 +532,17 @@ impl Codegen {
         if !class.name.is_empty() {
             if std::env::var("HOLYC_DEBUG_LAYOUT").is_ok() {
                 eprintln!(
-                    "layout {} fields={} size={}",
+                    "layout {} fields={} size={} in {}",
                     class.name,
                     fields.len(),
-                    total
+                    total,
+                    self.current
                 );
+                if std::env::var("HOLYC_DEBUG_LAYOUT_FIELDS").is_ok() {
+                    for f in fields.iter() {
+                        eprintln!("  field {} off={} ty={:?}", f.0, f.1, f.2);
+                    }
+                }
             }
             self.sizes.insert(class.name.clone(), total);
             self.layouts.insert(class.name.clone(), fields);
@@ -472,6 +552,14 @@ impl Codegen {
     }
 
     fn class_size(&self, name: &str) -> Option<i64> {
+        // A built-in type name is a type, never a class. TempleOS's own KernelA.HH
+        // declares `I64i union I64` and `I32i union I32`, so the class table really
+        // does hold an "I64" of several hundred bytes; letting it answer for the
+        // built-in type made every I64 local a 512-byte slot and made `x = y` look
+        // like a class copy.
+        if is_builtin_name(name) {
+            return None;
+        }
         self.sizes.get(name).copied()
     }
 
@@ -746,7 +834,11 @@ impl Codegen {
                     array: None,
                     ..base_type.clone()
                 };
-                let size = size_of(&elem);
+                // The element's size comes from the class table: `Big g[3]` steps
+                // twenty-four bytes an element, and reading the built-in size gave
+                // eight, so `g[1]` landed inside `g[0]` and every store through it
+                // overwrote a neighbour.
+                let size = self.size_of_ty(&elem);
                 if base_type.pointers > 0 {
                     self.expr(base);
                 } else if !self.lvalue_addr(base) {
@@ -804,6 +896,8 @@ impl Codegen {
         self.current = f.name.clone();
         self.breaks.clear();
         self.continues.clear();
+        self.hidden_ret = None;
+        self.mem_temps = 0;
 
         let outer = std::mem::take(&mut self.out);
         const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
@@ -812,32 +906,66 @@ impl Codegen {
         // less, and the callee has to write both into the local slot. Before this the
         // caller handed over the first word of the class and the callee read the second
         // half of it out of the saved frame pointer: `Sum(q)` returned 180 for 42.
+        // A class of more than sixteen bytes comes in on the stack, and a function
+        // that returns one is handed a pointer to write the result through, in rdi,
+        // which shifts every other argument one register along.
+        let ret_mem = self
+            .returns
+            .get(&f.name)
+            .cloned()
+            .and_then(|t| self.memory_class(&t));
         let mut reg = 0usize;
+        if ret_mem.is_some() {
+            let off = self.slot_sized("$memret", 8);
+            let _ = writeln!(self.out, "  mov [rbp{}], rdi", off);
+            self.hidden_ret = Some(off);
+            reg = 1;
+        }
+        // Where the next argument that lives on the stack sits: [rbp+16] is the
+        // return address and the saved frame pointer.
+        let mut stack_at = 16i64;
+        let mut spilled = false;
         for param in f.params.iter() {
+            if let Some(size) = self.memory_class(&param.ty) {
+                let bytes = (size + 7) / 8 * 8;
+                if !param.name.is_empty() {
+                    self.types.insert(param.name.clone(), param.ty.clone());
+                    let off = self.slot_sized(&param.name, bytes);
+                    self.copy_mem(("rbp", off as i64), ("rbp", stack_at), size);
+                }
+                stack_at += bytes;
+                continue;
+            }
+            let words = self.param_words(&param.ty);
             if param.name.is_empty() {
-                reg += self.param_words(&param.ty);
+                if spilled || reg + words > ARG_REGS.len() {
+                    spilled = true;
+                    stack_at += 8 * words as i64;
+                } else {
+                    reg += words;
+                }
                 continue;
             }
             self.types.insert(param.name.clone(), param.ty.clone());
-            let words = self.param_words(&param.ty);
             let off = self.slot_sized(&param.name, 8 * words as i64);
-            if words == 2 && reg + 1 < ARG_REGS.len() + 1 {
+            if !spilled && reg + words <= ARG_REGS.len() {
                 let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[reg]);
-                let _ = writeln!(self.out, "  mov [rbp{}], {}", off + 8, ARG_REGS[reg + 1]);
-            } else if reg < ARG_REGS.len() {
-                let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[reg]);
-            } else {
-                // The seventh parameter is at [rbp+16]: return address, saved rbp. A
-                // class of two words takes two of those slots, and reading only the
-                // first lost its second field (`Sum8(...,q)` returned 31 for 41).
-                let _ = writeln!(self.out, "  mov rax, [rbp+{}]", 16 + 8 * (reg - 6));
-                let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
                 if words == 2 {
-                    let _ = writeln!(self.out, "  mov rax, [rbp+{}]", 24 + 8 * (reg - 6));
-                    let _ = writeln!(self.out, "  mov [rbp{}], rax", off + 8);
+                    let _ = writeln!(self.out, "  mov [rbp{}], {}", off + 8, ARG_REGS[reg + 1]);
                 }
+                reg += words;
+            } else {
+                // The seventh register's worth of arguments onward sits above the
+                // saved frame pointer: return address, saved rbp. A class of two
+                // words takes two of those slots, and reading only the first lost
+                // its second field (`Sum8(...,q)` returned 31 for 41).
+                spilled = true;
+                for w in 0..words {
+                    let _ = writeln!(self.out, "  mov rax, [rbp+{}]", stack_at + 8 * w as i64);
+                    let _ = writeln!(self.out, "  mov [rbp{}], rax", off + 8 * w as i32);
+                }
+                stack_at += 8 * words as i64;
             }
-            reg += words;
         }
         self.stmt(body);
         let frame = ((self.next_slot + 15) / 16) * 16;
@@ -911,6 +1039,29 @@ impl Codegen {
                 }
                 if !initialised {
                     if let Some(init) = &d.init {
+                        if let Some(class_size) = self.memory_class(&d.ty) {
+                            if self
+                                .expr_type(init)
+                                .and_then(|t| self.memory_class(&t))
+                                .is_none()
+                            {
+                                self.error(
+                                    Span::default(),
+                                    "a class of more than sixteen bytes needs a class value to start from",
+                                );
+                                return;
+                            }
+                            self.lvalue_from = "decl-memory";
+                            if !self.value_addr(init) {
+                                return;
+                            }
+                            self.copy_mem(("rbp", off as i64), ("rax", 0), class_size);
+                            initialised = true;
+                        }
+                    }
+                }
+                if !initialised {
+                    if let Some(init) = &d.init {
                         self.expr(init);
                         let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
                     } else {
@@ -933,6 +1084,37 @@ impl Codegen {
                 // Only a variable, a field or an element can be returned by its words.
                 // Anything else is a value the expression already produced.
                 let addressable = value.as_ref().map(is_addressable).unwrap_or(false);
+                if let Some(off) = self.hidden_ret {
+                    let size = ret.as_ref().and_then(|t| self.memory_class(t)).unwrap_or(0);
+                    if let Some(v) = value {
+                        // The value has to be the class the function promises. TempleOS
+                        // declares `CDirEntry MGFind(...)` and returns a pointer, and
+                        // copying that pointer's bytes out as if they were the class
+                        // would be a silent wrong answer.
+                        if let Some(ty) = self.expr_type(v) {
+                            if self.memory_class(&ty) != Some(size) {
+                                self.error(
+                                    Span::default(),
+                                    format!(
+                                        "this function returns a class of {} bytes, but the value is a {}",
+                                        size, ty.base
+                                    ),
+                                );
+                                return;
+                            }
+                        }
+                        self.lvalue_from = "return-memory";
+                        if !self.value_addr(v) {
+                            return;
+                        }
+                        let _ = writeln!(self.out, "  mov rcx, [rbp{}]", off);
+                        self.copy_mem(("rcx", 0), ("rax", 0), size);
+                    }
+                    let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
+                    let name = self.current.clone();
+                    let _ = writeln!(self.out, "  jmp .Lret_{}", name);
+                    return;
+                }
                 if let Some(v) = value {
                     if words == 2 && addressable {
                         self.lvalue_from = "return";
@@ -1666,6 +1848,52 @@ impl Codegen {
                     return;
                 }
                 self.out.push_str("  push rax\n");
+                let rhs_mem = self.expr_type(rhs).and_then(|t| self.memory_class(&t));
+                let lhs_mem = lhs_type.as_ref().and_then(|t| self.memory_class(t));
+                if std::env::var("HOLYC_DEBUG_MEMASSIGN").is_ok() && rhs_mem.is_some() {
+                    eprintln!(
+                        "mem-assign in {} op={:?} lhs={:?} rhs={:?} lhs_type={:?} rhs_type={:?} rhs_mem={:?} sizes={:?}",
+                        self.current,
+                        op,
+                        lhs,
+                        rhs,
+                        lhs_type,
+                        self.expr_type(rhs),
+                        rhs_mem,
+                        self.expr_type(rhs).map(|t| (t.base.clone(), self.sizes.get(&t.base).copied()))
+                    );
+                }
+                if let Some(size) = rhs_mem {
+                    if lhs_mem.is_none() {
+                        self.error(
+                            Span::default(),
+                            "a class of more than sixteen bytes cannot be assigned to a smaller target",
+                        );
+                        return;
+                    }
+                    if *op == AssignOp::Assign {
+                        self.lvalue_from = "assign-memory";
+                        if !self.value_addr(rhs) {
+                            return;
+                        }
+                        self.out.push_str("  mov rcx, [rsp]\n");
+                        self.copy_mem(("rcx", 0), ("rax", 0), size);
+                        self.out.push_str("  add rsp, 8\n");
+                        return;
+                    }
+                    self.error(
+                        Span::default(),
+                        "a compound assignment on a class of more than sixteen bytes is not supported yet",
+                    );
+                    return;
+                }
+                if let Some(size) = lhs_mem {
+                    self.error(
+                        Span::default(),
+                        format!("a class of {} bytes cannot be assigned from a single value", size),
+                    );
+                    return;
+                }
                 self.expr(rhs);
                 if words == 2 && *op == AssignOp::Assign {
                     self.out.push_str(
@@ -1825,6 +2053,16 @@ impl Codegen {
                 // field or an element. `bgr48.r >> 8` is a number that happens to be
                 // read out of a class, and reading its type back as the class would
                 // hand a plain integer two registers.
+                // A class of more than sixteen bytes is passed in memory: the whole
+                // object goes on the stack, and it takes no register at all. A call
+                // that returns one takes a hidden pointer first, in rdi, to write the
+                // result through, and the call's value is the address it filled.
+                let ret_mem = self
+                    .returns
+                    .get(name)
+                    .or_else(|| self.prelude_returns.get(name))
+                    .cloned()
+                    .and_then(|t| self.memory_class(&t));
                 let words: Vec<usize> = args
                     .iter()
                     .map(|arg| match arg {
@@ -1835,28 +2073,51 @@ impl Codegen {
                         _ => 1,
                     })
                     .collect();
-                // Registers first: an argument that does not fit in what is left of
-                // the six goes on the stack, and so does everything after it.
-                let mut reg_count = 0usize;
-                let mut stack_from = args.len();
+                let mem: Vec<Option<i64>> = args
+                    .iter()
+                    .map(|arg| self.expr_type(arg).and_then(|t| self.memory_class(&t)))
+                    .collect();
+                // Registers: an argument that does not fit in what is left of the six
+                // goes on the stack, and so does everything after it. A class in
+                // memory never takes a register and never ends that run.
+                let mut reg_count = if ret_mem.is_some() { 1 } else { 0 };
+                let mut spilled = false;
+                let mut on_stack = vec![false; args.len()];
+                let mut stack_words = 0usize;
                 for (i, count) in words.iter().enumerate() {
-                    if reg_count + count <= ARG_REGS.len() {
+                    if let Some(size) = mem[i] {
+                        on_stack[i] = true;
+                        stack_words += ((size + 7) / 8) as usize;
+                    } else if !spilled && reg_count + count <= ARG_REGS.len() {
                         reg_count += count;
                     } else {
-                        stack_from = i;
-                        break;
+                        spilled = true;
+                        on_stack[i] = true;
+                        stack_words += count;
                     }
                 }
-                let stack_words: usize = words[stack_from..].iter().sum();
                 let pad = stack_words % 2;
                 if pad == 1 {
                     // Keep rsp 16-byte aligned at the call.
                     self.out.push_str("  sub rsp, 8\n");
                 }
                 // Stack arguments, last first, so the first of them ends up lowest.
-                for (arg, count) in args[stack_from..].iter().zip(words[stack_from..].iter()).rev()
-                {
-                    if *count == 2 {
+                for i in (0..args.len()).rev() {
+                    if !on_stack[i] {
+                        continue;
+                    }
+                    let arg = &args[i];
+                    if let Some(size) = mem[i] {
+                        // The object's address, then its words from the top down so
+                        // its first word lands at the lowest address.
+                        self.lvalue_from = "call-memory";
+                        if !self.value_addr(arg) {
+                            return;
+                        }
+                        for w in (0..((size + 7) / 8)).rev() {
+                            let _ = writeln!(self.out, "  push qword ptr [rax+{}]", 8 * w);
+                        }
+                    } else if words[i] == 2 {
                         self.lvalue_from = "call-stack";
                         if !self.lvalue_addr(arg) {
                             return;
@@ -1868,10 +2129,20 @@ impl Codegen {
                         self.out.push_str("  push rax\n");
                     }
                 }
+                // The hidden return pointer is pushed before the register arguments,
+                // so it is popped last and lands in rdi.
+                let ret_slot = ret_mem.map(|size| self.mem_temp(size));
+                if let Some(off) = ret_slot {
+                    let _ = writeln!(self.out, "  lea rax, [rbp{}]\n  push rax", off);
+                }
                 // Register arguments, pushed in order and popped in reverse, so a
                 // nested call cannot clobber one that is already computed.
-                for (arg, count) in args[..stack_from].iter().zip(words[..stack_from].iter()) {
-                    if *count == 2 {
+                for i in 0..args.len() {
+                    if on_stack[i] {
+                        continue;
+                    }
+                    let arg = &args[i];
+                    if words[i] == 2 {
                         self.lvalue_from = "call-reg";
                         if !self.lvalue_addr(arg) {
                             return;
@@ -1889,6 +2160,9 @@ impl Codegen {
                 let _ = writeln!(self.out, "  call {}", symbol(name));
                 if stack_words > 0 {
                     let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
+                }
+                if let Some(off) = ret_slot {
+                    let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
                 }
                 return;
             }
@@ -1970,6 +2244,26 @@ impl Codegen {
     }
 }
 
+/// The names HolyC gives its own types. A header may define a class of the same
+/// name, but the built-in meaning wins.
+pub fn is_builtin_name(name: &str) -> bool {
+    matches!(
+        name,
+        "I0" | "I8"
+            | "I16"
+            | "I32"
+            | "I64"
+            | "U0"
+            | "U8"
+            | "U16"
+            | "U32"
+            | "U64"
+            | "F32"
+            | "F64"
+            | "Bool"
+    )
+}
+
 /// Size in bytes of a type in this subset. A pointer is 8, an array is its element
 /// size times its length, and an unknown name is 8 because every value the backend
 /// handles today is a machine word. A class is laid out by the backend itself; see
@@ -1991,7 +2285,9 @@ pub fn size_of(ty: &Type) -> i64 {
         _ => 8,
     };
     match ty.array {
-        Some(n) => element * n as i64,
+        // Zero is an array whose length is not a literal: one element is the size
+        // this backend can stand behind.
+        Some(n) => element * (n.max(1) as i64),
         None => element,
     }
 }
@@ -2072,6 +2368,15 @@ fn conversion_width(name: &str) -> Option<Conversion> {
 /// Whether this expression names storage: a variable, a field, an element or what a
 /// pointer points at. Those can be loaded, and a class among them can be returned by
 /// its words.
+/// A memory operand: `[rax]`, `[rax+8]`, `[rbp-32]`.
+fn operand(reg: &str, at: i64) -> String {
+    if at == 0 {
+        format!("[{}]", reg)
+    } else {
+        format!("[{}{:+}]", reg, at)
+    }
+}
+
 fn is_addressable(expr: &Expr) -> bool {
     match expr {
         Expr::Ident(_) | Expr::Member { .. } | Expr::Index { .. } => true,
