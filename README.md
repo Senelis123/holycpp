@@ -93,12 +93,14 @@ because they expect everything else to be present. It is an approximation, and t
 it shows is duplicate class names: fourteen class names are defined in more than one file
 (`Unit` is a checkers piece in one app and a soldier in another), and one program can only
 hold one of each. The semantic errors that follow from that are artifacts of the merge,
-not of any single file, which is why `holycpp files` is the number to trust for "how much
-of this corpus compiles". That is measured, not assumed: `HOLYC_DEBUG_SEMA` prints every
+not of any single file. That is measured, not assumed: `HOLYC_DEBUG_SEMA` prints every
 error, and of the 1,946 that `project` reports, 1,731 are a field of one of those fourteen
-names read from the wrong class, and 49 are a function defined twice with different
-signatures. The rest are worth reading: 116 say `I32 has no field ...`, which is a type
-used where a value belongs and is a real bug of mine, not a merge artifact. A constant defined anywhere in
+names read from the wrong class, 119 are the same collision one level down - the base is a
+built-in type, so a name that is an `I32` in one file is a class instance in another - 47
+are the same again on other class names, and 49 are a function defined twice with different
+signatures. All 507 files type-check on their own, so none of the 1,946 is an error in a
+single file: they are the price of the merge, which is why `holycpp files` is the number to
+trust for "how much of this corpus compiles". A constant defined anywhere in
 the tree is visible everywhere, the way `#define RT_I64 10` in a kernel header reaches a
 compiler file that never includes it. A name is shared only when every file that defines
 it agrees, no file declares it as anything of its own, and its body is a literal or a
