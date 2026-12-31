@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use holycpp::{ast, codegen, consteval, decode, lexer, parser, preprocess, sema, share, token};
+use holycpp::{ast, codegen, consteval, decode, parser, preprocess, sema, share, token};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
