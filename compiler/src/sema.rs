@@ -581,6 +581,7 @@ impl Type {
             base: base.into(),
             pointers: 0,
             array: None,
+            more: Vec::new(),
             span,
         }
     }
