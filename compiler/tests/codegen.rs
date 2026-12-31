@@ -866,9 +866,10 @@ fn refusals(src: &str) -> String {
 
 #[test]
 fn the_known_gaps_are_refused_and_not_answered_wrong() {
-    // A pointer to an array has no type here, so it must not be quietly read as
-    // `I64 *p[2]` - that would index with the wrong stride and answer a wrong number.
-    assert!(!refusals("I64 Main()\n{\n  I64 t[2];\n  I64 (*p)[2];\n  p=&t;\n  return 0;\n}\n").is_empty());
+    // A pointer to an array used to be one of these gaps - a plain `I64 *p[2]`
+    // reading of it would index with the wrong stride - and is now a pointer whose
+    // pointee is a row. The test stays so a regression puts it back under this name.
+    assert!(refusals("I64 Main()\n{\n  I64 t[2];\n  I64 (*p)[2];\n  p=&t;\n  return (*p)[1];\n}\n").is_empty());
     // An anonymous struct inside a union.
     assert!(!refusals("union U { I64 w; struct { I64 lo,hi; } s; };\nI64 Main()\n{\n  return 0;\n}\n").is_empty());
     // A parameter of more than one dimension used to be refused by name; it now
