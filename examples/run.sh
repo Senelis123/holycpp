@@ -116,6 +116,8 @@ check bytecopy 32
 # class passed and returned by value, and an array of classes indexed correctly.
 check bigclass 109
 check classidx 164
+# Two dimensions: a grid of words and a grid of classes, indexed twice.
+check grid 138
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
