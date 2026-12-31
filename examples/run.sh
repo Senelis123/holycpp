@@ -118,6 +118,9 @@ check bigclass 109
 check classidx 164
 # Two dimensions: a grid of words and a grid of classes, indexed twice.
 check grid 138
+# A global's initialiser is data: a class, an array of words, a string with no
+# length, a float and a partial list. These used to be written as zeros.
+check globdata 170
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
@@ -127,8 +130,6 @@ check ifnbig 6
 # A field of a class a call returned, and a whole class copied through a pointer.
 check bigfield 116
 check derefbig 200
-# Values at file scope: a scalar, a byte array and a two-dimension array.
-check globalinit 203
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
