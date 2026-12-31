@@ -131,7 +131,7 @@ impl Sema {
         });
     }
 
-    pub fn check(mut self, program: &Program) -> (Stats, Vec<SemaError>) {
+    pub fn check(self, program: &Program) -> (Stats, Vec<SemaError>) {
         self.check_with(program, &[])
     }
 
