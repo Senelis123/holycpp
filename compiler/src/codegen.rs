@@ -1391,16 +1391,25 @@ impl Codegen {
                 self.expr(e);
             }
             Stmt::Decl(d) => {
-                let size = self.size_of_ty(&d.ty);
+                // `U8 s[]="hi there";` is as long as its text. The unsized array got
+                // one word of frame and the terminator went past it - to `[rbp0]`,
+                // which the assembler read as a symbol the linker could not find.
+                let mut ty = d.ty.clone();
+                if ty.pointers == 0 && matches!(ty.array, None | Some(0)) {
+                    if let Some(Expr::Str(text)) = &d.init {
+                        ty.array = Some(text.as_bytes().len() + 1);
+                    }
+                }
+                let size = self.size_of_ty(&ty);
                 let off = self.slot_sized(&d.name, size);
-                self.types.insert(d.name.clone(), d.ty.clone());
+                self.types.insert(d.name.clone(), ty.clone());
                 let mut initialised = false;
                 // `I64 a[3]=1,2,3;` initialises three elements. Read as one comma
                 // expression it stored only the last value, in the first element, and
                 // the other two stayed zero.
-                if let (Some(init), Some(_)) = (&d.init, d.ty.array) {
+                if let (Some(init), Some(_)) = (&d.init, ty.array) {
                     if let Expr::Comma(list) = init {
-                        let mut element = d.ty.clone();
+                        let mut element = ty.clone();
                         element.array = None;
                         let width = self.size_of_ty(&element).max(1) as i32;
                         for (i, item) in list.iter().enumerate() {
@@ -1427,9 +1436,9 @@ impl Codegen {
                     // text: `U8 s[4]="abc";` used to store the pointer and leave the
                     // array uninitialised, so `s[2]` read a byte of the pointer.
                     let bytes = matches!(init, Expr::Init(_))
-                        || (matches!(init, Expr::Str(_)) && d.ty.array.is_some());
+                        || (matches!(init, Expr::Str(_)) && ty.array.is_some());
                     if bytes {
-                        match self.global_data(&d.ty, init) {
+                        match self.global_data(&ty, init) {
                             Ok((_, writes)) => {
                                 for (at, value, width) in writes {
                                     let at = off + at as i32;
@@ -1490,7 +1499,7 @@ impl Codegen {
                 }
                 if !initialised {
                     if let Some(init) = &d.init {
-                        if let Some(class_size) = self.memory_class(&d.ty) {
+                        if let Some(class_size) = self.memory_class(&ty) {
                             if self
                                 .expr_type(init)
                                 .and_then(|t| self.memory_class(&t))
@@ -1514,13 +1523,22 @@ impl Codegen {
                 if !initialised {
                     if let Some(init) = &d.init {
                         self.expr(init);
-                        let from = self.value_is_float(init);
-                        let to = Some(
-                            d.ty.pointers == 0
-                                && (d.ty.base == "F64" || d.ty.base == "F32"),
-                        );
-                        self.convert_value(from, to);
-                        let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                        // A class of nine to sixteen bytes comes back in rax:rdx, and
+                        // this path stored only rax: `S t=Make(40)` left the second
+                        // half of `t` at zero, so `t.v[1]` read 0 where 2 was right.
+                        if self.param_words(&ty) == 2 && self.value_is_float(init) != Some(true)
+                        {
+                            let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                            let _ = writeln!(self.out, "  mov [rbp{}], rdx", off + 8);
+                        } else {
+                            let from = self.value_is_float(init);
+                            let to = Some(
+                                d.ty.pointers == 0
+                                    && (d.ty.base == "F64" || d.ty.base == "F32"),
+                            );
+                            self.convert_value(from, to);
+                            let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                        }
                     } else {
                         let _ = writeln!(self.out, "  mov qword ptr [rbp{}], 0", off);
                     }
