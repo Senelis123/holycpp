@@ -818,3 +818,13 @@ fn a_local_class_can_start_from_braces() {
     assert!(a.contains("], 40"), "{}", a);
     assert!(a.contains("], 2"), "{}", a);
 }
+
+#[test]
+fn an_array_parameter_is_a_pointer() {
+    // `I64 Sum(I64 a[3])` could not be parsed at all before; the parameter is a
+    // pointer to the element, and the dimensions are dropped.
+    let a = asm("I64 Sum(I64 a[3])\n{\n  return a[0];\n}\n");
+    assert!(a.contains("Sum:"), "{}", a);
+    let b = asm("I64 Fill(U8 s[])\n{\n  return s[0];\n}\n");
+    assert!(b.contains("Fill:"), "{}", b);
+}
