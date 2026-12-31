@@ -40,6 +40,14 @@ pub fn is_constant_body(
     }) {
         return true;
     }
+    // `#define FAT32_ENTRIES_BITS Bsf(FAT32_ENTRIES_PER_BLK)` is a call, but not to
+    // anything that runs: the bit scans are folded by the compiler itself, so a body
+    // made of one of them and a constant argument has a value, not an effect.
+    if let Some(kept) = intrinsic_call(body, shared, classes) {
+        if kept {
+            return true;
+        }
+    }
     let parenthesised = body.first().map(|t| t.kind) == Some(token::Kind::LParen)
         && body.last().map(|t| t.kind) == Some(token::Kind::RParen);
     if !parenthesised {
@@ -78,6 +86,46 @@ pub fn is_constant_body(
                     | "."
             )
     })
+}
+
+/// Whether the body is one call to an intrinsic the compiler folds, with a constant
+/// argument. `Some(true)` means yes, `Some(false)` means it is a call to an intrinsic
+/// but something inside it is not a constant, and `None` means it is not one of these
+/// calls at all.
+fn intrinsic_call(
+    body: &[token::Token],
+    shared: &std::collections::HashMap<String, Vec<token::Token>>,
+    classes: &std::collections::HashSet<String>,
+) -> Option<bool> {
+    let name = body.first()?;
+    if name.kind != token::Kind::Ident || !is_folded_intrinsic(&name.text) {
+        return None;
+    }
+    if body.get(1).map(|t| t.kind) != Some(token::Kind::LParen) {
+        return None;
+    }
+    if body.last().map(|t| t.kind) != Some(token::Kind::RParen) {
+        return None;
+    }
+    let inner = &body[2..body.len() - 1];
+    Some(inner.iter().all(|t| {
+        is_literal_token(t)
+            || shared.contains_key(&t.text)
+            || classes.contains(&t.text)
+            || t.kind == token::Kind::KwSizeof
+            || t.text == "sizeof"
+            || is_builtin_type_token(t)
+            || matches!(
+                t.text.as_str(),
+                "(" | ")" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
+                    | "." | "->"
+            )
+    }))
+}
+
+/// The calls the compiler evaluates itself instead of emitting a call for.
+fn is_folded_intrinsic(name: &str) -> bool {
+    matches!(name, "Bsf" | "Bsr")
 }
 
 /// Whether a token is text, or a constant whose body is only text.
