@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all fifty-two examples. Four of them
+`examples/run.sh` builds, links, runs and checks all fifty-three examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -87,6 +87,13 @@ copying that pointer's bytes out as if they were the class would be a silent wro
 so the backend says "this function returns a class of 1536 bytes, but the value is a
 CDirEntry" and stops. Three files are refused for that, which is why the compiled count
 below is 391 and not 394.
+
+`examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
+of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
+`Panel *panels[Y][X]` indexed twice read as the class instead of a pointer to it. A type now
+carries a dimension list, and a global's size multiplies every dimension once - a doubled
+count made `I16 elevations[1024][1024]` a two-terabyte global, which is how the mistake was
+caught: the assembler ran out of room for it.
 
 `examples/classidx.HC` is the other half of the same work. An index into an array of
 classes steps one class, and the backend was stepping one word: `Big g[3]; g[1]` landed
@@ -168,14 +175,14 @@ app and a soldier in another, and `MySpring` is defined in six files. On the ful
 that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
 1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
 the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
-2,897 constructs; every one of those numbers is printed by the tool rather than claimed
+2,895 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-391 compiled to assembly with no refusal at all. The gap between 507 and 391 is where the
+392 compiled to assembly with no refusal at all. The gap between 507 and 392 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
@@ -187,7 +194,7 @@ accepts that and hands over the address of a temporary, which is not the bit ind
 meant, so this compiler refuses it and says "the address of a constant is not an address"
 rather than reproducing the slip.
 
-Every one of those 391 files also assembles: `examples/assemble.sh` writes each file's
+Every one of those 392 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 That check found twelve files whose output gcc refused. `dx` is an ordinary global in
 `Demo/Graphics/Bounce.HC` and a register name at the same time, so `lea rax, [rip+dx]`
