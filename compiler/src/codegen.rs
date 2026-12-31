@@ -1639,6 +1639,25 @@ impl Codegen {
                         }
                     } else {
                         self.expr(v);
+                        // A narrow return type cuts the value to its own width:
+                        // `U8 F() {return -1;}` left -1 in rax, so the caller compared
+                        // -1 against 255 and answered no.
+                        if let Some(ty) = ret.as_ref().filter(|t| t.pointers == 0) {
+                            let size = self.size_of_ty(ty);
+                            let unsigned = matches!(
+                                ty.base.as_str(),
+                                "U8" | "U16" | "U32" | "Bool"
+                            );
+                            match (size, unsigned) {
+                                (1, true) => self.out.push_str("  movzx eax, al\n"),
+                                (1, false) => self.out.push_str("  movsx rax, al\n"),
+                                (2, true) => self.out.push_str("  movzx eax, ax\n"),
+                                (2, false) => self.out.push_str("  movsx rax, ax\n"),
+                                (4, true) => self.out.push_str("  mov eax, eax\n"),
+                                (4, false) => self.out.push_str("  movsxd rax, eax\n"),
+                                _ => {}
+                            }
+                        }
                     }
                 } else {
                     self.out.push_str("  mov rax, 0\n");
@@ -1891,6 +1910,8 @@ impl Codegen {
         self.out.push_str("  mov rcx, rax\n");
         if size == 1 {
             self.out.push_str("  movzx rax, byte ptr [rcx]\n");
+        } else if size == 2 {
+            self.out.push_str("  movzx rax, word ptr [rcx]\n");
         } else if size == 4 {
             self.out.push_str("  movsxd rax, dword ptr [rcx]\n");
         } else {
@@ -1899,6 +1920,8 @@ impl Codegen {
         let _ = writeln!(self.out, "  add rax, {}", delta);
         if size == 1 {
             self.out.push_str("  mov byte ptr [rcx], al\n");
+        } else if size == 2 {
+            self.out.push_str("  mov word ptr [rcx], ax\n");
         } else if size == 4 {
             self.out.push_str("  mov dword ptr [rcx], eax\n");
         } else {
@@ -1991,11 +2014,19 @@ impl Codegen {
                 // switch on it matched no case at all.
                 let unsigned = self
                     .expr_type(expr)
-                    .map(|t| t.base == "U32")
+                    .map(|t| {
+                        matches!(t.base.as_str(), "U8" | "U16" | "U32" | "U64" | "Bool")
+                    })
                     .unwrap_or(false);
                 if self.lvalue_addr(expr) {
                     if size == 1 {
                         self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                    } else if size == 2 {
+                        if unsigned {
+                            self.out.push_str("  movzx rax, word ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsx rax, word ptr [rax]\n");
+                        }
                     } else if size == 4 {
                         if unsigned {
                             self.out.push_str("  mov eax, dword ptr [rax]\n");
@@ -2085,11 +2116,19 @@ impl Codegen {
                 // switch on it matched no case at all.
                 let unsigned = self
                     .expr_type(expr)
-                    .map(|t| t.base == "U32")
+                    .map(|t| {
+                        matches!(t.base.as_str(), "U8" | "U16" | "U32" | "U64" | "Bool")
+                    })
                     .unwrap_or(false);
                 if self.lvalue_addr(expr) {
                     if size == 1 {
                         self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                    } else if size == 2 {
+                        if unsigned {
+                            self.out.push_str("  movzx rax, word ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsx rax, word ptr [rax]\n");
+                        }
                     } else if size == 4 {
                         if unsigned {
                             self.out.push_str("  mov eax, dword ptr [rax]\n");
@@ -2173,6 +2212,22 @@ impl Codegen {
                     // with the right shape.
                     if ty.array.is_some() {
                         let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
+                    } else if size_of(&ty) == 1 {
+                        // A byte global is read as a byte: a word load picked up the
+                        // neighbouring data and made `U8 g=-1; g==255` false.
+                        if matches!(ty.base.as_str(), "U8" | "Bool") {
+                            let _ = writeln!(self.out, "  movzx eax, byte ptr [rip+{}]", symbol(name));
+                        } else {
+                            let _ = writeln!(self.out, "  movsx rax, byte ptr [rip+{}]", symbol(name));
+                        }
+                    } else if size_of(&ty) == 2 {
+                        // Two bytes, extended by the type: a signed `I16` global read
+                        // as a word came back positive, so `G<0` was false.
+                        if matches!(ty.base.as_str(), "U16" | "Bool") {
+                            let _ = writeln!(self.out, "  movzx eax, word ptr [rip+{}]", symbol(name));
+                        } else {
+                            let _ = writeln!(self.out, "  movsx rax, word ptr [rip+{}]", symbol(name));
+                        }
                     } else if size_of(&ty) == 4 {
                         // `U32 g=4000000000;` read with a sign extension became
                         // negative, so a comparison against a large constant was
@@ -2230,10 +2285,18 @@ impl Codegen {
                     .max(1);
                 let unsigned = self
                     .expr_type(inner)
-                    .map(|t| t.base == "U32")
+                    .map(|t| {
+                        matches!(t.base.as_str(), "U8" | "U16" | "U32" | "U64" | "Bool")
+                    })
                     .unwrap_or(false);
                 if size == 1 {
                     self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                } else if size == 2 {
+                    if unsigned {
+                        self.out.push_str("  movzx rax, word ptr [rax]\n");
+                    } else {
+                        self.out.push_str("  movsx rax, word ptr [rax]\n");
+                    }
                 } else if size == 4 {
                     if unsigned {
                         self.out.push_str("  mov eax, dword ptr [rax]\n");
@@ -2693,7 +2756,11 @@ impl Codegen {
                     if size == 1 {
                         self.out.push_str("  movzx rax, byte ptr [rax]\n");
                     } else if size == 2 {
-                        self.out.push_str("  movzx rax, word ptr [rax]\n");
+                        if unsigned {
+                            self.out.push_str("  movzx rax, word ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsx rax, word ptr [rax]\n");
+                        }
                     } else if size == 4 {
                         if unsigned {
                             self.out.push_str("  mov eax, dword ptr [rax]\n");
@@ -2741,6 +2808,8 @@ impl Codegen {
                 self.out.push_str("  pop rcx\n");
                 if size == 1 {
                     self.out.push_str("  mov byte ptr [rcx], al\n");
+                } else if size == 2 {
+                    self.out.push_str("  mov word ptr [rcx], ax\n");
                 } else if size == 4 {
                     self.out.push_str("  mov dword ptr [rcx], eax\n");
                 } else {
