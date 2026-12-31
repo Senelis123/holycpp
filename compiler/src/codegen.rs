@@ -1422,8 +1422,9 @@ impl Codegen {
                 // `I64 a[3]=1,2,3;` initialises three elements. Read as one comma
                 // expression it stored only the last value, in the first element, and
                 // the other two stayed zero.
-                if let (Some(init), Some(_)) = (&d.init, ty.array) {
-                    if let Expr::Comma(list) = init {
+                if let Some(init) = &d.init {
+                    if ty.array.is_some() {
+                        if let Expr::Comma(list) = init {
                         let mut element = ty.clone();
                         element.array = None;
                         let width = self.size_of_ty(&element).max(1) as i32;
@@ -1443,10 +1444,12 @@ impl Codegen {
                             }
                         }
                         initialised = true;
+                        }
                     }
-                    // `P t[2]={1,2,3,4};` and `I64 a[3]={1,2,3};` are the brace form of
-                    // the same thing, and they used to be refused. The values are the
-                    // ones the global emitter folds, stored into the frame slot.
+                    // `P t[2]={1,2,3,4};`, `I64 a[3]={1,2,3};` and a class local started
+                    // from braces are the brace form of the same thing, and they used to
+                    // be refused. The values are the ones the global emitter folds,
+                    // stored into the frame slot.
                     // A string into a `U8` array is bytes, not the address of the
                     // text: `U8 s[4]="abc";` used to store the pointer and leave the
                     // array uninitialised, so `s[2]` read a byte of the pointer.
