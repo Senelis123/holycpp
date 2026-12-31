@@ -355,6 +355,11 @@ the address now, which is what a pointer global means: four files that were refu
 this compile, the compiled count went from 340 to 344, and the project's backend refusals
 fell from 2,963 to 2,953. `examples/strglobal.HC`, gcc-verified at 42.
 
+An array member used as a value was loaded instead of addressed. A struct's `I64 v[3]`
+member handed to a function passed its first eight bytes as if they were an address, so
+`Sum(s.v,3)` read garbage - a segfault here, a plausible number elsewhere. It decays to its
+address now, the way an array name does. `examples/memberarray.HC`, gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
