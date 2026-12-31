@@ -1161,6 +1161,45 @@ impl<'a> Parser<'a> {
                     } else {
                         String::new()
                     };
+                    // `I64 Sum(I64 a[3])` and `U8 Fill(U8 s[])`: an array parameter is
+                    // a pointer, and the parser stopped at the bracket, so a C-style
+                    // prototype could not be written at all. The dimensions are read
+                    // and dropped; the parameter is a pointer to the element.
+                    let mut ty = ty;
+                    let mut dimensions = 0;
+                    while self.at(Kind::LBracket) {
+                        dimensions += 1;
+                        let mut depth = 0;
+                        while !self.at(Kind::Eof) {
+                            match self.peek() {
+                                Kind::LBracket => {
+                                    depth += 1;
+                                    self.bump();
+                                }
+                                Kind::RBracket => {
+                                    depth -= 1;
+                                    self.bump();
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                }
+                                _ => {
+                                    self.bump();
+                                }
+                            }
+                        }
+                        ty.pointers = ty.pointers.max(1);
+                        ty.array = None;
+                    }
+                    // A two-dimensional parameter is a pointer to an array, and this
+                    // compiler has no type for that yet. Saying so is the honest
+                    // answer: a plain pointer would index with the wrong stride and
+                    // read the wrong element without a word of warning.
+                    if dimensions > 1 {
+                        self.error(
+                            "an array parameter of more than one dimension is not supported yet",
+                        );
+                    }
                     let default = if self.eat(Kind::Assign) {
                         self.parse_assign()
                     } else {
