@@ -201,7 +201,18 @@ impl Codegen {
     /// frame pointer.
     fn size_of_ty(&self, ty: &Type) -> i64 {
         if ty.pointers > 0 {
-            return size_of(ty);
+            // An array of pointers is one pointer per element: returning a single
+            // pointer's eight bytes for `P *arr[2]` gave the local one slot, so it
+            // overlapped the variable before it and `arr[1]` wrote over that
+            // variable's first field - a silent wrong answer, not a crash.
+            let mut total = 8;
+            if let Some(n) = ty.array {
+                total *= n.max(1) as i64;
+                for d in &ty.more {
+                    total *= (*d).max(1) as i64;
+                }
+            }
+            return total;
         }
         // The element size comes from the type without its dimensions: `size_of`
         // multiplies the dimensions in itself, and doing that twice made
