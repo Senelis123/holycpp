@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 141 tests.
+x86-64 backend, with 183 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -104,7 +104,7 @@ own `Adam/Opt/Utils/Merge.HC` declares `CDirEntry MGFind(...)` and returns a poi
 copying that pointer's bytes out as if they were the class would be a silent wrong answer,
 so the backend says "this function returns a class of 1536 bytes, but the value is a
 CDirEntry" and stops. Three files are refused for that, which is one of the reasons
-the compiled count below is 344 rather than 394.
+the compiled count below is 345 rather than 394.
 
 `examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
 of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
@@ -175,11 +175,11 @@ it shows is duplicate class names: fourteen class names are defined in more than
 (`Unit` is a checkers piece in one app and a soldier in another), and one program can only
 hold one of each. The semantic errors that follow from that are artifacts of the merge,
 not of any single file. That is measured, not assumed: `HOLYC_DEBUG_SEMA` prints every
-error, and of the 1,946 that `project` reports, 1,731 are a field of one of those fourteen
+error, and of the 1,946 that `project` reported when that was measured, 1,731 are a field of one of those fourteen
 names read from the wrong class, 119 are the same collision one level down - the base is a
 built-in type, so a name that is an `I32` in one file is a class instance in another - 47
 are the same again on other class names, and 49 are a function defined twice with different
-signatures. All 507 files type-check on their own, so none of the 1,946 is an error in a
+signatures. All 507 files type-check on their own, so none of them is an error in a
 single file: they are the price of the merge, which is why `holycpp files` is the number to
 trust for "how much of this corpus compiles". A constant defined anywhere in
 the tree is visible everywhere, the way `#define RT_I64 10` in a kernel header reaches a
@@ -191,9 +191,10 @@ dot, where it names a field rather than a macro. A file also sees the classes wr
 several programs define the same class name differently: `Unit` is a checkers piece in one
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
 that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
-1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
+1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about fourteen
+seconds of wall time on this machine and under two seconds of CPU. Every one of
 the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
-2,963 constructs; every one of those numbers is printed by the tool rather than claimed
+2,950 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
