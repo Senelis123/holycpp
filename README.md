@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all ninety-seven examples. Four of them
+`examples/run.sh` builds, links, runs and checks all ninety-eight examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -470,6 +470,14 @@ enums: only a bare literal was read as a length, so `I64 a[2*3]` was one slot - 
 bytes of stack - and the program wrote five elements past it. `I64 a[B*20]` was one slot
 too. Both are folded in the parser now (`2*3` is 48 bytes, `B*20` is 6560), a bound the
 parser still cannot work out keeps meaning one element, and gcc agrees on every case.
+
+A literal too large for the signed range was read as zero, silently: `parse_int` asked
+`i64::from_str_radix`, which fails on `0xFFFFFFFFFFFFFFFF`, and the caller's `unwrap_or(0)`
+turned the failure into a zero. `U64 v=0xFFFFFFFFFFFFFFFF; v=v+2;` answered 2 where the
+unsigned wrap gives 1, and a global initialised with that constant held 0. The literal is
+now read as a `u64` and wrapped to the signed range, which is what C does: `v+2` is 1,
+`0x8000000000000000 + 0x8000000000000000` is 0, and `9223372036854775807+1` is that same
+bit pattern. `examples/u64wrap.HC`, gcc-verified at 42.
 
 The gaps above are held by a test, not only by this paragraph:
 `the_known_gaps_are_refused_and_not_answered_wrong` compiles an anonymous struct in a
