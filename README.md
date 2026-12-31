@@ -324,6 +324,19 @@ as it stood, so `p+=2` on an `I64 *` landed inside the first element and read a 
 the third value was; the step is scaled by the element now, `examples/ptrstep.HC`,
 gcc-verified at 42.
 
+An unsigned value went through a signed divide, a signed right shift and a signed
+compare. `U64 u=0; u--; u/3` came out 0, because -1/3 is 0, where the true quotient is
+6148914691236517205; `(U64)-1>0` was false; and `u>>63` gave -1 instead of 1. Division now
+zeroes rdx and uses `div` for an unsigned pair, the right shift uses `shr`, and the
+comparison uses the unsigned set (`seta`, `setb` and their kin), each decided by the
+operand types the way C decides them - `U64` against a signed side wins, a narrow unsigned
+next to an `I64` widens to signed. `examples/udiv.HC`, gcc-verified at 42.
+
+`q-p` on two pointers is a count of elements, and it kept the pointer type, so a constant
+added to that count was scaled by the element size a second time: `(p-q)+2` was 19 where 5
+was right, and `(p-q)*10+2` was 46 where 32 was right. The difference now has the integer
+type it is. `examples/ptrdiffscale.HC`, gcc-verified at 32.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
