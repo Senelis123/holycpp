@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all fifty-nine examples. Four of them
+`examples/run.sh` builds, links, runs and checks all sixty examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -92,6 +92,12 @@ one function (`bigswap.HC`, 56), nested inside another class (`bignest.HC`, 200)
 seventh argument past the six registers (`bigseven.HC`, 36), and through a function pointer
 (`ifnbig.HC`, 6 - that one answered 9 for 6 before, because an indirect call still handed
 over a single word for it).
+
+`examples/globalinit.HC` is a different kind of silent wrong answer, found by the same
+probing. Values at file scope were dropped: `I64 g[4]=1,2,3,4;` fell through to `.zero`, so
+a global array of constants read back as zeros. Each literal is now written out at its own
+width, a `U8` array takes bytes, and a two-dimension array takes a flat list in row-major
+order.
 
 Two more shapes of it are in the suite: a field of a class a call returned
 (`bigfield.HC`, 116 - `Make(2).a` has no variable to address, so the base is evaluated
