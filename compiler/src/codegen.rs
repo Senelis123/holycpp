@@ -1840,11 +1840,22 @@ impl Codegen {
                     }
                 }
                 let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
+                // A four-byte load is signed or unsigned by its own type: reading
+                // `U32 v=4000000000` with a sign extension gave -294967296, and a
+                // switch on it matched no case at all.
+                let unsigned = self
+                    .expr_type(expr)
+                    .map(|t| t.base == "U32")
+                    .unwrap_or(false);
                 if self.lvalue_addr(expr) {
                     if size == 1 {
                         self.out.push_str("  movzx rax, byte ptr [rax]\n");
                     } else if size == 4 {
-                        self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                        if unsigned {
+                            self.out.push_str("  mov eax, dword ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                        }
                     } else {
                         self.out.push_str("  mov rax, [rax]\n");
                     }
@@ -1923,11 +1934,22 @@ impl Codegen {
             },
             Expr::Index { .. } => {
                 let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
+                // A four-byte load is signed or unsigned by its own type: reading
+                // `U32 v=4000000000` with a sign extension gave -294967296, and a
+                // switch on it matched no case at all.
+                let unsigned = self
+                    .expr_type(expr)
+                    .map(|t| t.base == "U32")
+                    .unwrap_or(false);
                 if self.lvalue_addr(expr) {
                     if size == 1 {
                         self.out.push_str("  movzx rax, byte ptr [rax]\n");
                     } else if size == 4 {
-                        self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                        if unsigned {
+                            self.out.push_str("  mov eax, dword ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                        }
                     } else {
                         self.out.push_str("  mov rax, [rax]\n");
                     }
@@ -1970,7 +1992,14 @@ impl Codegen {
                     if ty.array.is_some() {
                         let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                     } else if size_of(&ty) == 4 {
-                        let _ = writeln!(self.out, "  movsxd rax, dword ptr [rip+{}]", symbol(name));
+                        // `U32 g=4000000000;` read with a sign extension became
+                        // negative, so a comparison against a large constant was
+                        // false: the type decides the extension, not the width.
+                        if ty.base == "U32" {
+                            let _ = writeln!(self.out, "  mov eax, dword ptr [rip+{}]", symbol(name));
+                        } else {
+                            let _ = writeln!(self.out, "  movsxd rax, dword ptr [rip+{}]", symbol(name));
+                        }
                     } else {
                         let _ = writeln!(self.out, "  mov rax, [rip+{}]", symbol(name));
                     }
@@ -2017,10 +2046,18 @@ impl Codegen {
                     })
                     .unwrap_or(8)
                     .max(1);
+                let unsigned = self
+                    .expr_type(inner)
+                    .map(|t| t.base == "U32")
+                    .unwrap_or(false);
                 if size == 1 {
                     self.out.push_str("  movzx rax, byte ptr [rax]\n");
                 } else if size == 4 {
-                    self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                    if unsigned {
+                        self.out.push_str("  mov eax, dword ptr [rax]\n");
+                    } else {
+                        self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                    }
                 } else {
                     self.out.push_str("  mov rax, [rax]\n");
                 }
