@@ -341,6 +341,11 @@ impl Sema {
                 }
                 self.expr(e);
             }
+            Stmt::CaseAuto => {
+                if self.switches == 0 {
+                    self.error(Span::default(), "case outside a switch");
+                }
+            }
             Stmt::CaseRange(low, high) => {
                 if self.switches == 0 {
                     self.error(span_of_expr(low), "case outside a switch");
