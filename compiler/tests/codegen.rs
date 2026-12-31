@@ -876,6 +876,9 @@ fn the_known_gaps_are_refused_and_not_answered_wrong() {
     // decays to a pointer whose pointee is a row. The test stays so a regression
     // puts it back under the same name.
     assert!(refusals("I64 F(I64 m[2][3])\n{\n  return m[1][2];\n}\n").is_empty());
+    // A typedef name is a type: `sizeof(MyInt)` and a field of a typedef'd class
+    // used to be refused by the backend.
+    assert!(refusals("typedef I64 MyInt;\nclass P { I64 x; };\ntypedef P P2;\nI64 Main()\n{\n  P2 v;\n  v.x=1;\n  return sizeof(MyInt)+sizeof(P2)+v.x;\n}\n").is_empty());
     // An enum constant used to be one of these gaps; it is now a number. The test
     // stays here so a regression puts it back under the same name.
     assert!(refusals("enum {A=40,B=2};\nI64 Main()\n{\n  return A+B;\n}\n").is_empty());
