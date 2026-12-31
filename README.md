@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all seventy-one examples. Four of them
+`examples/run.sh` builds, links, runs and checks all seventy-two examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -276,6 +276,11 @@ alone rather than converted twice. `examples/floatmix.HC`, gcc-verified at 36.
 is a gap rather than a wrong answer but a gap in a language feature the plan keeps. It
 is now a branch that leaves one of the two values in rax, nested and in an initialiser
 as well as in a return: `examples/ternary.HC`, gcc-verified at 42.
+
+A name gas reads as one of its own words is emitted with an `hc_` prefix, at the
+definition and at every use: a function called `Eq` produced `invalid use of operator
+"Eq"` and the file never assembled, which is the same failure `dx` had as a register
+name. `examples/keyword.HC`, gcc-verified at 42.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
