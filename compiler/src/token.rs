@@ -272,6 +272,15 @@ pub fn bare_instruction(name: &str) -> Option<&'static str> {
         "SFENCE" => "sfence",
         "UD2" => "ud2",
         "IRET" | "IRETD" => "iretq",
+        // `Kernel/MultiProc.HC` writes `WBINVD` alone on a line, with a comment after
+        // it and no semicolon, and then a `*(...)` statement on the next line. Without
+        // this the name was read as a value and the `*` of the next statement as
+        // multiplication, which refused the file.
+        "WBINVD" => "wbinvd",
+        "INVD" => "invd",
+        "SWAPGS" => "swapgs",
+        "RDTSCP" => "rdtscp",
+        "CLTS" => "clts",
         _ => return None,
     })
 }
