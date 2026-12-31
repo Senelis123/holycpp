@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all ninety-eight examples. Four of them
+`examples/run.sh` builds, links, runs and checks all ninety-nine examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -470,6 +470,14 @@ enums: only a bare literal was read as a length, so `I64 a[2*3]` was one slot - 
 bytes of stack - and the program wrote five elements past it. `I64 a[B*20]` was one slot
 too. Both are folded in the parser now (`2*3` is 48 bytes, `B*20` is 6560), a bound the
 parser still cannot work out keeps meaning one element, and gcc agrees on every case.
+
+A typedef name is a type, and the backend did not know that: `sizeof(MyInt)` was refused
+with "sizeof of this expression needs a type the backend cannot resolve yet", and a variable
+of a typedef'd class had no fields at all - `typedef P P2; P2 v; v.x` answered "P2 has no
+field x". The typedefs of a program are recorded now, a chain of them is followed, a
+typedef that adds pointers or dimensions keeps them (`typedef U8 *Str;` makes `Str *p` a
+`U8 **`), and the size, the field lookup and the class table all resolve through the name.
+`examples/typedefs.HC`, gcc-verified at 42.
 
 A literal too large for the signed range was read as zero, silently: `parse_int` asked
 `i64::from_str_radix`, which fails on `0xFFFFFFFFFFFFFFFF`, and the caller's `unwrap_or(0)`
