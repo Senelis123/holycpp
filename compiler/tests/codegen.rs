@@ -557,3 +557,21 @@ fn an_array_initialiser_fills_every_element() {
         assert!(a.contains(value), "{} missing from:\n{}", value, a);
     }
 }
+
+#[test]
+fn a_global_initialiser_is_data_and_not_zeros() {
+    let a = asm("class P { I64 x,y; };\nP g[3]={1,2,3,4,5,6};\nI64 main(){ return g[0].x; }\n");
+    for v in ["1", "2", "3", "4", "5", "6"] {
+        assert!(a.contains(&format!("  .quad {}\n", v)), "{}", a);
+    }
+    assert!(!a.contains(".zero 48"), "{}", a);
+}
+
+#[test]
+fn a_global_initialiser_the_backend_cannot_write_is_refused() {
+    let (_, errors) = compile(&program("I64 n=5;\nI64 m=n;\nI64 main(){ return m; }\n"));
+    assert!(
+        !errors.is_empty(),
+        "a value that is not a constant has to be refused, not written as zero"
+    );
+}
