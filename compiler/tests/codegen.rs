@@ -609,3 +609,10 @@ fn a_local_brace_initialiser_is_stored() {
     assert!(a.contains("mov qword ptr [rbp-24], 1"), "{}", a);
     assert!(a.contains("mov qword ptr [rbp-8], 3"), "{}", a);
 }
+
+#[test]
+fn sizeof_a_pointer_is_eight_bytes() {
+    let a = asm("class P{I64 x,y;};\nI64 main(){ P a; P *p=&a; return sizeof(p); }\n");
+    assert!(a.contains("mov rax, 8"), "{}", a);
+    assert!(!a.contains("mov rax, 16"), "{}", a);
+}
