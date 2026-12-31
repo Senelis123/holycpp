@@ -382,6 +382,14 @@ positive instead of wrapping, and `U32 u=0x1FFFFFFFF;` kept the bit above its 32
 are now read and written at their declared width, with the load's sign extension chosen by
 the type. `examples/widths.HC`, gcc-verified at 42.
 
+A two-byte value was read and written as a whole word wherever it was not a local: a
+`U16` field and a `U16` global both kept the bits above their sixteenth, so `h+=1` on
+65535 stayed 65536 instead of wrapping to zero, and a signed `I16` read back as a large
+positive number. Every width is handled now, with the sign extension chosen by the type.
+A function that promises a narrow value cuts it to that width on the way out as well:
+`U8 Narrow(){return -1;}` used to leave -1 in rax, which the caller compared against 255
+and answered no. `examples/wordwidth.HC`, gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
