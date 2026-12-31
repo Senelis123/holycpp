@@ -515,6 +515,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
                 base: if value.integer { "I64" } else { "F64" }.to_string(),
                 pointers: 0,
                 array: None,
+                more: Vec::new(),
                 span: token::Span::default(),
             },
             init: Some(if value.integer {
@@ -1124,6 +1125,7 @@ fn tree_context(
                     base: if value.integer { "I64" } else { "F64" }.to_string(),
                     pointers: 0,
                     array: None,
+                    more: Vec::new(),
                     span: token::Span::default(),
                 },
                 init: Some(if value.integer {
