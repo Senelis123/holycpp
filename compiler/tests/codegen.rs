@@ -602,3 +602,10 @@ fn an_array_of_pointers_takes_a_slot_per_element() {
     let a = asm("class P{I64 x,y;};\nI64 main(){ P *arr[2]; arr[0]=0; return 0; }\n");
     assert!(a.contains("sub rsp, 16"), "{}", a);
 }
+
+#[test]
+fn a_local_brace_initialiser_is_stored() {
+    let a = asm("I64 main(){ I64 a[3]={1,2,3}; return a[0]; }\n");
+    assert!(a.contains("mov qword ptr [rbp-24], 1"), "{}", a);
+    assert!(a.contains("mov qword ptr [rbp-8], 3"), "{}", a);
+}
