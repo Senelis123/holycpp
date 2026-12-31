@@ -225,8 +225,11 @@ fn sizeof_accepts_a_type_this_file_never_declares() {
 }
 
 #[test]
-fn a_case_with_no_value_is_the_default_arm() {
-    let items = items("U0 F(I64 x)\n{\n  switch [x] { case 1: break; case: break; }\n}\n");
+fn a_case_with_no_value_is_not_the_default_arm() {
+    // This test used to assert the opposite, which was the bug written down: HolyC
+    // makes `case:` one more than the case before it, and `default:` is the only
+    // default arm. `Demo/NullCase.HC` is the file that says so.
+    let items = items("U0 F(I64 x)\n{\n  switch [x] { case 1: break; case: break; default: break; }\n}\n");
     let Item::Function(f) = &items[0] else {
         panic!("expected a function");
     };
@@ -239,7 +242,13 @@ fn a_case_with_no_value_is_the_default_arm() {
     let Stmt::Block(arms) = body.as_ref() else {
         panic!("expected switch arms");
     };
-    assert!(arms.iter().any(|a| matches!(a, Stmt::Default)));
+    assert!(arms.iter().any(|a| matches!(a, Stmt::CaseAuto)));
+    assert_eq!(
+        arms.iter().filter(|a| matches!(a, Stmt::Default)).count(),
+        1,
+        "only `default:` is the default arm: {:?}",
+        arms.len()
+    );
 }
 
 #[test]
