@@ -9,29 +9,6 @@ use std::process::ExitCode;
 
 use holycpp::{ast, codegen, consteval, decode, lexer, parser, preprocess, sema, share, token};
 
-/// Lex a file and fill in the names the compiler knows about the source itself.
-///
-/// `__DIR__` is the directory the file lives in, as a string: TempleOS code uses it
-/// (`Cd(__DIR__)`) to work relative to its own place in the tree. The value comes
-/// from the path this compiler read, so it is the compiler's own view of where the
-/// file is.
-fn lex_source(src: &str, path: &str) -> Result<Vec<token::Token>, lexer::LexError> {
-    let tokens = lexer::lex(src)?;
-    let dir = std::path::Path::new(path)
-        .parent()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut out = Vec::with_capacity(tokens.len());
-    for mut token in tokens {
-        if token.kind == token::Kind::Ident && token.text == "__DIR__" {
-            token.kind = token::Kind::Str;
-            token.text = format!("\"{}\"", dir.replace('\\', "\\\\").replace('"', "\\\""));
-        }
-        out.push(token);
-    }
-    Ok(out)
-}
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -364,7 +341,7 @@ fn lex_file(path: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match lex_source(&src, path) {
+    match preprocess::lex_source(&src, path) {
         Ok(tokens) => {
             for t in &tokens {
                 println!(
@@ -427,7 +404,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
                 continue;
             }
         };
-        let tokens = match lex_source(&src, path) {
+        let tokens = match preprocess::lex_source(&src, path) {
             Ok(t) => t,
             Err(e) => {
                 failed += 1;
@@ -643,7 +620,7 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let tokens = match lex_source(&src, path) {
+    let tokens = match preprocess::lex_source(&src, path) {
         Ok(t) => preprocess::expand_defines_with(&t, &src, &shared),
         Err(e) => {
             eprintln!("{}: {}", path, e);
@@ -680,7 +657,7 @@ fn check_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let tokens = match lex_source(&src, path) {
+    let tokens = match preprocess::lex_source(&src, path) {
         Ok(t) => preprocess::expand_defines(&t, &src),
         Err(e) => {
             eprintln!("{}: {}", path, e);
@@ -724,7 +701,7 @@ fn parse_file(path: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let tokens = match lex_source(&src, path) {
+    let tokens = match preprocess::lex_source(&src, path) {
         Ok(t) => preprocess::expand_defines(&t, &src),
         Err(e) => {
             eprintln!("{}: {}", path, e);
@@ -842,7 +819,7 @@ fn corpus(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
                 continue;
             }
         };
-        match lex_source(&src, path) {
+        match preprocess::lex_source(&src, path) {
             Ok(t) => {
                 ok += 1;
                 tokens += t.len();
@@ -982,7 +959,7 @@ fn tree_context(
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let Ok(tokens) = lex_source(&src, path) else {
+        let Ok(tokens) = preprocess::lex_source(&src, path) else {
             continue;
         };
         let own = preprocess::expand_defines(&tokens, &src);
@@ -1037,7 +1014,7 @@ fn tree_context(
         let Ok(src) = load_expanded(path, search) else {
             continue;
         };
-        let Ok(tokens) = lex_source(&src, path) else {
+        let Ok(tokens) = preprocess::lex_source(&src, path) else {
             continue;
         };
         let tokens = preprocess::expand_defines_with(&tokens, &src, &shared);
@@ -1151,7 +1128,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             continue;
         };
         read += 1;
-        let Ok(tokens) = lex_source(&src, path) else {
+        let Ok(tokens) = preprocess::lex_source(&src, path) else {
             continue;
         };
         let dir = std::path::Path::new(path)
