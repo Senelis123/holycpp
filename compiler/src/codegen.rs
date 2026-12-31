@@ -673,6 +673,87 @@ impl Codegen {
                 return Ok((size.max(1), writes));
             }
         }
+        // `U8 names[2][8]={"one","two"};` is a table of rows, and each string starts a
+        // row: folding a string as a value refused the whole initialiser, so a table of
+        // text could not be written at all.
+        if ty.pointers == 0
+            && ty.array.is_some()
+            && !ty.more.is_empty()
+            && matches!(ty.base.as_str(), "U8" | "I8")
+            && !flat.is_empty()
+            && flat.iter().all(|v| matches!(v, Expr::Str(_)))
+        {
+            let mut row = 1i64;
+            for d in &ty.more {
+                row *= (*d).max(1) as i64;
+            }
+            let mut writes = Vec::new();
+            for (k, value) in flat.iter().enumerate() {
+                let Expr::Str(text) = value else { continue };
+                let bytes = text.as_bytes();
+                if bytes.len() + 1 > row as usize {
+                    return Err("a row of text is longer than the row".to_string());
+                }
+                let base = k as i64 * row;
+                for (i, b) in bytes.iter().enumerate() {
+                    writes.push((base + i as i64, SlotValue::Num(*b as i64), 1u8));
+                }
+                writes.push((base + bytes.len() as i64, SlotValue::Num(0), 1u8));
+            }
+            return Ok((size, writes));
+        }
+        // `class S{U8 n[4];}; S g[2]={{"ab"},{"cd"}};` is the same table one class
+        // wide: each row is a class whose first field is the text.
+        if ty.pointers == 0 && ty.array.is_some() && ty.more.is_empty() {
+            let row = self.size_of_ty(&Type {
+                array: None,
+                ..ty.clone()
+            });
+            let first_text = self.layouts.get(&ty.base).and_then(|fields| {
+                fields.first().and_then(|(_, off, fty)| {
+                    if *off == 0
+                        && fty.pointers == 0
+                        && matches!(fty.base.as_str(), "U8" | "I8")
+                    {
+                        Some(self.size_of_ty(fty))
+                    } else {
+                        None
+                    }
+                })
+            });
+            let strings: Option<Vec<&String>> = flat
+                .iter()
+                .map(|v| match v {
+                    Expr::Str(text) => Some(text),
+                    Expr::Init(items) => match items.as_slice() {
+                        [Expr::Str(text)] => Some(text),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            if let (Some(width), Some(strings)) = (first_text, strings) {
+                if !strings.is_empty() && row > 0 {
+                    let mut writes = Vec::new();
+                    let mut ok = true;
+                    for (k, text) in strings.iter().enumerate() {
+                        let bytes = text.as_bytes();
+                        if bytes.len() + 1 > width as usize {
+                            ok = false;
+                            break;
+                        }
+                        let base = k as i64 * row;
+                        for (i, b) in bytes.iter().enumerate() {
+                            writes.push((base + i as i64, SlotValue::Num(*b as i64), 1u8));
+                        }
+                        writes.push((base + bytes.len() as i64, SlotValue::Num(0), 1u8));
+                    }
+                    if ok {
+                        return Ok((size, writes));
+                    }
+                }
+            }
+        }
         if flat.len() > slots.len() {
             return Err(format!(
                 "{} values for {} slots",
