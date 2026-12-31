@@ -689,3 +689,10 @@ fn an_array_of_function_pointers_declares_and_calls() {
     let a = asm("I64 Add(I64 a,I64 b){ return a+b; }\nI64 main(){ I64 (*t[2])(I64,I64); t[0]=Add; return t[0](1,2); }\n");
     assert!(a.contains("call r11"), "{}", a);
 }
+
+#[test]
+fn a_u32_load_is_zero_extended() {
+    let a = asm("class W{ U32 v; };\nI64 main(){ W w; w.v=1; return w.v; }\n");
+    assert!(a.contains("mov eax, dword ptr [rax]"), "{}", a);
+    assert!(!a.contains("movsxd rax, dword ptr [rax]"), "{}", a);
+}
