@@ -575,3 +575,17 @@ fn a_global_initialiser_the_backend_cannot_write_is_refused() {
         "a value that is not a constant has to be refused, not written as zero"
     );
 }
+
+#[test]
+fn a_global_pointer_is_a_load_and_not_an_address() {
+    let a = asm("I64 g=5;\nI64 *pg=&g;\nI64 main(){ return *pg; }\n");
+    assert!(a.contains(".quad g"), "{}", a);
+    assert!(a.contains("mov rax, [rip+pg]"), "{}", a);
+}
+
+#[test]
+fn an_array_of_pointers_steps_one_pointer() {
+    let a = asm("U8 *names[3]={\"one\",\"two\"};\nI64 main(){ return names[1][0]; }\n");
+    assert!(a.contains(".quad .Lstr0"), "{}", a);
+    assert!(a.contains("mov rcx, 8"), "{}", a);
+}
