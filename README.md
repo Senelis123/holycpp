@@ -375,6 +375,13 @@ element, so `(t+1)->v` was refused with "-> needs a pointer" - the shape a struc
 normally walked with. A pointer sum now has a pointer type. `examples/elementptr.HC`,
 gcc-verified at 42.
 
+A narrow value was stored and loaded as a whole word, so a `U8`, `U16`, `U32` or `I32`
+local kept an older value in the upper bytes of its slot. Three silent wrong answers came
+from that one habit: `U8 b=-1;` compared unequal to 255, `I32 i=2147483647; i=i+1;` looked
+positive instead of wrapping, and `U32 u=0x1FFFFFFFF;` kept the bit above its 32nd. Locals
+are now read and written at their declared width, with the load's sign extension chosen by
+the type. `examples/widths.HC`, gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
