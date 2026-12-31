@@ -655,7 +655,11 @@ impl Codegen {
         let size = self.size_of_ty(&ty);
         // A string is bytes, not a number: `U8 date[512] format "%s";` and
         // `U8 s[]="hi";` both write the text and its terminator.
-        if flat.len() == 1 {
+        // Only an array of bytes holds the text itself. A `U8 *s="..."` global holds
+        // the address of the text: writing the bytes into its eight-byte slot left
+        // the pointer pointing at nothing, and a string longer than eight characters
+        // was refused outright.
+        if flat.len() == 1 && ty.pointers == 0 {
             if let Expr::Str(text) = &flat[0] {
                 let bytes = text.as_bytes();
                 if bytes.len() + 1 > size.max(1) as usize {
@@ -2535,7 +2539,41 @@ impl Codegen {
                         .map(|t| t.pointers == 0 && (t.base == "F64" || t.base == "F32"));
                     self.convert_value(from, to);
                 }
-                if *op != AssignOp::Assign {
+                // A float compound step is float arithmetic. `s+=0.5` added the bits
+                // of 0.5 to the bits of s: the first step worked only because 0.0 is
+                // all zeros, and the second answered 0 where 2.0 was right.
+                let float_step = *op != AssignOp::Assign
+                    && lhs_type
+                        .as_ref()
+                        .map(|t| t.pointers == 0 && (t.base == "F64" || t.base == "F32"))
+                        .unwrap_or(false)
+                    && matches!(
+                        op,
+                        AssignOp::Add
+                            | AssignOp::Sub
+                            | AssignOp::Mul
+                            | AssignOp::Div
+                            | AssignOp::Rem
+                    );
+                if float_step {
+                    if self.value_is_float(rhs) == Some(false) {
+                        self.out
+                            .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n");
+                    }
+                    self.out.push_str(
+                        "  mov rcx, rax\n  mov rax, [rsp]\n  mov rax, [rax]\n  movq xmm0, rax\n  movq xmm1, rcx\n",
+                    );
+                    match op {
+                        AssignOp::Add => self.out.push_str("  addsd xmm0, xmm1\n"),
+                        AssignOp::Sub => self.out.push_str("  subsd xmm0, xmm1\n"),
+                        AssignOp::Mul => self.out.push_str("  mulsd xmm0, xmm1\n"),
+                        AssignOp::Div => self.out.push_str("  divsd xmm0, xmm1\n"),
+                        _ => self.out.push_str(
+                            "  movapd xmm2, xmm0\n  divsd xmm2, xmm1\n  cvttsd2si rax, xmm2\n  cvtsi2sd xmm2, rax\n  mulsd xmm2, xmm1\n  subsd xmm0, xmm2\n",
+                        ),
+                    }
+                    self.out.push_str("  movq rax, xmm0\n");
+                } else if *op != AssignOp::Assign {
                     self.out.push_str("  mov rcx, rax\n  mov rax, [rsp]\n");
                     // `p+=2` on a pointer moves two elements, not two bytes: the
                     // compound path added the number as it stood, so `p+=2` on an
