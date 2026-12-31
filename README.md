@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all sixty-five examples. Four of them
+`examples/run.sh` builds, links, runs and checks all sixty-seven examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -247,6 +247,13 @@ emitter folds into the frame slot, and `examples/localinit.HC` exits 61 built ei
 `sizeof` of a pointer was the size of what it points at, because the class table was
 asked before the pointer was looked at: `sizeof(P)+sizeof(p)` read 32 where gcc reads 24.
 A pointer is eight bytes whatever it points at.
+
+Two more silent wrong answers came out of the same batch. Copying a class of nine to
+sixteen bytes read only the first word and stored the second register unloaded, so `b=a`
+gave a `b` whose first field was right and whose second was whatever the last instruction
+left behind: `examples/classcopy.HC`, gcc-verified at 42. And `U8 s[4]="abc";` stored the
+address of the text instead of the text, leaving the array uninitialised so `s[i]` read a
+byte of the pointer: `examples/strinit.HC`, gcc-verified at 99.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
