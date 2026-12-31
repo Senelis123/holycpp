@@ -1177,6 +1177,22 @@ impl<'a> Parser<'a> {
                             String::new()
                         };
                         self.expect(Kind::RParen, ")");
+                        // `I64 F(I64 (*m)[3])` is a parameter that is a pointer to a
+                        // row, not a function pointer: the brackets after the parens
+                        // say what it points at, and stopping at the `[` refused a
+                        // C-style prototype for a two-dimensional array.
+                        if self.at(Kind::LBracket) {
+                            let mut dims: Vec<usize> = Vec::new();
+                            while self.eat(Kind::LBracket) {
+                                let mut n = 0usize;
+                                if !self.at(Kind::RBracket) {
+                                    n = self.array_bound();
+                                }
+                                self.expect(Kind::RBracket, "]");
+                                dims.push(n);
+                            }
+                            ty.more = dims;
+                        }
                         if self.at(Kind::LParen) {
                             let mut depth = 0;
                             while !self.at(Kind::Eof) {
