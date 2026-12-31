@@ -64,6 +64,12 @@ check regname 15
 check multidecl 12
 check inherit 10
 check sizeofconst 19
+# The C ABI shapes: a class by value, a float argument, a class in the middle of the
+# argument list, and a varargs call through HolyC's print statement.
+check structarg 42
+check floatarg 42
+check mixedargs 42
+check varargs 42
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
