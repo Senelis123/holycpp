@@ -616,3 +616,17 @@ fn sizeof_a_pointer_is_eight_bytes() {
     assert!(a.contains("mov rax, 8"), "{}", a);
     assert!(!a.contains("mov rax, 16"), "{}", a);
 }
+
+#[test]
+fn a_two_word_class_copy_reads_both_words() {
+    let a = asm("class P{I64 x,y;};\nI64 main(){ P a; P b; a.x=1; a.y=2; b=a; return b.x; }\n");
+    assert!(a.contains("mov rdx, [rax+8]"), "{}", a);
+    assert!(a.contains("mov [rcx+8], rdx"), "{}", a);
+}
+
+#[test]
+fn a_string_into_a_byte_array_is_bytes() {
+    let a = asm("I64 main(){ U8 s[4]=\"abc\"; return s[2]; }\n");
+    assert!(a.contains("mov byte ptr [rbp"), "{}", a);
+    assert!(!a.contains("mov [rbp"), "{}", a);
+}
