@@ -112,6 +112,10 @@ check bubblesort 42
 check gotoloop 6
 check nestedcont 26
 check bytecopy 32
+# The C ABI's memory class, and an index that steps a whole class: a twenty-four byte
+# class passed and returned by value, and an array of classes indexed correctly.
+check bigclass 109
+check classidx 164
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
