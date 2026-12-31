@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all seventy-eight examples. Four of them
+`examples/run.sh` builds, links, runs and checks all seventy-nine examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -318,6 +318,11 @@ outright ("a class of 24 bytes cannot be assigned from a single value"). The ind
 call now takes the hidden pointer in rdi the way a direct call does, and the return type
 comes from what the function pointer points at, so `Big (*f)(I64)=Make; t[1]=f(7);` is a
 call like any other: `examples/fnptrret.HC`, gcc-verified at 42.
+
+`p+=2` on a pointer moves two elements, not two bytes. The compound path added the number
+as it stood, so `p+=2` on an `I64 *` landed inside the first element and read a zero where
+the third value was; the step is scaled by the element now, `examples/ptrstep.HC`,
+gcc-verified at 42.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
