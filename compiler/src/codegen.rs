@@ -47,6 +47,10 @@ pub struct Codegen {
     globals: std::collections::HashMap<String, Type>,
     /// Return types of the file's functions, so a call's result has a type.
     returns: std::collections::HashMap<String, Type>,
+    /// Values of the enum constants in this program. `enum {A=40,B=2}` gives `A`
+    /// and `B` no storage and no type of their own: the number is the answer, and
+    /// before this the backend called them unknown names.
+    constants: std::collections::HashMap<String, i64>,
     /// String literals, emitted once each in .rodata.
     strings: Vec<String>,
     /// Where `break` jumps: the end label of the innermost loop or switch.
@@ -102,6 +106,7 @@ impl Codegen {
             types: std::collections::HashMap::new(),
             globals: std::collections::HashMap::new(),
             returns: std::collections::HashMap::new(),
+            constants: std::collections::HashMap::new(),
             strings: Vec::new(),
             breaks: Vec::new(),
             continues: Vec::new(),
@@ -482,7 +487,51 @@ impl Codegen {
                 _ => {}
             }
         }
+        self.collect_constants(prelude);
+        self.collect_constants(program);
         self.emit(program)
+    }
+
+    /// Read the value of every enum constant in a program. A variant with no
+    /// initialiser counts on from the one before it, as in C; an initialiser that
+    /// this compiler cannot fold leaves the name unknown rather than guessing a
+    /// number for it.
+    fn collect_constants(&mut self, program: &Program) {
+        let mut known: std::collections::HashMap<String, crate::consteval::Value> = self
+            .constants
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    crate::consteval::Value {
+                        v: *value as f64,
+                        integer: true,
+                    },
+                )
+            })
+            .collect();
+        for item in &program.items {
+            let Item::Enum(e) = item else { continue };
+            let mut next = 0i64;
+            for variant in &e.variants {
+                let value = match &variant.value {
+                    Some(expr) => match crate::consteval::eval(expr, &known) {
+                        Some(folded) => folded.v as i64,
+                        None => continue,
+                    },
+                    None => next,
+                };
+                next = value + 1;
+                self.constants.insert(variant.name.clone(), value);
+                known.insert(
+                    variant.name.clone(),
+                    crate::consteval::Value {
+                        v: value as f64,
+                        integer: true,
+                    },
+                );
+            }
+        }
     }
 
     /// Lay out every class in a program, parents first. A class that extends
@@ -2348,6 +2397,9 @@ impl Codegen {
                 } else if let Some(segment) = segment_register(name) {
                     // `Fs` is the task the CPU is running, `Gs` its core state.
                     let _ = writeln!(self.out, "  mov rax, qword ptr {}:[0]", segment);
+                } else if let Some(value) = self.constants.get(name).copied() {
+                    // An enum constant is its number: no storage, no load.
+                    let _ = writeln!(self.out, "  mov rax, {}", value);
                 } else if self.functions.iter().any(|f| f == name)
                     || self.returns.contains_key(name)
                     || self.prelude_returns.contains_key(name)
