@@ -165,6 +165,8 @@ check bigswap 56
 check bignest 200
 check bigseven 36
 check ifnbig 6
+# A table of text: rows of bytes, and one class a row.
+check texttable 42
 # A C-style array parameter, with and without a length.
 check arrayparam 42
 # A local class started from braces, in its four shapes.
