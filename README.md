@@ -99,7 +99,7 @@ app and a soldier in another, and `MySpring` is defined in six files. On the ful
 that is 507 files, 1,296,961 tokens, 10,467 top-level items, 6,348 functions, 607 classes,
 1,308 globals, 40,132 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
 the 507 files parses, 1,946 semantic errors are reported, and the backend refuses
-2,931 constructs; every one of those numbers is printed by the tool rather than claimed
+2,902 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
