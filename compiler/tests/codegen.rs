@@ -828,3 +828,10 @@ fn an_array_parameter_is_a_pointer() {
     let b = asm("I64 Fill(U8 s[])\n{\n  return s[0];\n}\n");
     assert!(b.contains("Fill:"), "{}", b);
 }
+
+#[test]
+fn a_table_of_text_starts_each_row() {
+    // Folding a string as a value refused the whole initialiser.
+    let a = asm("U8 Names[2][4]=\"ab\",\"cd\";\nI64 Main()\n{\n  return Names[1][0];\n}\n");
+    assert!(a.contains(".byte 99"), "{}", a);
+}
