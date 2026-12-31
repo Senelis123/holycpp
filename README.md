@@ -443,11 +443,26 @@ body is zero, `#elif` picking one arm of three, a stray `#endif`) plus seven pro
 against gcc, from a conditional with no name defined to nested conditionals and `#elif`
 with `defined`: `ar1`-`ar11` answer 42 on both compilers.
 
+An enum constant is a number, and it used to be a name the backend had never heard of:
+`enum {A=40,B=2}; return A+B;` was refused, so the one shape HolyC uses for a named
+constant without storage did not compile. The parser now keeps each variant's value
+instead of throwing it away, a variant with no initialiser counts on from the one before it
+as in C, and `1<<4` is folded by the same evaluator that reads `#if`; the backend turns the
+name into `mov rax, 40` with no load and no storage. `case RED:` and `I64 a[B*20]` use the
+same numbers, and five probes agree with gcc: `r13`-`r17` all answer 42 or the value gcc
+does.
+
+Folding the bound of an array turned up a silent wrong answer that had nothing to do with
+enums: only a bare literal was read as a length, so `I64 a[2*3]` was one slot - sixteen
+bytes of stack - and the program wrote five elements past it. `I64 a[B*20]` was one slot
+too. Both are folded in the parser now (`2*3` is 48 bytes, `B*20` is 6560), a bound the
+parser still cannot work out keeps meaning one element, and gcc agrees on every case.
+
 The gaps above are held by a test, not only by this paragraph:
 `the_known_gaps_are_refused_and_not_answered_wrong` compiles a pointer to an array, an
-anonymous struct in a union, a two-dimensional array parameter and an enum constant, and
-asserts that each one is refused. A gap that starts answering wrong instead of refusing
-turns the suite red.
+anonymous struct in a union and a two-dimensional array parameter, and asserts that each
+one is refused; it also holds the enum constant that used to be on that list, now
+answered. A gap that starts answering wrong instead of refusing turns the suite red.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
