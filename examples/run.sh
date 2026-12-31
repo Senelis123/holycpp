@@ -132,6 +132,9 @@ check classparam 42
 check ptrarray 42
 # A local initialiser list in braces, over a class array and a word array.
 check localinit 61
+# A class of two words copied whole, and a string into a U8 array as bytes.
+check classcopy 42
+check strinit 99
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
