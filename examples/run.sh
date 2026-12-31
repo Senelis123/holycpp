@@ -145,6 +145,8 @@ check floatmix 36
 check ternary 42
 # A function named `Eq`, which gas reads as its own operator.
 check keyword 42
+# sizeof of an array of classes and of an array of words.
+check sizeofarr 80
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
