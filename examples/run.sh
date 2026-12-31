@@ -102,6 +102,16 @@ check f32 42
 check ftrunc 42
 check arrinit 6
 check strwalk 5
+# The closest thing here to running TempleOS code: a linked-list queue with insert and
+# count, a bubble sort over an array through a pointer, a byte copy loop, a class passed
+# in and returned by value, `goto` back to a label in a loop, and `continue` in a nested
+# loop.
+check passret 21
+check queuesort 7
+check bubblesort 42
+check gotoloop 6
+check nestedcont 26
+check bytecopy 32
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
