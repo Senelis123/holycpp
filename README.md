@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all ninety-six examples. Four of them
+`examples/run.sh` builds, links, runs and checks all ninety-seven examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -472,10 +472,18 @@ too. Both are folded in the parser now (`2*3` is 48 bytes, `B*20` is 6560), a bo
 parser still cannot work out keeps meaning one element, and gcc agrees on every case.
 
 The gaps above are held by a test, not only by this paragraph:
-`the_known_gaps_are_refused_and_not_answered_wrong` compiles a pointer to an array, an
-anonymous struct in a union and a two-dimensional array parameter, and asserts that each
-one is refused; it also holds the enum constant and the two-dimensional parameter that
-used to be on that list, now answered. A gap that starts answering wrong instead of refusing turns the suite red.
+`the_known_gaps_are_refused_and_not_answered_wrong` compiles an anonymous struct in a
+union and asserts that it is refused, and holds the enum constant, the two-dimensional
+parameter and the pointer to an array that used to be on that list, now answered. A gap
+that starts answering wrong instead of refusing turns the suite red.
+
+A pointer to a row of a two-dimensional array was one of those gaps, and it was a parse
+error rather than a refusal: `I64 (*p)[3]` reached the function-pointer declarator, which
+expects a signature after the `)`, so the file stopped at the `[`. The brackets after the
+parens now say what `p` points at, which is the row the type model already carries for
+parameters and for `*(a+1)`: `p=&t[1]` takes the row's address and `(*p)[i]` indexes it.
+`&t` on an array keeps the array's dimensions with the pointer for the same reason.
+`examples/rowptr.HC`, gcc-verified at 42.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
