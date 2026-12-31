@@ -121,6 +121,8 @@ check grid 138
 # A global's initialiser is data: a class, an array of words, a string with no
 # length, a float and a partial list. These used to be written as zeros.
 check globdata 170
+# Values at file scope: a scalar, a byte array and a two-dimension array.
+check globalinit 203
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
