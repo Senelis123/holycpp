@@ -244,6 +244,10 @@ A local initialiser list in braces was refused outright, while the brace-less fo
 worked: `I64 a[3]={1,2,3};` and `P t[2]={1,2,3,4};` now store the values the global
 emitter folds into the frame slot, and `examples/localinit.HC` exits 61 built either way.
 
+`sizeof` of a pointer was the size of what it points at, because the class table was
+asked before the pointer was looked at: `sizeof(P)+sizeof(p)` read 32 where gcc reads 24.
+A pointer is eight bytes whatever it points at.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
