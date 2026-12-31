@@ -104,7 +104,7 @@ own `Adam/Opt/Utils/Merge.HC` declares `CDirEntry MGFind(...)` and returns a poi
 copying that pointer's bytes out as if they were the class would be a silent wrong answer,
 so the backend says "this function returns a class of 1536 bytes, but the value is a
 CDirEntry" and stops. Three files are refused for that, which is one of the reasons
-the compiled count below is 340 rather than 394.
+the compiled count below is 344 rather than 394.
 
 `examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
 of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
@@ -200,7 +200,7 @@ here.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-340 compiled to assembly with no refusal at all. The gap between 507 and 340 is where the
+344 compiled to assembly with no refusal at all. The gap between 507 and 344 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
@@ -219,9 +219,9 @@ fifty-two files had globals the backend was zeroing. A pointer slot now takes an
 as well as a number - a string literal, `&global`, or a function's name - so
 `U8 *names[]={"one","two"}` and `I64 (*fn)(I64)=Twice` are data the assembler resolves,
 and `examples/globptr.HC` exits 237 built either way. What is still refused in that class
-is `$IB` sprite data, which needs DolDoc to run at compile time. The compiled count stays
-340 because those files refuse other constructs too; the project's backend refusals fell
-from 2,966 to 2,963.
+is `$IB` sprite data, which needs DolDoc to run at compile time. The compiled count stayed at
+340 then, because those files refuse other constructs too; the project's backend refusals
+fell from 2,966 to 2,963.
 
 Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
 as a value was taken as its own address, so `*pg` returned the pointer instead of what it
@@ -342,6 +342,19 @@ one already decides the answer, and evaluating it ran whatever side effect it ca
 `0 && (n=5)` left `n` at 5, and `1 || (m=5)` did the same. Both are branches now, with the
 right side behind a jump, `examples/shortcircuit.HC`, gcc-verified at 42.
 
+A compound step on a float was integer arithmetic. `s+=0.5` added the bits of 0.5 to the
+bits of `s`, so the first step looked right only because `0.0` is all zeros and the second
+answered 0 where 2.0 was right; the float shapes now use `addsd`, `subsd`, `mulsd`, `divsd`
+and the float remainder, and an integer on the right is converted first.
+`examples/floatstep.HC`, gcc-verified at 42.
+
+A `U8 *` global whose initialiser is a string wrote the text into the pointer's own
+eight-byte slot instead of storing the address of the text, and a string longer than eight
+characters was refused outright with "the text is longer than the object". The slot takes
+the address now, which is what a pointer global means: four files that were refused for
+this compile, the compiled count went from 340 to 344, and the project's backend refusals
+fell from 2,963 to 2,953. `examples/strglobal.HC`, gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
@@ -350,7 +363,7 @@ accepts that and hands over the address of a temporary, which is not the bit ind
 meant, so this compiler refuses it and says "the address of a constant is not an address"
 rather than reproducing the slip.
 
-Every one of those 340 files also assembles: `examples/assemble.sh` writes each file's
+Every one of those 344 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 The script reads the compiler's summary from a file rather than through a pipe: `head -1`
 closed the pipe while the compiler was still writing, and the run ended in a broken-pipe
