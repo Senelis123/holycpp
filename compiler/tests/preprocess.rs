@@ -190,3 +190,17 @@ fn a_constant_whose_body_is_text_is_pasted_next_to_a_literal() {
         .count();
     assert_eq!(literals, 3, "{:?}", texts);
 }
+
+#[test]
+fn the_directory_of_the_file_fills_in_dir() {
+    // TempleOS code writes `Cd(__DIR__)` to work relative to its own place in the
+    // tree, so the name has to become the directory as a string literal.
+    let tokens =
+        holycpp::preprocess::lex_source("Cd(__DIR__);\n", "/tree/Apps/Span/Span.HC").expect("lex");
+    let strings: Vec<&str> = tokens
+        .iter()
+        .filter(|t| t.kind == holycpp::token::Kind::Str)
+        .map(|t| t.text.as_str())
+        .collect();
+    assert_eq!(strings, vec!["\"/tree/Apps/Span\""], "{:?}", strings);
+}
