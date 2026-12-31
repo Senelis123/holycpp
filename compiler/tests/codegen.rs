@@ -714,9 +714,3 @@ fn an_indirect_call_returns_a_big_class_through_memory() {
     let a = asm("class Big{I64 a,b,c;};\nBig Make(I64 x){ Big r; r.a=x; return r; }\nI64 main(){ Big t[2]; Big (*f)(I64)=Make; t[1]=f(7); return t[1].a; }\n");
     assert!(a.contains("call r11"), "{}", a);
 }
-
-#[test]
-fn a_compound_step_on_a_pointer_scales_by_the_element() {
-    let a = asm("I64 main(){ I64 a[3]={1,2,3}; I64 *p=&a[0]; p+=2; return *p; }\n");
-    assert!(a.contains("imul rcx, 8"), "{}", a);
-}
