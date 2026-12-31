@@ -434,3 +434,21 @@ fn a_bare_case_takes_one_more_than_the_case_before_it() {
         );
     }
 }
+
+#[test]
+fn a_bare_instruction_does_not_swallow_the_next_statement() {
+    // `Kernel/MultiProc.HC` writes `WBINVD` alone on a line, with a comment after it
+    // and no semicolon, and then a `*(...)` statement on the next line. Reading the
+    // name as a value made the `*` of the next line a multiplication and the whole
+    // file was refused.
+    let a = asm("U0 F(U64 *p)\n{\n  WBINVD //not sure why this is needed\n  *p=1;\n}\n");
+    assert!(a.contains("  wbinvd\n"), "{}", a);
+    // The dereference stores through the pointer it just loaded.
+    assert!(a.contains("mov rax, [rbp-8]"), "{}", a);
+    assert!(a.contains("mov [rcx], rax"), "{}", a);
+    assert!(
+        !a.contains("imul"),
+        "the `*` must not be read as a multiplication:\n{}",
+        a
+    );
+}
