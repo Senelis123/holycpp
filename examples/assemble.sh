@@ -19,7 +19,11 @@ if [ ! -x "$compiler" ]; then
 fi
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-HOLYC_ASM_DIR="$out" "$compiler" files "$mirror" | head -1
+# The summary line is read from a file rather than through a pipe: `head -1` closes
+# the pipe while the compiler is still writing, and a program that dies of SIGPIPE
+# in the middle of the run is not a program whose count you can trust.
+HOLYC_ASM_DIR="$out" "$compiler" files "$mirror" > "$out/summary" 2> "$out/summary.err" || true
+sed -n 1p "$out/summary"
 ok=0
 failed=0
 for f in "$out"/*.s; do
