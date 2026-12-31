@@ -165,6 +165,8 @@ check bigswap 56
 check bignest 200
 check bigseven 36
 check ifnbig 6
+# `&&` and `||` do not evaluate the right side when the left one decides.
+check shortcircuit 42
 # An unsigned divide, shift and compare, and a pointer difference used as a count.
 check udiv 42
 check ptrdiffscale 32
