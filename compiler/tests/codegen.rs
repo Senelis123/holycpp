@@ -760,3 +760,11 @@ fn a_pointer_global_holds_the_address_of_its_string() {
     let a = asm("U8 *S=\"a string longer than eight\";\nI64 Main()\n{\n  return S[0];\n}\n");
     assert!(a.contains(".quad .Lstr"), "{}", a);
 }
+
+#[test]
+fn an_array_member_decays_to_its_address() {
+    // `I64 *p=s.v;` takes the array's address; loading its first word instead made a
+    // call that was handed `s.v` read a number as a pointer.
+    let a = asm("class S { I64 v[3]; };\nI64 Main()\n{\n  S s;\n  I64 *p=s.v;\n  return 0;\n}\n");
+    assert!(a.contains("lea rax, [rbp-24]"), "{}", a);
+}
