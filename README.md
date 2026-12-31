@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all seventy-four examples. Four of them
+`examples/run.sh` builds, links, runs and checks all seventy-five examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -293,6 +293,12 @@ negative at all; the result of an operation whose wider side is `I32` or `U32` i
 back to that width before anything wider reads it. `examples/wrap32.HC` is gcc-verified
 at 182, and the same change made the earlier `I32` overflow probe agree with gcc for the
 first time.
+
+An array of function pointers, `I64 (*t[2])(I64,I64)`, was a parse error: the declarator
+read the name inside the parentheses and the signature after them, and stopped at the
+brackets. A dispatch table is ordinary TempleOS code, so the brackets are read as
+dimensions of the pointer and the table is called through like any other:
+`examples/fnptrtable.HC`, gcc-verified at 42.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
