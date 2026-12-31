@@ -210,6 +210,35 @@ impl Codegen {
         1
     }
 
+    /// Is an operation on these two types unsigned? `U64` wins over a signed side,
+    /// which is C's rule; a narrow unsigned next to an `I64` widens to signed. A
+    /// pointer is left out: its base name says nothing about the comparison.
+    fn unsigned_types(&self, lhs: Option<&Type>, rhs: Option<&Type>) -> bool {
+        let class = |t: Option<&Type>| -> u8 {
+            match t {
+                Some(t) if t.pointers > 0 => 0,
+                Some(t) if t.base == "F64" || t.base == "F32" => 3,
+                Some(t) if t.base == "U64" => 2,
+                Some(t) if matches!(t.base.as_str(), "U32" | "U16" | "U8" | "Bool") => 1,
+                _ => 0,
+            }
+        };
+        let (a, b) = (class(lhs), class(rhs));
+        if a == 3 || b == 3 {
+            return false;
+        }
+        if a == 2 || b == 2 {
+            return true;
+        }
+        a == 1 && b == 1
+    }
+
+    fn unsigned_binop(&self, lhs: &Expr, rhs: &Expr) -> bool {
+        let l = self.expr_type(lhs);
+        let r = self.expr_type(rhs);
+        self.unsigned_types(l.as_ref(), r.as_ref())
+    }
+
     /// The size of a value of this type, class or not, array or not. A class name is
     /// not a size on its own: `Item a[4]` is four of them, and treating it as one
     /// gave a local array of a class eight bytes of stack and wrote over the saved
@@ -996,6 +1025,23 @@ impl Codegen {
                 _ => {
                     let l = self.expr_type(lhs);
                     let r = self.expr_type(rhs);
+                    // `q-p` on two pointers is a count of elements, not an address.
+                    // Keeping the pointer type here made the next constant scale that
+                    // count again: `(q-p)+2` came out 19 where 5 was right.
+                    let is_pointer = |t: &Option<Type>| {
+                        t.as_ref()
+                            .map(|t| t.pointers > 0 || t.array.is_some())
+                            .unwrap_or(false)
+                    };
+                    if *op == BinOp::Sub && is_pointer(&l) && is_pointer(&r) {
+                        return Some(Type {
+                            base: "I64".to_string(),
+                            pointers: 0,
+                            array: None,
+                            more: Vec::new(),
+                            span: Span::default(),
+                        });
+                    }
                     let is_float = |t: &Option<Type>| {
                         t.as_ref()
                             .map(|t| t.base == "F64" || t.base == "F32")
@@ -2265,20 +2311,33 @@ impl Codegen {
                     BinOp::Mul => self.out.push_str("  imul rax, rcx\n"),
                     BinOp::Div | BinOp::Rem => {
                         // idiv divides rdx:rax, so the sign is extended first and the
-                        // quotient lands in rax, the remainder in rdx.
-                        self.out.push_str("  cqo\n  idiv rcx\n");
+                        // quotient lands in rax, the remainder in rdx. An unsigned
+                        // divide zeroes rdx instead: a signed one read `(U64)-1/3`
+                        // as -1/3 and gave 0 where 6e18 was right.
+                        if self.unsigned_binop(lhs, rhs) {
+                            self.out.push_str("  xor rdx, rdx\n  div rcx\n");
+                        } else {
+                            self.out.push_str("  cqo\n  idiv rcx\n");
+                        }
                         if *op == BinOp::Rem {
                             self.out.push_str("  mov rax, rdx\n");
                         }
                     }
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
                         self.out.push_str("  cmp rax, rcx\n");
-                        let set = match op {
-                            BinOp::Lt => "setl",
-                            BinOp::Le => "setle",
-                            BinOp::Gt => "setg",
-                            BinOp::Ge => "setge",
-                            BinOp::Eq => "sete",
+                        // An unsigned comparison reads the high bit as a value, not
+                        // as a sign: `(U64)-1 > 0` was false through a signed `setg`.
+                        let unsigned = self.unsigned_binop(lhs, rhs);
+                        let set = match (op, unsigned) {
+                            (BinOp::Lt, false) => "setl",
+                            (BinOp::Le, false) => "setle",
+                            (BinOp::Gt, false) => "setg",
+                            (BinOp::Ge, false) => "setge",
+                            (BinOp::Lt, true) => "setb",
+                            (BinOp::Le, true) => "setbe",
+                            (BinOp::Gt, true) => "seta",
+                            (BinOp::Ge, true) => "setae",
+                            (BinOp::Eq, _) => "sete",
                             _ => "setne",
                         };
                         let _ = writeln!(self.out, "  {} al\n  movzx rax, al", set);
@@ -2298,7 +2357,13 @@ impl Codegen {
                     BinOp::BitOr => self.out.push_str("  or rax, rcx\n"),
                     BinOp::BitXor => self.out.push_str("  xor rax, rcx\n"),
                     BinOp::Shl => self.out.push_str("  shl rax, cl\n"),
-                    BinOp::Shr => self.out.push_str("  sar rax, cl\n"),
+                    BinOp::Shr => {
+                        if self.unsigned_binop(lhs, rhs) {
+                            self.out.push_str("  shr rax, cl\n");
+                        } else {
+                            self.out.push_str("  sar rax, cl\n");
+                        }
+                    }
                     BinOp::Pow => self.error(
                         Span::default(),
                         "the power operator is not supported by the backend yet",
@@ -2430,6 +2495,10 @@ impl Codegen {
                     // `p+=2` on a pointer moves two elements, not two bytes: the
                     // compound path added the number as it stood, so `p+=2` on an
                     // `I64 *` landed inside the first element and read a zero.
+                    let unsigned = self.unsigned_types(
+                        lhs_type.as_ref(),
+                        self.expr_type(rhs).as_ref(),
+                    );
                     if matches!(op, AssignOp::Add | AssignOp::Sub) {
                         let step = if *op == AssignOp::Add {
                             BinOp::Add
@@ -2453,10 +2522,28 @@ impl Codegen {
                         // The divisor and the shift count are both in rcx, which
                         // the store path reloads afterwards, so clobbering it is
                         // free.
-                        AssignOp::Div => self.out.push_str("  cqo\n  idiv rcx\n"),
-                        AssignOp::Rem => self.out.push_str("  cqo\n  idiv rcx\n  mov rax, rdx\n"),
+                        AssignOp::Div => {
+                            if unsigned {
+                                self.out.push_str("  xor rdx, rdx\n  div rcx\n");
+                            } else {
+                                self.out.push_str("  cqo\n  idiv rcx\n");
+                            }
+                        }
+                        AssignOp::Rem => {
+                            if unsigned {
+                                self.out.push_str("  xor rdx, rdx\n  div rcx\n  mov rax, rdx\n");
+                            } else {
+                                self.out.push_str("  cqo\n  idiv rcx\n  mov rax, rdx\n");
+                            }
+                        }
                         AssignOp::Shl => self.out.push_str("  shl rax, cl\n"),
-                        AssignOp::Shr => self.out.push_str("  sar rax, cl\n"),
+                        AssignOp::Shr => {
+                            if unsigned {
+                                self.out.push_str("  shr rax, cl\n");
+                            } else {
+                                self.out.push_str("  sar rax, cl\n");
+                            }
+                        }
                         AssignOp::BitAnd => self.out.push_str("  and rax, rcx\n"),
                         AssignOp::BitOr => self.out.push_str("  or rax, rcx\n"),
                         AssignOp::BitXor => self.out.push_str("  xor rax, rcx\n"),
