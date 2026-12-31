@@ -529,3 +529,31 @@ fn a_pointer_difference_counts_elements() {
     assert!(a.contains("sub rax, rcx"), "{}", a);
     assert!(a.contains("idiv rcx"), "{}", a);
 }
+
+#[test]
+fn a_pointer_steps_by_what_it_points_at() {
+    // `s++` on a `U8 *` moves one byte and the pointer keeps all eight bytes of its
+    // slot. Stepping by eight walked off the end of every string, and storing the step
+    // width truncated the pointer to a byte.
+    let a = asm("I64 F()\n{\n  U8 *s;\n  I64 n;\n  s=\"hi\";\n  n=0;\n  while (*s) {\n    n++;\n    s++;\n  }\n  return n;\n}\n");
+    assert!(a.contains("movzx rax, byte ptr [rax]"), "{}", a);
+    assert!(a.contains("lea rdx, [rax+1]"), "{}", a);
+    assert!(a.contains("mov [rcx], rdx"), "{}", a);
+}
+
+#[test]
+fn an_array_initialiser_fills_every_element() {
+    // `I64 a[3]=1,2,3;` is three elements. Read as one comma expression it stored the
+    // last value in the first element and left the rest zero.
+    let a = asm("I64 F()\n{\n  I64 a[3]=1,2,3;\n  return a[0]+a[1]+a[2];\n}\n");
+    // Three stores, eight bytes apart, and no element left zero.
+    let stores: Vec<&str> = a
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("mov [rbp-") && l.ends_with("], rax"))
+        .collect();
+    assert_eq!(stores.len(), 3, "one store per element:\n{}", a);
+    for value in ["mov rax, 1", "mov rax, 2", "mov rax, 3"] {
+        assert!(a.contains(value), "{} missing from:\n{}", value, a);
+    }
+}
