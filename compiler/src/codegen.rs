@@ -1552,7 +1552,23 @@ impl Codegen {
                                     && (d.ty.base == "F64" || d.ty.base == "F32"),
                             );
                             self.convert_value(from, to);
-                            let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                            // Stored at the declared width, so the slot's upper bytes
+                            // cannot keep an older value that a later load would read.
+                            let size = self.size_of_ty(&ty);
+                            match size {
+                                1 => {
+                                    let _ = writeln!(self.out, "  mov byte ptr [rbp{}], al", off);
+                                }
+                                2 => {
+                                    let _ = writeln!(self.out, "  mov word ptr [rbp{}], ax", off);
+                                }
+                                4 => {
+                                    let _ = writeln!(self.out, "  mov dword ptr [rbp{}], eax", off);
+                                }
+                                _ => {
+                                    let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                                }
+                            }
                         }
                     } else {
                         let _ = writeln!(self.out, "  mov qword ptr [rbp{}], 0", off);
@@ -2096,7 +2112,43 @@ impl Codegen {
                     if is_array {
                         let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
                     } else {
-                        let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
+                        // A narrow local is read at its own width. Reading a whole word
+                        // picked up the slot's upper bytes: `I32 i=2147483647; i=i+1;`
+                        // then compared positive, because only the low four bytes had
+                        // been written and the old high half was still there.
+                        let (size, unsigned) = self
+                            .types
+                            .get(name)
+                            .map(|t| {
+                                (
+                                    self.size_of_ty(t),
+                                    matches!(t.base.as_str(), "U8" | "U16" | "U32" | "Bool"),
+                                )
+                            })
+                            .unwrap_or((8, false));
+                        match (size, unsigned) {
+                            (1, true) => {
+                                let _ = writeln!(self.out, "  movzx rax, byte ptr [rbp{}]", off);
+                            }
+                            (1, false) => {
+                                let _ = writeln!(self.out, "  movsx rax, byte ptr [rbp{}]", off);
+                            }
+                            (2, true) => {
+                                let _ = writeln!(self.out, "  movzx rax, word ptr [rbp{}]", off);
+                            }
+                            (2, false) => {
+                                let _ = writeln!(self.out, "  movsx rax, word ptr [rbp{}]", off);
+                            }
+                            (4, true) => {
+                                let _ = writeln!(self.out, "  mov eax, dword ptr [rbp{}]", off);
+                            }
+                            (4, false) => {
+                                let _ = writeln!(self.out, "  movsxd rax, dword ptr [rbp{}]", off);
+                            }
+                            _ => {
+                                let _ = writeln!(self.out, "  mov rax, [rbp{}]", off);
+                            }
+                        }
                     }
                 } else if let Some(segment) = segment_register(name) {
                     // `Fs` is the task the CPU is running, `Gs` its core state.
@@ -2640,6 +2692,14 @@ impl Codegen {
                     }
                     if size == 1 {
                         self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                    } else if size == 2 {
+                        self.out.push_str("  movzx rax, word ptr [rax]\n");
+                    } else if size == 4 {
+                        if unsigned {
+                            self.out.push_str("  mov eax, dword ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsxd rax, dword ptr [rax]\n");
+                        }
                     } else {
                         self.out.push_str("  mov rax, [rax]\n");
                     }
