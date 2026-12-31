@@ -596,3 +596,9 @@ fn an_array_argument_passes_its_address() {
     assert!(a.contains("lea rax, [rip+t]"), "{}", a);
     assert!(!a.contains("push qword ptr [rax+8]"), "{}", a);
 }
+
+#[test]
+fn an_array_of_pointers_takes_a_slot_per_element() {
+    let a = asm("class P{I64 x,y;};\nI64 main(){ P *arr[2]; arr[0]=0; return 0; }\n");
+    assert!(a.contains("sub rsp, 16"), "{}", a);
+}
