@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 84 unit tests.
+x86-64 backend, with 124 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -105,10 +105,18 @@ here.
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
-file expects. On the full mirror that is 507 files read, 507 parsed, 506 type-checked and
-390 compiled to assembly with no refusal at all. The gap between 506 and 390 is where the
-backend work is, and it is the number to watch: the parser and the checker are close to
-done on this corpus, the code generator is not.
+file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
+390 compiled to assembly with no refusal at all. The gap between 507 and 390 is where the
+backend work is, and it is the number to watch: the parser and the checker are done on
+this corpus, the code generator is not.
+
+A header outranks a source of the same name. TempleOS compiles one `.HC` at a time, so a
+global written in a neighbouring source is not visible to its neighbours, and a header
+anywhere in the tree is. `Demo/Games/Maze.HC` declares `U32 text[TEXT_ROWS][TEXT_COLS]`,
+and that was hiding the kernel's `CTextGlbls text` from `CharDemo.HC` beside it, which
+then reported `U32 has no field font`. Dropping sources from the tree altogether is not
+the answer: it costs 10 type-checked files and 311 compiled ones, because HolyC sources
+do include each other. `tests/prelude.rs` pins both halves of the rule.
 
 The semantic pass collects classes, signatures and globals in one walk, then checks the
 bodies in a second. It is deliberately quiet about names it has never seen, because a
