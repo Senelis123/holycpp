@@ -118,6 +118,12 @@ check bigclass 109
 check classidx 164
 # Two dimensions: a grid of words and a grid of classes, indexed twice.
 check grid 138
+# The memory class in the rest of its shapes: passed and returned by one function, a
+# class nested in a class, a seventh argument, and a call through a function pointer.
+check bigswap 56
+check bignest 200
+check bigseven 36
+check ifnbig 6
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
