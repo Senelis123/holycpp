@@ -333,6 +333,36 @@ impl Codegen {
         false
     }
 
+    /// Is this expression a float value? `Some(true)` for a float, `Some(false)` for
+    /// an integer, `None` when the type is not known: a value of unknown type must not
+    /// be converted, because its bits may already be a double.
+    fn value_is_float(&self, expr: &Expr) -> Option<bool> {
+        match expr {
+            Expr::Float(_) => Some(true),
+            Expr::Int(_) | Expr::Char(_) | Expr::Bool(_) | Expr::Null => Some(false),
+            _ => self
+                .expr_type(expr)
+                .map(|t| t.pointers == 0 && (t.base == "F64" || t.base == "F32")),
+        }
+    }
+
+    /// Convert the value in rax when an assignment or an operation crosses the float
+    /// boundary. A raw store put a double's bit pattern into an integer, so
+    /// `I64 i=x;` kept 4.6e18 for 3.5 instead of 3.
+    fn convert_value(&mut self, from: Option<bool>, to: Option<bool>) {
+        match (from, to) {
+            (Some(true), Some(false)) => {
+                self.out
+                    .push_str("  movq xmm0, rax\n  cvttsd2si rax, xmm0\n");
+            }
+            (Some(false), Some(true)) => {
+                self.out
+                    .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n");
+            }
+            _ => {}
+        }
+    }
+
     fn slot_sized(&mut self, name: &str, size: i64) -> i32 {
         if let Some((_, off)) = self.locals.iter().find(|(n, _)| n == name) {
             return *off;
@@ -1399,6 +1429,12 @@ impl Codegen {
                 if !initialised {
                     if let Some(init) = &d.init {
                         self.expr(init);
+                        let from = self.value_is_float(init);
+                        let to = Some(
+                            d.ty.pointers == 0
+                                && (d.ty.base == "F64" || d.ty.base == "F32"),
+                        );
+                        self.convert_value(from, to);
                         let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
                     } else {
                         let _ = writeln!(self.out, "  mov qword ptr [rbp{}], 0", off);
@@ -2024,18 +2060,24 @@ impl Codegen {
                 }
             }
             Expr::Binary { op, lhs, rhs } => {
-                let float = self
-                    .expr_type(lhs)
-                    .map(|t| t.base == "F64" || t.base == "F32")
-                    .unwrap_or(false)
-                    || self
-                        .expr_type(rhs)
-                        .map(|t| t.base == "F64" || t.base == "F32")
-                        .unwrap_or(false);
+                let lhs_float = self.value_is_float(lhs) == Some(true);
+                let rhs_float = self.value_is_float(rhs) == Some(true);
+                let float = lhs_float || rhs_float;
                 if float {
+                    // An integer next to a float is a value, not a bit pattern: `y*12`
+                    // put 12's bits in the register and the multiply read them as a
+                    // double, so a program that should have answered 36 answered 0.
                     self.expr(lhs);
+                    if self.value_is_float(lhs) == Some(false) {
+                        self.out
+                            .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n");
+                    }
                     self.out.push_str("  push rax\n");
                     self.expr(rhs);
+                    if self.value_is_float(rhs) == Some(false) {
+                        self.out
+                            .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n");
+                    }
                     self.out
                         .push_str("  movq xmm1, rax\n  pop rax\n  movq xmm0, rax\n");
                     match op {
@@ -2270,6 +2312,13 @@ impl Codegen {
                     return;
                 }
                 self.expr(rhs);
+                if *op == AssignOp::Assign {
+                    let from = self.value_is_float(rhs);
+                    let to = lhs_type
+                        .as_ref()
+                        .map(|t| t.pointers == 0 && (t.base == "F64" || t.base == "F32"));
+                    self.convert_value(from, to);
+                }
                 if *op != AssignOp::Assign {
                     self.out.push_str("  mov rcx, rax\n  mov rax, [rsp]\n");
                     if size == 1 {
