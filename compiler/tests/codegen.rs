@@ -636,3 +636,10 @@ fn an_array_name_steps_one_element() {
     let a = asm("class P{I64 x,y;};\nP t[2];\nI64 main(){ P *q=t+1; q->x=1; return t[1].x; }\n");
     assert!(a.contains("mov rcx, 16"), "{}", a);
 }
+
+#[test]
+fn a_two_dimension_array_of_pointers_indexes_by_address() {
+    let a = asm("class P{I64 x,y;};\nI64 main(){ P *grid[2][2]; grid[1][1]=0; return 0; }\n");
+    assert!(a.contains("mov rcx, 16"), "{}", a);
+    assert!(a.contains("mov rcx, 8"), "{}", a);
+}
