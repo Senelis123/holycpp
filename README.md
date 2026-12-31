@@ -329,6 +329,10 @@ rather than reproducing the slip.
 
 Every one of those 340 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
+The script reads the compiler's summary from a file rather than through a pipe: `head -1`
+closed the pipe while the compiler was still writing, and the run ended in a broken-pipe
+abort after the count was printed - a program that dies mid-run is not a program whose
+count you can trust.
 That check found twelve files whose output gcc refused. `dx` is an ordinary global in
 `Demo/Graphics/Bounce.HC` and a register name at the same time, so `lea rax, [rip+dx]`
 is not an address the assembler accepts; a global whose name collides with a register is
