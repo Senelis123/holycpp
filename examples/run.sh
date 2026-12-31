@@ -165,6 +165,9 @@ check bigswap 56
 check bignest 200
 check bigseven 36
 check ifnbig 6
+# A class of two words from a call, and a local byte array sized by its text.
+check classinit 42
+check localstring 42
 # An array member used as a value decays to its address.
 check memberarray 42
 # A float compound step is float arithmetic, and a pointer global holds an address.
