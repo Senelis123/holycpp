@@ -151,6 +151,8 @@ check sizeofarr 80
 check wrap32 182
 # An array of function pointers, called through the table.
 check fnptrtable 42
+# A U32 field and a U32 global read back without a sign extension.
+check u32load 42
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
