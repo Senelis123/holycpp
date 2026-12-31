@@ -96,6 +96,12 @@ check bytestore 230
 check u8switch 30
 check commaloop 24
 check dowhile 10
+# Float and initialiser edges: an F32 carried as a double, float to integer truncation
+# with a negative value, an array initialiser list, and a string walked by a pointer.
+check f32 42
+check ftrunc 42
+check arrinit 6
+check strwalk 5
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
