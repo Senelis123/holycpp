@@ -1196,11 +1196,24 @@ impl Codegen {
             Expr::Unary { op, expr } => {
                 let inner = self.expr_type(expr)?;
                 match op {
-                    UnOp::AddrOf => Some(Type {
-                        pointers: inner.pointers + 1,
-                        array: None,
-                        ..inner
-                    }),
+                    UnOp::AddrOf => {
+                        // `&t` on an array is a pointer to the whole array, so the
+                        // row's dimensions travel with the pointer: `I64 (*p)[2]` and
+                        // `p=&t` are the same type, and the step of `p+1` is the row.
+                        let mut ty = Type {
+                            pointers: inner.pointers + 1,
+                            array: None,
+                            ..inner.clone()
+                        };
+                        if inner.pointers == 0 {
+                            if let Some(n) = inner.array {
+                                let mut dims = vec![n];
+                                dims.extend(inner.more.iter().copied());
+                                ty.more = dims;
+                            }
+                        }
+                        Some(ty)
+                    }
                     UnOp::Deref => {
                         if inner.pointers == 0 {
                             None
