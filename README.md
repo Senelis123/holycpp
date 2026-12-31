@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all sixty-four examples. Four of them
+`examples/run.sh` builds, links, runs and checks all sixty-five examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -239,6 +239,10 @@ down: `P *arr[2]` was given a single pointer's eight bytes of frame instead of o
 element, so `arr[1]` wrote over the variable declared before it and read that variable's
 first field back. An array of pointers is now one pointer per element, in the frame and
 in the data; `examples/ptrarray.HC` is gcc-verified at 42.
+
+A local initialiser list in braces was refused outright, while the brace-less form
+worked: `I64 a[3]={1,2,3};` and `P t[2]={1,2,3,4};` now store the values the global
+emitter folds into the frame slot, and `examples/localinit.HC` exits 61 built either way.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
