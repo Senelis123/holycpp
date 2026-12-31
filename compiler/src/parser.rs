@@ -1171,9 +1171,17 @@ impl<'a> Parser<'a> {
             // else ...`. Reading `lock` as an expression left the block and the
             // `else` behind, and that is the last file in the corpus that did not
             // parse.
-            Kind::Ident if self.peek_token().text == "lock" && self.peek_at(1) == Kind::LBrace => {
+            Kind::Ident if self.peek_token().text == "lock" => {
                 self.bump();
-                self.parse_block()
+                if self.peek() == Kind::LBrace {
+                    self.parse_block()
+                } else {
+                    // `lock cnts.jiffies++;` - the modifier can stand in front of one
+                    // statement with no braces, which `Demo/MultiCore/Lock.HC` says
+                    // out loud in a comment. Reading it as a name left `lock` in the
+                    // code as an unknown identifier.
+                    self.parse_stmt()
+                }
             }
             Kind::LBrace => self.parse_block(),
             Kind::Semicolon => {
