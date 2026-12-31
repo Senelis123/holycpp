@@ -1289,7 +1289,12 @@ impl Codegen {
                     // `P t[2]={1,2,3,4};` and `I64 a[3]={1,2,3};` are the brace form of
                     // the same thing, and they used to be refused. The values are the
                     // ones the global emitter folds, stored into the frame slot.
-                    if let Expr::Init(_) = init {
+                    // A string into a `U8` array is bytes, not the address of the
+                    // text: `U8 s[4]="abc";` used to store the pointer and leave the
+                    // array uninitialised, so `s[2]` read a byte of the pointer.
+                    let bytes = matches!(init, Expr::Init(_))
+                        || (matches!(init, Expr::Str(_)) && d.ty.array.is_some());
+                    if bytes {
                         match self.global_data(&d.ty, init) {
                             Ok((_, writes)) => {
                                 for (at, value, width) in writes {
@@ -2227,13 +2232,25 @@ impl Codegen {
                     );
                     return;
                 }
-                self.expr(rhs);
                 if words == 2 && *op == AssignOp::Assign {
+                    // A class of nine to sixteen bytes is two words, and both have to
+                    // be read from the source: storing rdx without loading it wrote
+                    // whatever the last instruction happened to leave there, so
+                    // `b=a` left `b.y` wrong while `b.x` looked right.
+                    if is_addressable(rhs) {
+                        if !self.value_addr(rhs) {
+                            return;
+                        }
+                        self.out.push_str("  mov rdx, [rax+8]\n  mov rax, [rax]\n");
+                    } else {
+                        self.expr(rhs);
+                    }
                     self.out.push_str(
                         "  mov rcx, [rsp]\n  mov [rcx], rax\n  mov [rcx+8], rdx\n  add rsp, 8\n",
                     );
                     return;
                 }
+                self.expr(rhs);
                 if *op != AssignOp::Assign {
                     self.out.push_str("  mov rcx, rax\n  mov rax, [rsp]\n");
                     if size == 1 {
