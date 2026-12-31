@@ -397,6 +397,14 @@ classes all start from braces now, written into the frame slot with the values t
 path already computes; the project's backend refusals fell from 2,953 to 2,951.
 `examples/braceinit.HC`, gcc-verified at 42.
 
+`I64 Sum(I64 a[3])` and `U8 Fill(U8 s[])` are C's way of writing a pointer parameter, and
+the parser stopped at the bracket, so a C-style prototype could not be written at all. The
+dimensions are read and dropped, and the parameter is a pointer to the element. A parameter
+of more than one dimension is refused by name: that is a pointer to an array, which this
+compiler still has no type for, and a plain pointer would index with the wrong stride and
+read the wrong element without a word of warning. `examples/arrayparam.HC`,
+gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
