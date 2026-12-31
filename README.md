@@ -360,6 +360,16 @@ member handed to a function passed its first eight bytes as if they were an addr
 `Sum(s.v,3)` read garbage - a segfault here, a plausible number elsewhere. It decays to its
 address now, the way an array name does. `examples/memberarray.HC`, gcc-verified at 42.
 
+A local that started from a call returning a class of nine to sixteen bytes stored only
+`rax`, so the second half of the value stayed zero: `S t=Make(40)` gave `t.v[0]=40` and
+`t.v[1]=0` where 2 was right. Both words are stored now, the same pair the assignment path
+already used. `examples/classinit.HC`, gcc-verified at 42.
+
+`U8 s[]="hi there";` was given one word of frame whatever its text, so the terminator was
+written past the slot - `[rbp0]`, which the assembler read as a symbol and the linker could
+not find. An unsized array of bytes is now as long as its text plus the terminator.
+`examples/localstring.HC`, gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
