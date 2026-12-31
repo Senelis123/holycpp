@@ -732,6 +732,13 @@ impl<'a> Parser<'a> {
         let mut array = None;
         if self.eat(Kind::LBracket) {
             if !self.at(Kind::RBracket) {
+                // A dimension this pass cannot fold is still a dimension:
+                // `CMemUnused *heap_hash[MEM_HEAP_HASH_SIZE/sizeof(U8 *)]` is an
+                // array of pointers, and dropping the brackets made `heap_hash[i]`
+                // read as the class the pointers point at. Zero means "an array of
+                // a length the parser cannot fold yet", and the size of one element
+                // is all this backend needs.
+                array = Some(0);
                 if let Some(Expr::Int(n)) = self.parse_assign() {
                     array = Some(n as usize);
                 }
@@ -913,6 +920,9 @@ impl<'a> Parser<'a> {
                 // The size is an expression: `I32 bugs_x[BUGS_NUM]`. A constant
                 // the parser cannot fold yet is not an error, it is a later pass.
                 if !self.at(Kind::RBracket) {
+                    // Zero marks an array whose length is not a literal yet; see
+                    // `type_after_pointer` above.
+                    decl_ty.array = Some(0);
                     if let Some(Expr::Int(n)) = self.parse_assign() {
                         decl_ty.array = Some(n as usize);
                     }
