@@ -156,6 +156,7 @@ impl Codegen {
         self.label
     }
 
+    #[allow(dead_code)]
     fn slot(&mut self, name: &str) -> i32 {
         self.slot_sized(name, 8)
     }
@@ -163,6 +164,19 @@ impl Codegen {
     /// A local's stack slot, at least `size` bytes. An array needs its whole size on
     /// the frame: allocating one word for `I64 v[5]` and writing five elements is how
     /// a compiler produces a program that segfaults.
+    /// How many argument registers a parameter takes: one for everything the backend
+    /// handles, two for a class of nine to sixteen bytes, which the C ABI passes in a
+    /// pair of registers.
+    fn param_words(&self, ty: &Type) -> usize {
+        if ty.pointers > 0 {
+            return 1;
+        }
+        match self.class_size(&ty.base) {
+            Some(size) if size > 8 && size <= 16 => 2,
+            _ => 1,
+        }
+    }
+
     fn slot_sized(&mut self, name: &str, size: i64) -> i32 {
         if let Some((_, off)) = self.locals.iter().find(|(n, _)| n == name) {
             return *off;
@@ -765,19 +779,31 @@ impl Codegen {
 
         let outer = std::mem::take(&mut self.out);
         const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
-        for (i, param) in f.params.iter().enumerate() {
+        // A class passed by value is not one register. Two words of it go in two
+        // registers, which is what the C ABI does for a class of sixteen bytes or
+        // less, and the callee has to write both into the local slot. Before this the
+        // caller handed over the first word of the class and the callee read the second
+        // half of it out of the saved frame pointer: `Sum(q)` returned 180 for 42.
+        let mut reg = 0usize;
+        for param in f.params.iter() {
             if param.name.is_empty() {
+                reg += self.param_words(&param.ty);
                 continue;
             }
-            let off = self.slot(&param.name);
             self.types.insert(param.name.clone(), param.ty.clone());
-            if i < ARG_REGS.len() {
-                let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[i]);
+            let words = self.param_words(&param.ty);
+            let off = self.slot_sized(&param.name, 8 * words as i64);
+            if words == 2 && reg + 1 < ARG_REGS.len() + 1 {
+                let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[reg]);
+                let _ = writeln!(self.out, "  mov [rbp{}], {}", off + 8, ARG_REGS[reg + 1]);
+            } else if reg < ARG_REGS.len() {
+                let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[reg]);
             } else {
                 // The seventh parameter is at [rbp+16]: return address, saved rbp.
-                let _ = writeln!(self.out, "  mov rax, [rbp+{}]", 16 + 8 * (i - 6));
+                let _ = writeln!(self.out, "  mov rax, [rbp+{}]", 16 + 8 * (reg - 6));
                 let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
             }
+            reg += words;
         }
         self.stmt(body);
         let frame = ((self.next_slot + 15) / 16) * 16;
@@ -1560,40 +1586,82 @@ impl Codegen {
                     return;
                 }
                 const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
-                let n = args.len();
-                if n <= ARG_REGS.len() {
-                    // Evaluate arguments left to right onto the stack, then pop them
-                    // into registers in reverse, so a nested call cannot clobber them.
-                    for arg in args {
+                // A class passed by value is not one value: the C ABI gives it as many
+                // registers as it has words (two, for a class of nine to sixteen
+                // bytes), and past the sixth register the words go on the stack in
+                // order. Before this the caller handed over the first word of the class
+                // and the callee read the rest out of the saved frame pointer:
+                // `Sum(q)` returned 180 for 42.
+                // Only a value that *is* the class goes in two registers: a name, a
+                // field or an element. `bgr48.r >> 8` is a number that happens to be
+                // read out of a class, and reading its type back as the class would
+                // hand a plain integer two registers.
+                let words: Vec<usize> = args
+                    .iter()
+                    .map(|arg| match arg {
+                        Expr::Ident(_) | Expr::Member { .. } | Expr::Index { .. } => {
+                            let ty = self.expr_type(arg);
+                            ty.map(|t| self.param_words(&t)).unwrap_or(1)
+                        }
+                        _ => 1,
+                    })
+                    .collect();
+                // Registers first: an argument that does not fit in what is left of
+                // the six goes on the stack, and so does everything after it.
+                let mut reg_count = 0usize;
+                let mut stack_from = args.len();
+                for (i, count) in words.iter().enumerate() {
+                    if reg_count + count <= ARG_REGS.len() {
+                        reg_count += count;
+                    } else {
+                        stack_from = i;
+                        break;
+                    }
+                }
+                let stack_words: usize = words[stack_from..].iter().sum();
+                let pad = stack_words % 2;
+                if pad == 1 {
+                    // Keep rsp 16-byte aligned at the call.
+                    self.out.push_str("  sub rsp, 8\n");
+                }
+                // Stack arguments, last first, so the first of them ends up lowest.
+                for (arg, count) in args[stack_from..].iter().zip(words[stack_from..].iter()).rev()
+                {
+                    if *count == 2 {
+                        self.lvalue_from = "call-stack";
+                        if !self.lvalue_addr(arg) {
+                            return;
+                        }
+                        self.out.push_str("  push qword ptr [rax+8]\n");
+                        self.out.push_str("  push qword ptr [rax]\n");
+                    } else {
                         self.expr(arg);
                         self.out.push_str("  push rax\n");
                     }
-                    for (i, reg) in ARG_REGS.iter().enumerate().take(n).rev() {
-                        let _ = writeln!(self.out, "  pop {}", reg);
-                        let _ = i;
-                    }
-                } else {
-                    // Past six, the rest go on the stack, seventh argument first at
-                    // the lowest address. Pushing right to left puts them there, and
-                    // the six pops then leave exactly the stack arguments in place.
-                    let stack = n - ARG_REGS.len();
-                    let pad = stack % 2;
-                    if pad == 1 {
-                        // Keep rsp 16-byte aligned at the call.
-                        self.out.push_str("  sub rsp, 8\n");
-                    }
-                    for arg in args.iter().rev() {
+                }
+                // Register arguments, pushed in order and popped in reverse, so a
+                // nested call cannot clobber one that is already computed.
+                for (arg, count) in args[..stack_from].iter().zip(words[..stack_from].iter()) {
+                    if *count == 2 {
+                        self.lvalue_from = "call-reg";
+                        if !self.lvalue_addr(arg) {
+                            return;
+                        }
+                        self.out.push_str("  push qword ptr [rax]\n");
+                        self.out.push_str("  push qword ptr [rax+8]\n");
+                    } else {
                         self.expr(arg);
                         self.out.push_str("  push rax\n");
                     }
-                    for reg in ARG_REGS.iter() {
-                        let _ = writeln!(self.out, "  pop {}", reg);
-                    }
-                    let _ = writeln!(self.out, "  call {}", symbol(name));
-                    let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack + pad));
-                    return;
+                }
+                for reg in ARG_REGS.iter().enumerate().take(reg_count).rev() {
+                    let _ = writeln!(self.out, "  pop {}", reg.1);
                 }
                 let _ = writeln!(self.out, "  call {}", symbol(name));
+                if stack_words > 0 {
+                    let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
+                }
+                return;
             }
             // `"value %d\n",x;` is HolyC's print statement: a statement that begins
             // with a string literal prints it with the values that follow.
