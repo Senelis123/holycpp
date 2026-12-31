@@ -448,74 +448,31 @@ impl Codegen {
                 if d.name.is_empty() || !emitted.insert(d.name.as_str()) {
                     continue;
                 }
-                let size = self.size_of_ty(&d.ty);
+                // A global's initialiser is data, and every shape this emitter did
+                // not recognise used to be written as zeros: `P g[3]={1,2,3,4,5,6}`
+                // came out all zero and the program ran with the wrong numbers. The
+                // values are folded here, and a shape that still cannot be written is
+                // refused, because a zero where the source wrote a value is a silent
+                // wrong answer.
+                let (size, writes) = match &d.init {
+                    None => (self.size_of_ty(&d.ty), Vec::new()),
+                    Some(init) => match self.global_data(&d.ty, init) {
+                        Ok((size, writes)) => (size, writes),
+                        Err(why) => {
+                            self.errors.push(CodegenError {
+                                message: format!(
+                                    "the initialiser of the global `{}` is not data this backend can write: {}",
+                                    d.name, why
+                                ),
+                                span: d.span,
+                            });
+                            (self.size_of_ty(&d.ty), Vec::new())
+                        }
+                    },
+                };
                 let _ = writeln!(text, ".globl {}", symbol(&d.name));
                 let _ = writeln!(text, "{}:", symbol(&d.name));
-                // `I64 g[4]=1,2,3,4;` at file scope used to fall through to `.zero`,
-                // so a global array of constants read back as four zeros. Each literal
-                // is written out, and whatever is left of the array stays zero.
-                let mut written = 0i64;
-                let mut handled = false;
-                match &d.init {
-                    Some(Expr::Int(v)) if size == 8 => {
-                        let _ = writeln!(text, "  .quad {}", v);
-                        handled = true;
-                    }
-                    Some(Expr::Int(v)) if size == 4 => {
-                        let _ = writeln!(text, "  .long {}", v);
-                        handled = true;
-                    }
-                    Some(Expr::Int(v)) if size == 1 => {
-                        let _ = writeln!(text, "  .byte {}", v);
-                        handled = true;
-                    }
-                    Some(Expr::Comma(list)) if d.ty.array.is_some() => {
-                        let bare = Type {
-                            array: None,
-                            more: Vec::new(),
-                            ..d.ty.clone()
-                        };
-                        let width = self.size_of_ty(&bare).max(1);
-                        handled = true;
-                        for item in list {
-                            let value = match item {
-                                Expr::Int(v) => Some(*v),
-                                Expr::Char(c) => Some(*c as i64),
-                                _ => None,
-                            };
-                            let Some(value) = value else {
-                                self.error(
-                                    Span::default(),
-                                    "a global array initialiser needs values this backend can write as data",
-                                );
-                                written = size;
-                                break;
-                            };
-                            match width {
-                                8 => {
-                                    let _ = writeln!(text, "  .quad {}", value);
-                                }
-                                4 => {
-                                    let _ = writeln!(text, "  .long {}", value);
-                                }
-                                2 => {
-                                    let _ = writeln!(text, "  .word {}", value);
-                                }
-                                _ => {
-                                    let _ = writeln!(text, "  .byte {}", value);
-                                }
-                            }
-                            written += width;
-                            if written >= size {
-                                break;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                if !handled || written < size {
-                    let _ = writeln!(text, "  .zero {}", (size - written).max(1));
-                }
+                self.emit_global_bytes(&mut text, size, &writes);
             }
         }
         if !self.strings.is_empty() {
@@ -530,6 +487,146 @@ impl Codegen {
         }
         text.push_str(".section .note.GNU-stack,\"\",@progbits\n");
         (text, self.errors)
+    }
+
+    /// The slots a value of this type fills from an initialiser list, in order: one
+    /// per scalar, and one per scalar field of a class. A class inside a class
+    /// recurses, because the list writes scalars, not whole fields.
+    fn init_slots(&self, ty: &Type, offset: i64, out: &mut Vec<(i64, u8)>) {
+        if out.len() > 65536 {
+            return;
+        }
+        // One element, with the brackets taken off: an array of classes repeats the
+        // class once per element.
+        let mut bare = ty.clone();
+        bare.array = None;
+        bare.more = Vec::new();
+        let is_class =
+            bare.pointers == 0 && !is_builtin_name(&bare.base) && self.layouts.contains_key(&bare.base);
+        let element = self.size_of_ty(&bare);
+        let count = match ty.array {
+            Some(n) => {
+                let mut c = n.max(1) as i64;
+                for d in &ty.more {
+                    c *= (*d).max(1) as i64;
+                }
+                c
+            }
+            None => 1,
+        };
+        if is_class {
+            let fields = self.layouts.get(&bare.base).cloned().unwrap_or_default();
+            for i in 0..count {
+                let base = offset + i * element;
+                for (_, off, fty) in &fields {
+                    self.init_slots(fty, base + off, out);
+                }
+            }
+        } else {
+            let size = if bare.pointers > 0 { 8 } else { slot_width(element) };
+            for i in 0..count {
+                out.push((offset + i * element, size));
+            }
+        }
+    }
+
+    /// A global's initialiser as (offset, value, width) writes, with the size the
+    /// object needs. The size can come from the initialiser itself, because
+    /// `I64 a[]={1,2,3}` writes three words where the type says none.
+    fn global_data(&self, ty: &Type, init: &Expr) -> Result<(i64, Vec<(i64, i64, u8)>), String> {
+        let mut flat = Vec::new();
+        flatten_init(init, &mut flat);
+        let mut ty = ty.clone();
+        if ty.array == Some(0) && !flat.is_empty() {
+            ty.array = Some(match flat.as_slice() {
+                // A string is as long as its text plus the terminator, not one value.
+                [Expr::Str(text)] => text.as_bytes().len() + 1,
+                _ => flat.len(),
+            });
+        }
+        let mut slots = Vec::new();
+        self.init_slots(&ty, 0, &mut slots);
+        let size = self.size_of_ty(&ty);
+        // A string is bytes, not a number: `U8 date[512] format "%s";` and
+        // `U8 s[]="hi";` both write the text and its terminator.
+        if flat.len() == 1 {
+            if let Expr::Str(text) = &flat[0] {
+                let bytes = text.as_bytes();
+                if bytes.len() + 1 > size.max(1) as usize {
+                    return Err("the text is longer than the object".to_string());
+                }
+                let mut writes = Vec::new();
+                for (i, b) in bytes.iter().enumerate() {
+                    writes.push((i as i64, *b as i64, 1u8));
+                }
+                writes.push((bytes.len() as i64, 0, 1u8));
+                return Ok((size.max(1), writes));
+            }
+        }
+        if flat.len() > slots.len() {
+            return Err(format!(
+                "{} values for {} slots",
+                flat.len(),
+                slots.len()
+            ));
+        }
+        let mut writes = Vec::new();
+        for (value, (offset, width)) in flat.iter().zip(slots.iter()) {
+            let folded = crate::consteval::eval(value, &std::collections::HashMap::new())
+                .ok_or_else(|| "a value that is not a constant".to_string())?;
+            if !folded.integer && *width < 8 {
+                return Err("a float in an integer slot".to_string());
+            }
+            // A float is stored by its bits; an integer of the same width is its
+            // value. Writing 1.0 as the number 1 would be a wrong answer nobody
+            // would look for.
+            let bits = if *width == 8 && !folded.integer {
+                folded.v.to_bits() as i64
+            } else {
+                folded.v as i64
+            };
+            writes.push((*offset, bits, *width));
+        }
+        Ok((size, writes))
+    }
+
+    /// Write the writes out, filling the gaps between them with zeros. A write that
+    /// starts before the one before it ended is skipped: the list is in source order
+    /// and an overlap is the initialiser's problem, not a reason to emit twice.
+    fn emit_global_bytes(&self, text: &mut String, size: i64, writes: &[(i64, i64, u8)]) {
+        let mut sorted: Vec<(i64, i64, u8)> = writes.to_vec();
+        sorted.sort_by_key(|w| w.0);
+        let mut at: i64 = 0;
+        for (offset, value, width) in sorted {
+            if offset < at {
+                continue;
+            }
+            if offset > at {
+                let _ = writeln!(text, "  .zero {}", offset - at);
+                at = offset;
+            }
+            match width {
+                8 => {
+                    let _ = writeln!(text, "  .quad {}", value);
+                }
+                4 => {
+                    let _ = writeln!(text, "  .long {}", value);
+                }
+                2 => {
+                    let _ = writeln!(text, "  .word {}", value);
+                }
+                _ => {
+                    let _ = writeln!(text, "  .byte {}", value);
+                }
+            }
+            at += width as i64;
+        }
+        if size > at {
+            let _ = writeln!(text, "  .zero {}", size - at);
+        }
+        if size < 1 {
+            let _ = writeln!(text, "  .zero 1");
+        }
     }
 
     /// Lay out a class the way the platform does: each field aligned to its own size,
@@ -2416,6 +2513,31 @@ pub fn is_builtin_name(name: &str) -> bool {
 /// size times its length, and an unknown name is 8 because every value the backend
 /// handles today is a machine word. A class is laid out by the backend itself; see
 /// `Codegen::layout`.
+/// The width a slot of this size is written at, in bytes. A slot of a size no
+/// directive matches is written as a word, which is what an unresolved class is.
+fn slot_width(size: i64) -> u8 {
+    match size {
+        1 => 1,
+        2 => 2,
+        4 => 4,
+        _ => 8,
+    }
+}
+
+/// Flatten an initialiser list into the values it writes, in order. `{{1,2},3}` and
+/// `1,2,3` both come out as three values, which is how C fills an array of classes
+/// from a flat list, and HolyC follows C here.
+fn flatten_init(expr: &Expr, out: &mut Vec<Expr>) {
+    match expr {
+        Expr::Init(items) | Expr::Comma(items) => {
+            for item in items {
+                flatten_init(item, out);
+            }
+        }
+        other => out.push(other.clone()),
+    }
+}
+
 pub fn size_of(ty: &Type) -> i64 {
     if ty.pointers > 0 {
         return 8;
