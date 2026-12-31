@@ -198,6 +198,11 @@ impl Codegen {
             let mut pointee = ty.clone();
             pointee.pointers -= 1;
             pointee.array = None;
+            // A pointer whose pointee is a row steps by the row, not by one element:
+            // `a+1` on `I64 a[3][4]` moves thirty-two bytes.
+            if pointee.pointers == 0 && !pointee.more.is_empty() {
+                pointee.array = Some(pointee.more.remove(0));
+            }
             self.size_of_ty(&pointee)
         };
         let lhs_type = self.expr_type(lhs);
@@ -1193,11 +1198,19 @@ impl Codegen {
                         if inner.pointers == 0 {
                             None
                         } else {
-                            Some(Type {
+                            let mut pointee = Type {
                                 pointers: inner.pointers - 1,
                                 array: None,
-                                ..inner
-                            })
+                                ..inner.clone()
+                            };
+                            // A pointer to a row of four is dereferenced to that row:
+                            // `*(a+1)` is an `I64[4]`, and the row's address is the
+                            // value. Reading it as one integer loaded the row's first
+                            // element.
+                            if pointee.pointers == 0 && !pointee.more.is_empty() {
+                                pointee.array = Some(pointee.more.remove(0));
+                            }
+                            Some(pointee)
                         }
                     }
                     UnOp::Not => Some(Type::named("Bool", Span::default())),
@@ -1274,8 +1287,14 @@ impl Codegen {
                         let side = if is_pointer(&l) { l.clone() } else { r.clone() };
                         if let Some(mut t) = side {
                             if t.pointers > 0 || t.array.is_some() {
+                                // The step is the whole element, and for a
+                                // two-dimensional array the element is a row:
+                                // `I64 a[3][4]` plus one is a pointer to four
+                                // integers. Dropping the row here made `*(a+1)` load
+                                // the first integer instead of being the row's
+                                // address, so `*(*(a+1)+2)` read a number as a
+                                // pointer and the program died on it.
                                 t.array = None;
-                                t.more.clear();
                                 t.pointers = t.pointers.max(1);
                                 return Some(t);
                             }
@@ -2477,7 +2496,17 @@ impl Codegen {
                 op: UnOp::Deref,
                 expr: inner,
             } => {
+                // `*(a+1)` on a two-dimensional array is the row, and a row is its
+                // address: loading the first element there gave a number that the
+                // next `+2` treated as a pointer.
+                let pointee_is_row = self
+                    .expr_type(inner)
+                    .map(|t| t.pointers > 0 && t.array.is_none() && !t.more.is_empty())
+                    .unwrap_or(false);
                 self.expr(inner);
+                if pointee_is_row {
+                    return;
+                }
                 // `*s` on a `U8 *` loads one byte. Reading a whole word walked past
                 // the terminator of every string and the loop counted garbage.
                 let size = self
