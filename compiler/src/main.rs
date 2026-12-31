@@ -950,7 +950,11 @@ fn tree_context(
     // Compiler/CompilerA.HH and 1 in Demo/Lectures/MiniCompiler.HC.
     let mut defined_dirs: std::collections::HashMap<String, Vec<(String, Vec<token::Token>)>> =
         std::collections::HashMap::new();
-    let mut tree_items: Vec<(String, ast::Item)> = Vec::new();
+    // The flag says whether the definition came from a header. A header outranks a
+    // `.HC` source of the same name: TempleOS compiles one source at a time, so
+    // `U32 text[TEXT_ROWS][TEXT_COLS]` in `Demo/Games/Maze.HC` must not hide the
+    // kernel's `CTextGlbls text` from `CharDemo.HC` beside it.
+    let mut tree_items: Vec<(String, bool, ast::Item)> = Vec::new();
     for path in paths {
         let Ok(src) = load_expanded(path, search) else {
             continue;
@@ -959,6 +963,10 @@ fn tree_context(
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let is_header = std::path::Path::new(path)
+            .extension()
+            .map(|e| e.eq_ignore_ascii_case("HH"))
+            .unwrap_or(false);
         let Ok(tokens) = preprocess::lex_source(&src, path) else {
             continue;
         };
@@ -970,7 +978,11 @@ fn tree_context(
             defineprint_names(&tokens, &mut declared);
             consteval::collect_in_items(&program.items, &mut constants);
             // The rest of the tree is what this file is allowed to know about: its
-            // classes, its globals and its signatures.
+            // classes, its globals and its signatures. Only headers travel: TempleOS
+            // compiles one `.HC` at a time, so a global in a neighbouring source is
+            // not visible. `Demo/Games/Maze.HC` declares `U32 text[TEXT_ROWS][TEXT_COLS]`
+            // and that was hiding the kernel's `CTextGlbls text` from `CharDemo.HC`
+            // beside it, which then reported `U32 has no field font`.
             tree_items.extend(program.items.iter().filter_map(|item| {
                 let kept = match item {
                     ast::Item::Class(_) | ast::Item::Decl(_) => Some(item.clone()),
@@ -980,7 +992,7 @@ fn tree_context(
                     })),
                     _ => None,
                 };
-                kept.map(|item| (dir.clone(), item))
+                kept.map(|item| (dir.clone(), is_header, item))
             }));
         }
         for (name, body) in preprocess::defines_in(&tokens, &src) {
@@ -1027,7 +1039,7 @@ fn tree_context(
     // `Unit` is a game piece in one app and a font unit in another. A file sees the
     // rest of the tree first and then its own directory's definitions, so the ones
     // written next to it win.
-    let mut dirs: Vec<String> = tree_items.iter().map(|(dir, _)| dir.clone()).collect();
+    let mut dirs: Vec<String> = tree_items.iter().map(|(dir, _, _)| dir.clone()).collect();
     dirs.sort();
     dirs.dedup();
     let mut preludes: std::collections::HashMap<String, ast::Program> =
@@ -1046,15 +1058,15 @@ fn tree_context(
         // files when it was tried.
         let own_classes: std::collections::HashSet<String> = tree_items
             .iter()
-            .filter(|(d, _)| d == dir)
-            .filter_map(|(_, item)| match item {
+            .filter(|(d, _, _)| d == dir)
+            .filter_map(|(_, _, item)| match item {
                 ast::Item::Class(c) => Some(c.name.clone()),
                 _ => None,
             })
             .collect();
         let mut items: Vec<ast::Item> = Vec::new();
         for rank in 0..3 {
-            items.extend(tree_items.iter().filter_map(|(d, item)| {
+            items.extend(tree_items.iter().filter_map(|(d, header, item)| {
                 let distance = if d == dir {
                     2
                 } else if dir.starts_with(&format!("{}/", d)) {
@@ -1062,7 +1074,31 @@ fn tree_context(
                 } else {
                     0
                 };
-                if distance != rank {
+                if distance != rank || *header {
+                    return None;
+                }
+                if rank < 2 {
+                    if let ast::Item::Class(c) = item {
+                        if own_classes.contains(&c.name) {
+                            return None;
+                        }
+                    }
+                }
+                Some(item.clone())
+            }));
+        }
+        // Headers last, in the same distance order: a declaration in a header wins
+        // over a same-named one in a source file.
+        for rank in 0..3 {
+            items.extend(tree_items.iter().filter_map(|(d, header, item)| {
+                let distance = if d == dir {
+                    2
+                } else if dir.starts_with(&format!("{}/", d)) {
+                    1
+                } else {
+                    0
+                };
+                if distance != rank || !*header {
                     return None;
                 }
                 if rank < 2 {
