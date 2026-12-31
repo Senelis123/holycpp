@@ -2032,7 +2032,9 @@ impl Codegen {
                     const INDIRECT_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
                     // A class by value takes two registers here as it does in a direct
                     // call: `f(q)` through a function pointer returned 204 for 42 when
-                    // only the first word was passed.
+                    // only the first word was passed. A class of more than sixteen
+                    // bytes goes on the stack and takes no register, as it does in a
+                    // direct call: `g(b)` returned 9 for 6 before this.
                     let words: Vec<usize> = args
                         .iter()
                         .map(|arg| match arg {
@@ -2043,18 +2045,66 @@ impl Codegen {
                             _ => 1,
                         })
                         .collect();
-                    let n: usize = words.iter().sum();
-                    if n > INDIRECT_REGS.len() {
-                        self.error(
-                            Span::default(),
-                            "an indirect call with more than six registers of arguments is not supported yet",
-                        );
-                        return;
+                    let mem: Vec<Option<i64>> = args
+                        .iter()
+                        .map(|arg| self.expr_type(arg).and_then(|t| self.memory_class(&t)))
+                        .collect();
+                    let mut n = 0usize;
+                    let mut spilled = false;
+                    let mut on_stack = vec![false; args.len()];
+                    let mut stack_words = 0usize;
+                    for (i, count) in words.iter().enumerate() {
+                        if let Some(size) = mem[i] {
+                            on_stack[i] = true;
+                            stack_words += ((size + 7) / 8) as usize;
+                        } else if !spilled && n + count <= INDIRECT_REGS.len() {
+                            n += count;
+                        } else {
+                            spilled = true;
+                            on_stack[i] = true;
+                            stack_words += count;
+                        }
                     }
+                    // The address waits in a frame slot: a stack argument now sits
+                    // where the old `pop r11` used to find the callee.
+                    let slot = self.mem_temp(8);
                     self.expr(callee);
-                    self.out.push_str("  push rax\n");
-                    for (arg, count) in args.iter().zip(words.iter()) {
-                        if *count == 2 {
+                    let _ = writeln!(self.out, "  mov [rbp{}], rax", slot);
+                    let pad = stack_words % 2;
+                    if pad == 1 {
+                        self.out.push_str("  sub rsp, 8\n");
+                    }
+                    for i in (0..args.len()).rev() {
+                        if !on_stack[i] {
+                            continue;
+                        }
+                        let arg = &args[i];
+                        if let Some(size) = mem[i] {
+                            self.lvalue_from = "indirect-memory";
+                            if !self.value_addr(arg) {
+                                return;
+                            }
+                            for w in (0..((size + 7) / 8)).rev() {
+                                let _ = writeln!(self.out, "  push qword ptr [rax+{}]", 8 * w);
+                            }
+                        } else if words[i] == 2 {
+                            self.lvalue_from = "indirect-stack";
+                            if !self.lvalue_addr(arg) {
+                                return;
+                            }
+                            self.out.push_str("  push qword ptr [rax+8]\n");
+                            self.out.push_str("  push qword ptr [rax]\n");
+                        } else {
+                            self.expr(arg);
+                            self.out.push_str("  push rax\n");
+                        }
+                    }
+                    for i in 0..args.len() {
+                        if on_stack[i] {
+                            continue;
+                        }
+                        let arg = &args[i];
+                        if words[i] == 2 {
                             self.lvalue_from = "indirect-call";
                             if !self.lvalue_addr(arg) {
                                 return;
@@ -2066,10 +2116,13 @@ impl Codegen {
                             self.out.push_str("  push rax\n");
                         }
                     }
-                    for reg in INDIRECT_REGS.iter().take(n).rev() {
-                        let _ = writeln!(self.out, "  pop {}", reg);
+                    for reg in INDIRECT_REGS.iter().enumerate().take(n).rev() {
+                        let _ = writeln!(self.out, "  pop {}", reg.1);
                     }
-                    self.out.push_str("  pop r11\n  call r11\n");
+                    let _ = writeln!(self.out, "  mov r11, [rbp{}]\n  call r11", slot);
+                    if stack_words > 0 {
+                        let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
+                    }
                     return;
                 }
                 let Expr::Ident(name) = &**callee else {
