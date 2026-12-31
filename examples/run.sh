@@ -139,6 +139,8 @@ check strinit 99
 check arrayarith 42
 # A two-dimension array of pointers, indexed twice.
 check gridptr 42
+# A float next to an integer: conversion on assignment and in arithmetic.
+check floatmix 36
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
