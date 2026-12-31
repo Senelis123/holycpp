@@ -60,6 +60,13 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
+`examples/run.sh` builds, links, runs and checks all twenty examples, and the six newest
+are the shapes the corpus itself exposed rather than invented exercises: a bare `case:`
+that takes one more than the case before it, one label name written twice in a function,
+a global named after a register, two declarators on one line, inheritance with a union in
+the middle, and `sizeof` in an array dimension. Each one exits with the answer worked out
+from the language rule, not from what the compiler happened to print.
+
 Pointed at the whole TempleOS mirror (`--include mirror/TempleOSCD`), the same 99 files
 yield 152,425 tokens instead of 136,584 and 702 functions instead of 649, and the compiled
 count falls from 12 to 10 because the headers bring in code the backend does not handle
