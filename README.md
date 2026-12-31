@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all fifty examples. Four of them
+`examples/run.sh` builds, links, runs and checks all fifty-two examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -72,12 +72,32 @@ value in the first element, and `s++` on a `U8 *` moving eight bytes and truncat
 pointer to a byte - which walked off the end of every string. `F32` is now eight bytes,
 which is not the C ABI's `F32`; use `F64` for anything that has to match C.
 
-One shape is still wrong and is written down rather than hidden: returning a class larger
-than sixteen bytes by value. The C ABI passes a hidden pointer for that, this backend does
-not, and a probe of it (`Outer` with an `Inner` field, twenty-four bytes) returned 1 where
-6 was right. Passing such a class as an argument has the same gap. It is the next thing to
-fix, and until then it is a wrong answer, not a refusal - worth knowing before trusting a
-program that returns a big class.
+A class larger than sixteen bytes now goes through memory, which is what the C ABI does
+with it: an argument is copied onto the caller's stack and takes no register, and a return
+is handed a pointer to write through, in `rdi`, so every other argument shifts one register
+along. `examples/bigclass.HC` passes and returns a twenty-four byte class in the middle of
+an argument list and at the end of it, and the same program built with gcc gives the same
+answer. What used to be here, a probe of `Outer` with an `Inner` field that returned 1 where
+6 was right, is fixed.
+
+One part of that shape is still refused rather than answered: a function that promises a
+class of more than sixteen bytes and returns something that is not that class. TempleOS's
+own `Adam/Opt/Utils/Merge.HC` declares `CDirEntry MGFind(...)` and returns a pointer, and
+copying that pointer's bytes out as if they were the class would be a silent wrong answer,
+so the backend says "this function returns a class of 1536 bytes, but the value is a
+CDirEntry" and stops. Three files are refused for that, which is why the compiled count
+below is 391 and not 394.
+
+`examples/classidx.HC` is the other half of the same work. An index into an array of
+classes steps one class, and the backend was stepping one word: `Big g[3]; g[1]` landed
+inside `g[0]`, so every store through it overwrote a neighbour and `Sum(g[1])` read the
+wrong fields. The element size now comes from the class table. Two smaller corrections came
+with it. A built-in type name is a type and never a class, because `Kernel/KernelA.HH`
+really does declare `I64i union I64` and `I32i union I32`, and letting that union answer for
+`I64` made every `I64` local a 512-byte slot and made `x = y` look like a class copy. And an
+array dimension the parser cannot fold is still an array: `CMemUnused
+*heap_hash[MEM_HEAP_HASH_SIZE/sizeof(U8 *)]` is an array of pointers, and dropping the
+brackets made `heap_hash[i]` read as the class those pointers point at.
 
 Six more are the closest thing here to running TempleOS code: a linked-list queue with
 insert and count, a bubble sort over an array reached through a pointer, a byte-copy loop,
@@ -147,15 +167,15 @@ several programs define the same class name differently: `Unit` is a checkers pi
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
 that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
 1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
-the 507 files parses, 1,946 semantic errors are reported, and the backend refuses
-2,861 constructs; every one of those numbers is printed by the tool rather than claimed
+the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
+2,897 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-394 compiled to assembly with no refusal at all. The gap between 507 and 394 is where the
+391 compiled to assembly with no refusal at all. The gap between 507 and 391 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
@@ -167,7 +187,7 @@ accepts that and hands over the address of a temporary, which is not the bit ind
 meant, so this compiler refuses it and says "the address of a constant is not an address"
 rather than reproducing the slip.
 
-Every one of those 394 files also assembles: `examples/assemble.sh` writes each file's
+Every one of those 391 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 That check found twelve files whose output gcc refused. `dx` is an ordinary global in
 `Demo/Graphics/Bounce.HC` and a register name at the same time, so `lea rax, [rip+dx]`
