@@ -165,6 +165,9 @@ check bigswap 56
 check bignest 200
 check bigseven 36
 check ifnbig 6
+# A float compound step is float arithmetic, and a pointer global holds an address.
+check floatstep 42
+check strglobal 42
 # `&&` and `||` do not evaluate the right side when the left one decides.
 check shortcircuit 42
 # An unsigned divide, shift and compare, and a pointer difference used as a count.
