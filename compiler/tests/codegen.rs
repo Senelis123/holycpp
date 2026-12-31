@@ -748,3 +748,15 @@ fn or_skips_the_right_side_when_the_left_one_decides() {
     let a = asm("I64 f(I64 n)\n{\n  if (1 || (n=5))\n    n=9;\n  return n;\n}\n");
     assert!(a.contains("jne .Lshort"), "{}", a);
 }
+
+#[test]
+fn a_float_compound_step_uses_float_arithmetic() {
+    let a = asm("I64 f()\n{\n  F64 s=0.0;\n  s+=0.5;\n  return 0;\n}\n");
+    assert!(a.contains("addsd xmm0, xmm1"), "{}", a);
+}
+
+#[test]
+fn a_pointer_global_holds_the_address_of_its_string() {
+    let a = asm("U8 *S=\"a string longer than eight\";\nI64 Main()\n{\n  return S[0];\n}\n");
+    assert!(a.contains(".quad .Lstr"), "{}", a);
+}
