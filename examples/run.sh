@@ -160,6 +160,7 @@ check matrixparam 42
 check rowptr 42
 check u64wrap 42
 check typedefs 42
+check rowparam 42
 check castptr 42
 # A class of more than sixteen bytes returned through a function pointer.
 check fnptrret 42
