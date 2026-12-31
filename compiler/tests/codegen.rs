@@ -696,3 +696,15 @@ fn a_u32_load_is_zero_extended() {
     assert!(a.contains("mov eax, dword ptr [rax]"), "{}", a);
     assert!(!a.contains("movsxd rax, dword ptr [rax]"), "{}", a);
 }
+
+#[test]
+fn a_parenthesised_name_stays_a_multiplication() {
+    let a = asm("I64 main(){ I64 i=3; return (i)*2; }\n");
+    assert!(a.contains("imul rax, rcx"), "{}", a);
+}
+
+#[test]
+fn a_cast_to_a_class_pointer_parses() {
+    let a = asm("class A{I64 v;};\nI64 main(){ A b; A *p=(A *)&b; return p->v; }\n");
+    assert!(a.contains("add rax, 0") || a.contains("mov rax, [rax]"), "{}", a);
+}
