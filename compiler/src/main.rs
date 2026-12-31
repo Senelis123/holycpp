@@ -10,6 +10,21 @@ use std::process::ExitCode;
 use holycpp::{ast, codegen, consteval, decode, parser, preprocess, sema, share, token};
 
 fn main() -> ExitCode {
+    // A long chain of operators is a deep tree, and the backend walks it by recursion:
+    // five thousand `+` terms overflowed the default stack and killed the compiler with
+    // "has overflowed its stack" instead of compiling the file. The work runs on a
+    // thread with room for it, which is what a batch compiler should do.
+    let worker = std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(run)
+        .expect("the compiler thread could not be started");
+    match worker.join() {
+        Ok(code) => code,
+        Err(_) => ExitCode::from(1),
+    }
+}
+
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("lex") => match args.get(2) {
