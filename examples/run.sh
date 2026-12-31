@@ -127,6 +127,8 @@ check ifnbig 6
 # A field of a class a call returned, and a whole class copied through a pointer.
 check bigfield 116
 check derefbig 200
+# Values at file scope: a scalar, a byte array and a two-dimension array.
+check globalinit 203
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
