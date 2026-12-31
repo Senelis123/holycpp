@@ -299,7 +299,7 @@ impl Codegen {
         }
         self.error(
             Span::default(),
-            "passing this class by value needs a variable, a field, an element or a call",
+            "this class value needs a variable, a field, an element or a call that returns one",
         );
         false
     }
@@ -837,7 +837,11 @@ impl Codegen {
                         self.error(Span::default(), ". needs a value, not a pointer");
                         return false;
                     }
-                    if !self.lvalue_addr(base) {
+                    // `Make(2).a` reads a field of a class a call returned. The value
+                    // has an address because the callee filled a temporary the caller
+                    // owns, so the base is evaluated rather than addressed.
+                    self.lvalue_from = "member-base";
+                    if !self.value_addr(base) {
                         return false;
                     }
                 }
