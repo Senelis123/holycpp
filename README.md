@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all sixty-two examples. Four of them
+`examples/run.sh` builds, links, runs and checks all sixty-three examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -229,7 +229,12 @@ points at: a global's storage was reached with `lea` whatever its type, and a po
 variable is a load. And an index into an array of pointers stepped one byte instead of
 eight, because dropping an array dimension also dropped the pointer count, so `names[1]`
 landed inside `names[0]` and every read through it was a neighbour's bytes. Both are in
-`examples/globptr.HC`, gcc-verified.
+`examples/globptr.HC`, gcc-verified. The third came from the same probe: an array of
+classes passed to a pointer parameter counted its element's two registers as two
+arguments, so `Sum(t,2)` handed the callee the first two fields of `t[0]` instead of the
+array's address, and every read through the parameter went off into memory that was not
+there. An array argument now passes one word, its address, which is
+`examples/classparam.HC`, gcc-verified at 42.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
