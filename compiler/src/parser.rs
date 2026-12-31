@@ -45,6 +45,10 @@ pub struct Parser<'a> {
     /// Extra items produced by one source statement, such as the second and third
     /// declarator of `I64 a, b, c;`. The parser hands them out one at a time.
     pending: Vec<Item>,
+    /// The value of every enum constant seen so far, so an array bound can use one:
+    /// `I64 a[B*20]` is an array of 820 slots, and reading the bound as a length the
+    /// parser could not fold gave it one slot and a silent out-of-bounds write.
+    constants: std::collections::HashMap<String, crate::consteval::Value>,
 }
 
 impl<'a> Parser<'a> {
@@ -69,6 +73,7 @@ impl<'a> Parser<'a> {
             known_types: HashSet::new(),
             errors: Vec::new(),
             pending: Vec::new(),
+            constants: std::collections::HashMap::new(),
         }
     }
 
@@ -480,6 +485,34 @@ impl<'a> Parser<'a> {
         class_item
     }
 
+    /// The length of an array dimension. A literal is itself; anything else is
+    /// folded, so `2*3`, `B*20` and `1<<4` are lengths and not "unknown". Zero still
+    /// means a length this parser cannot work out, which is what the backend reads
+    /// as one element.
+    fn array_bound(&mut self) -> usize {
+        let Some(expr) = self.parse_assign() else {
+            return 0;
+        };
+        match &expr {
+            Expr::Int(n) => *n as usize,
+            other => match crate::consteval::eval(other, &self.constants) {
+                Some(value) => value.v as usize,
+                None => 0,
+            },
+        }
+    }
+
+    /// The value of a variant with no initialiser: one past the variant before it.
+    fn next_enum_value(&self, variants: &[crate::ast::EnumVariant]) -> f64 {
+        match variants.last() {
+            Some(previous) => match self.constants.get(&previous.name) {
+                Some(value) => value.v + 1.0,
+                None => 0.0,
+            },
+            None => 0.0,
+        }
+    }
+
     fn parse_enum_item(&mut self) -> Item {
         let span = self.span();
         self.bump(); // 'enum'
@@ -493,16 +526,30 @@ impl<'a> Parser<'a> {
         let mut variants = Vec::new();
         if self.eat(Kind::LBrace) {
             while !self.at(Kind::RBrace) && !self.at(Kind::Eof) {
-                if let Kind::Ident = self.peek() {
-                    variants.push(self.bump().text);
+                let name = if let Kind::Ident = self.peek() {
+                    self.bump().text
                 } else {
                     self.bump();
                     continue;
+                };
+                // `A = 1` and `A,` and `A`. The value used to be parsed and thrown
+                // away, which left `A` as a name the backend had never heard of.
+                let value = if self.eat(Kind::Assign) {
+                    self.parse_assign()
+                } else {
+                    None
+                };
+                let folded = match &value {
+                    Some(expr) => crate::consteval::eval(expr, &self.constants),
+                    None => Some(crate::consteval::Value {
+                        v: self.next_enum_value(&variants),
+                        integer: true,
+                    }),
+                };
+                if let Some(folded) = folded {
+                    self.constants.insert(name.clone(), folded);
                 }
-                // `A = 1` and `A,` and `A`
-                if self.eat(Kind::Assign) {
-                    let _ = self.parse_assign();
-                }
+                variants.push(crate::ast::EnumVariant { name, value });
                 if !self.eat(Kind::Comma) {
                     break;
                 }
@@ -741,18 +788,13 @@ impl<'a> Parser<'a> {
                 // read as the class the pointers point at. Zero means "an array of
                 // a length the parser cannot fold yet", and the size of one element
                 // is all this backend needs.
-                array = Some(0);
-                if let Some(Expr::Int(n)) = self.parse_assign() {
-                    array = Some(n as usize);
-                }
+                array = Some(self.array_bound());
             }
             self.expect(Kind::RBracket, "]");
             while self.eat(Kind::LBracket) {
                 let mut n = 0usize;
                 if !self.at(Kind::RBracket) {
-                    if let Some(Expr::Int(v)) = self.parse_assign() {
-                        n = v as usize;
-                    }
+                    n = self.array_bound();
                 }
                 more.push(n);
                 self.expect(Kind::RBracket, "]");
@@ -951,11 +993,9 @@ impl<'a> Parser<'a> {
                 // the parser cannot fold yet is not an error, it is a later pass.
                 let mut n = 0usize;
                 if !self.at(Kind::RBracket) {
-                    // Zero marks an array whose length is not a literal yet; see
+                    // Zero marks an array whose length the parser cannot fold; see
                     // `type_after_pointer` above.
-                    if let Some(Expr::Int(v)) = self.parse_assign() {
-                        n = v as usize;
-                    }
+                    n = self.array_bound();
                 }
                 if had_brackets && decl_ty.array.is_some() {
                     // A second pair of brackets is a second dimension.
