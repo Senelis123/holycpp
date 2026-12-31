@@ -83,6 +83,19 @@ check shifts 42
 # A function that returns a class: nine to sixteen bytes come back in rax:rdx, and the
 # assignment that receives them has to store both words.
 check retclass 42
+# The rest of the probing batch: a pointer difference in elements, a class among stack
+# arguments, a call through a function pointer with a class argument, a class field that
+# is a class, an array of classes inside a class, byte stores through a pointer, a
+# switch on a U8, a for with a comma step, and do/while.
+check ptrdiff 3
+check manyargs 41
+check fnptrclass 42
+check nestedclass 10
+check classarrayinclass 9
+check bytestore 230
+check u8switch 30
+check commaloop 24
+check dowhile 10
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
