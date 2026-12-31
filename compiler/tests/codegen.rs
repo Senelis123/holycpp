@@ -643,3 +643,15 @@ fn a_two_dimension_array_of_pointers_indexes_by_address() {
     assert!(a.contains("mov rcx, 16"), "{}", a);
     assert!(a.contains("mov rcx, 8"), "{}", a);
 }
+
+#[test]
+fn an_integer_next_to_a_float_is_converted() {
+    let a = asm("I64 main(){ F64 y=2.0; return (I64)(y*12); }\n");
+    assert!(a.contains("cvtsi2sd"), "{}", a);
+}
+
+#[test]
+fn a_float_assigned_to_an_integer_is_converted() {
+    let a = asm("I64 main(){ F64 x=3.5; I64 i=x; return i; }\n");
+    assert!(a.contains("cvttsd2si"), "{}", a);
+}
