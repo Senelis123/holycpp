@@ -791,3 +791,10 @@ fn an_array_plus_one_is_a_pointer_to_an_element() {
     assert!(a.contains("imul rcx, 8"), "{}", a);
     assert!(a.contains("mov [rcx], rax"), "{}", a);
 }
+
+#[test]
+fn a_narrow_local_is_read_at_its_own_width() {
+    let a = asm("I64 Main()\n{\n  I32 i=2147483647;\n  i=i+1;\n  return 0;\n}\n");
+    assert!(a.contains("movsxd rax, dword ptr [rbp"), "{}", a);
+    assert!(a.contains("mov dword ptr [rbp"), "{}", a);
+}
