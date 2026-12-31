@@ -451,19 +451,70 @@ impl Codegen {
                 let size = self.size_of_ty(&d.ty);
                 let _ = writeln!(text, ".globl {}", symbol(&d.name));
                 let _ = writeln!(text, "{}:", symbol(&d.name));
+                // `I64 g[4]=1,2,3,4;` at file scope used to fall through to `.zero`,
+                // so a global array of constants read back as four zeros. Each literal
+                // is written out, and whatever is left of the array stays zero.
+                let mut written = 0i64;
+                let mut handled = false;
                 match &d.init {
                     Some(Expr::Int(v)) if size == 8 => {
                         let _ = writeln!(text, "  .quad {}", v);
+                        handled = true;
                     }
                     Some(Expr::Int(v)) if size == 4 => {
                         let _ = writeln!(text, "  .long {}", v);
+                        handled = true;
                     }
                     Some(Expr::Int(v)) if size == 1 => {
                         let _ = writeln!(text, "  .byte {}", v);
+                        handled = true;
                     }
-                    _ => {
-                        let _ = writeln!(text, "  .zero {}", size.max(1));
+                    Some(Expr::Comma(list)) if d.ty.array.is_some() => {
+                        let bare = Type {
+                            array: None,
+                            more: Vec::new(),
+                            ..d.ty.clone()
+                        };
+                        let width = self.size_of_ty(&bare).max(1);
+                        handled = true;
+                        for item in list {
+                            let value = match item {
+                                Expr::Int(v) => Some(*v),
+                                Expr::Char(c) => Some(*c as i64),
+                                _ => None,
+                            };
+                            let Some(value) = value else {
+                                self.error(
+                                    Span::default(),
+                                    "a global array initialiser needs values this backend can write as data",
+                                );
+                                written = size;
+                                break;
+                            };
+                            match width {
+                                8 => {
+                                    let _ = writeln!(text, "  .quad {}", value);
+                                }
+                                4 => {
+                                    let _ = writeln!(text, "  .long {}", value);
+                                }
+                                2 => {
+                                    let _ = writeln!(text, "  .word {}", value);
+                                }
+                                _ => {
+                                    let _ = writeln!(text, "  .byte {}", value);
+                                }
+                            }
+                            written += width;
+                            if written >= size {
+                                break;
+                            }
+                        }
                     }
+                    _ => {}
+                }
+                if !handled || written < size {
+                    let _ = writeln!(text, "  .zero {}", (size - written).max(1));
                 }
             }
         }
