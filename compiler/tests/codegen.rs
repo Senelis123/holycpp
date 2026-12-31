@@ -835,3 +835,11 @@ fn a_table_of_text_starts_each_row() {
     let a = asm("U8 Names[2][4]=\"ab\",\"cd\";\nI64 Main()\n{\n  return Names[1][0];\n}\n");
     assert!(a.contains(".byte 99"), "{}", a);
 }
+
+#[test]
+fn a_row_of_text_and_numbers_starts_at_its_own_row() {
+    // The values arrive flattened; a row's worth of fields is one record.
+    let a = asm("class S { U8 n[4]; I64 k; };\nS g[2]={{\"ab\",1},{\"cd\",2}};\nI64 Main()\n{\n  return g[1].k;\n}\n");
+    assert!(a.contains(".byte 99"), "{}", a);
+    assert!(a.contains(".quad 2"), "{}", a);
+}
