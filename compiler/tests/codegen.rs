@@ -768,3 +768,17 @@ fn an_array_member_decays_to_its_address() {
     let a = asm("class S { I64 v[3]; };\nI64 Main()\n{\n  S s;\n  I64 *p=s.v;\n  return 0;\n}\n");
     assert!(a.contains("lea rax, [rbp-24]"), "{}", a);
 }
+
+#[test]
+fn a_two_word_class_from_a_call_fills_the_whole_slot() {
+    let a = asm(
+        "class S { I64 v[2]; };\nS Make(I64 a)\n{\n  S s;\n  s.v[0]=a;\n  s.v[1]=2;\n  return s;\n}\nI64 Main()\n{\n  S t=Make(40);\n  return 0;\n}\n",
+    );
+    assert!(a.contains("mov [rbp-8], rdx"), "{}", a);
+}
+
+#[test]
+fn an_unsized_byte_array_takes_its_length_from_the_text() {
+    let a = asm("I64 Main()\n{\n  U8 s[]=\"hi there\";\n  return s[0];\n}\n");
+    assert!(a.contains("[rbp-8], 0"), "{}", a);
+}
