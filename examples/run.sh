@@ -165,6 +165,9 @@ check bigswap 56
 check bignest 200
 check bigseven 36
 check ifnbig 6
+# An unsigned divide, shift and compare, and a pointer difference used as a count.
+check udiv 42
+check ptrdiffscale 32
 # A field of a class a call returned, and a whole class copied through a pointer.
 check bigfield 116
 check derefbig 200
