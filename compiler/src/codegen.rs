@@ -1104,7 +1104,11 @@ impl Codegen {
                 // eight, so `g[1]` landed inside `g[0]` and every store through it
                 // overwrote a neighbour.
                 let size = self.size_of_ty(&elem);
-                if base_type.pointers > 0 {
+                // An array base gives its element's address; a pointer base has to be
+                // loaded first. Reading `grid[1][1]` on `P *grid[2][2]` loaded the
+                // pointer in `grid[1][0]` and stepped from that, so the second index
+                // walked off into nothing.
+                if base_type.pointers > 0 && base_type.array.is_none() {
                     self.expr(base);
                 } else if !self.lvalue_addr(base) {
                     return false;
