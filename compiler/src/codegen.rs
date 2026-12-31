@@ -2059,6 +2059,24 @@ impl Codegen {
                     ),
                 }
             }
+            // `a ? b : c` is a branch that leaves one of two values in rax. HolyC
+            // inherits it from C, the language plan keeps it, and the backend used to
+            // refuse it outright.
+            Expr::Ternary {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let n = self.next_label();
+                self.expr(cond);
+                self.out.push_str("  test rax, rax\n");
+                let _ = writeln!(self.out, "  je .Lelse{}", n);
+                self.expr(then);
+                let _ = writeln!(self.out, "  jmp .Lend{}", n);
+                let _ = writeln!(self.out, ".Lelse{}:", n);
+                self.expr(otherwise);
+                let _ = writeln!(self.out, ".Lend{}:", n);
+            }
             Expr::Binary { op, lhs, rhs } => {
                 let lhs_float = self.value_is_float(lhs) == Some(true);
                 let rhs_float = self.value_is_float(rhs) == Some(true);
