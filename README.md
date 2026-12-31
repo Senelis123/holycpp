@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all sixty-eight examples. Four of them
+`examples/run.sh` builds, links, runs and checks all sixty-nine examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -259,6 +259,12 @@ Pointer arithmetic looked only at `pointers`, so an array name did not decay: `t
 `P t[2]` added one byte instead of one class, and the store through the result landed
 inside `t[0]` while the read looked at `t[1]`. An array name now steps one element,
 `examples/arrayarith.HC`, gcc-verified at 42.
+
+A two-dimension array of pointers was the same mistake in the other direction: the
+second index loaded the pointer sitting in `grid[1][0]` and stepped from that value
+instead of taking the address of the slot, so `P *grid[2][2]; grid[1][1]=&b;` wrote into
+memory the program never owned and the read crashed. An array base gives its element's
+address; only a pointer base is loaded. `examples/gridptr.HC`, gcc-verified at 42.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
