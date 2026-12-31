@@ -675,3 +675,11 @@ fn sizeof_an_array_of_classes_is_the_whole_array() {
     let a = asm("class P{I64 x,y;};\nI64 main(){ P t[3]; return (I64)sizeof(t); }\n");
     assert!(a.contains("mov rax, 48"), "{}", a);
 }
+
+#[test]
+fn a_32_bit_sum_wraps_at_32_bits() {
+    let a = asm("I64 main(){ U32 a=1; U32 b=2; return a+b; }\n");
+    assert!(a.contains("mov eax, eax"), "{}", a);
+    let b = asm("I64 main(){ I32 a=1; I32 b=2; return a+b; }\n");
+    assert!(b.contains("movsxd rax, eax"), "{}", b);
+}
