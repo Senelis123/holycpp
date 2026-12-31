@@ -1206,39 +1206,27 @@ impl<'a> Parser<'a> {
                     // prototype could not be written at all. The dimensions are read
                     // and dropped; the parameter is a pointer to the element.
                     let mut ty = ty;
-                    let mut dimensions = 0;
+                    // Every dimension is read, and only the first one decays: the
+                    // parameter of `I64 sum(I64 m[2][3])` is a pointer whose pointee is
+                    // a row of three, so `m[i][j]` steps twenty-four bytes for `i` and
+                    // eight for `j`. Dropping the later dimensions made the second
+                    // index step a whole row instead of an element.
+                    let mut dims: Vec<usize> = Vec::new();
                     while self.at(Kind::LBracket) {
-                        dimensions += 1;
-                        let mut depth = 0;
-                        while !self.at(Kind::Eof) {
-                            match self.peek() {
-                                Kind::LBracket => {
-                                    depth += 1;
-                                    self.bump();
-                                }
-                                Kind::RBracket => {
-                                    depth -= 1;
-                                    self.bump();
-                                    if depth == 0 {
-                                        break;
-                                    }
-                                }
-                                _ => {
-                                    self.bump();
-                                }
-                            }
+                        self.bump();
+                        let mut n = 0usize;
+                        if !self.at(Kind::RBracket) {
+                            n = self.array_bound();
                         }
+                        self.expect(Kind::RBracket, "]");
+                        dims.push(n);
+                    }
+                    // A parameter with no brackets keeps the type it was written
+                    // with; only a bracketed one decays to a pointer.
+                    if !dims.is_empty() {
                         ty.pointers = ty.pointers.max(1);
                         ty.array = None;
-                    }
-                    // A two-dimensional parameter is a pointer to an array, and this
-                    // compiler has no type for that yet. Saying so is the honest
-                    // answer: a plain pointer would index with the wrong stride and
-                    // read the wrong element without a word of warning.
-                    if dimensions > 1 {
-                        self.error(
-                            "an array parameter of more than one dimension is not supported yet",
-                        );
+                        ty.more = dims.into_iter().skip(1).collect();
                     }
                     let default = if self.eat(Kind::Assign) {
                         self.parse_assign()
