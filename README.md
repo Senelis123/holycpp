@@ -103,8 +103,8 @@ class of more than sixteen bytes and returns something that is not that class. T
 own `Adam/Opt/Utils/Merge.HC` declares `CDirEntry MGFind(...)` and returns a pointer, and
 copying that pointer's bytes out as if they were the class would be a silent wrong answer,
 so the backend says "this function returns a class of 1536 bytes, but the value is a
-CDirEntry" and stops. Three files are refused for that, which is why the compiled count
-below is 340 and not 394.
+CDirEntry" and stops. Three files are refused for that, which is one of the reasons
+the compiled count below is 340 rather than 394.
 
 `examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
 of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
