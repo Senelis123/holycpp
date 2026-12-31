@@ -530,6 +530,12 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     for e in sema_errors.iter().take(10) {
         eprintln!("sema: {}", e);
     }
+    // Every semantic error, for asking what they are made of rather than guessing.
+    if std::env::var("HOLYC_DEBUG_SEMA").is_ok() {
+        for e in &sema_errors {
+            eprintln!("sema-error: {}", e.message);
+        }
+    }
     // The first ten errors say what broke first, not what breaks most. A grouped
     // tally says where the work is, which is what a whole-tree run is for.
     let mut sema_kinds: Vec<(String, usize)> = Vec::new();
@@ -1194,7 +1200,19 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         if std::env::var("HOLYC_DEBUG_LAYOUT").is_ok() {
             eprintln!("file {}", path);
         }
-        let (_, codegen_errors) = codegen::Codegen::new().compile_with(&program, prelude);
+        let (asm, codegen_errors) = codegen::Codegen::new().compile_with(&program, prelude);
+        // `HOLYC_ASM_DIR` writes every file's assembler out, so the number "compiled to
+        // assembly" can be checked by an assembler instead of trusted. A backend that
+        // emits text the assembler rejects has not compiled anything.
+        if let Ok(out) = std::env::var("HOLYC_ASM_DIR") {
+            if codegen_errors.is_empty() {
+                let name = path
+                    .trim_start_matches('/')
+                    .replace(['/', '\\'], "__");
+                let _ = std::fs::create_dir_all(&out);
+                let _ = std::fs::write(std::path::Path::new(&out).join(name + ".s"), &asm);
+            }
+        }
         if !codegen_errors.is_empty() {
             first_build_failure.get_or_insert(format!("{}: {}", path, codegen_errors[0]));
             // Which refusal is the *first* one a file hits says where a single fix
