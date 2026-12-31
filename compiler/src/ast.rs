@@ -81,8 +81,16 @@ pub struct ClassDef {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnumDef {
     pub name: Option<String>,
-    pub variants: Vec<String>,
+    pub variants: Vec<EnumVariant>,
     pub span: Span,
+}
+
+/// One constant of an `enum`. The value is `None` for `enum {A, B}`, where HolyC
+/// counts on from the one before, and `Some(expr)` for `enum {A = 1<<4}`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnumVariant {
+    pub name: String,
+    pub value: Option<Expr>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
