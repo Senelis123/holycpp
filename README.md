@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 132 tests.
+x86-64 backend, with 133 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -112,7 +112,7 @@ app and a soldier in another, and `MySpring` is defined in six files. On the ful
 that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
 1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
 the 507 files parses, 1,946 semantic errors are reported, and the backend refuses
-2,863 constructs; every one of those numbers is printed by the tool rather than claimed
+2,861 constructs; every one of those numbers is printed by the tool rather than claimed
 here.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
@@ -122,6 +122,14 @@ file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-ch
 394 compiled to assembly with no refusal at all. The gap between 507 and 394 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
+
+Three of the files the backend still refuses are refused for a reason worth naming: they
+ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
+with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
+while `DocForm.HC` and `MakeDoc.HC` do the same with `DOCEf_DFT_LEN`, which is 60. TempleOS
+accepts that and hands over the address of a temporary, which is not the bit index anyone
+meant, so this compiler refuses it and says "the address of a constant is not an address"
+rather than reproducing the slip.
 
 Every one of those 394 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
