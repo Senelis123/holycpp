@@ -124,6 +124,9 @@ check bigswap 56
 check bignest 200
 check bigseven 36
 check ifnbig 6
+# A field of a class a call returned, and a whole class copied through a pointer.
+check bigfield 116
+check derefbig 200
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
