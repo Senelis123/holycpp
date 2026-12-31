@@ -390,6 +390,13 @@ A function that promises a narrow value cuts it to that width on the way out as 
 `U8 Narrow(){return -1;}` used to leave -1 in rax, which the caller compared against 255
 and answered no. `examples/wordwidth.HC`, gcc-verified at 42.
 
+A local class started from braces was refused with "an initializer list is not supported
+by the backend yet", although the global emitter had folded the same shape all along. A
+class of words, a class with an array member, a class inside a class and an array of
+classes all start from braces now, written into the frame slot with the values the global
+path already computes; the project's backend refusals fell from 2,953 to 2,951.
+`examples/braceinit.HC`, gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
