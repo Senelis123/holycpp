@@ -961,7 +961,24 @@ impl Codegen {
                     .returns
                     .get(name)
                     .or_else(|| self.prelude_returns.get(name))
-                    .cloned(),
+                    .cloned()
+                    // A call through a variable is a call through a function pointer,
+                    // and the declaration `Big (*f)(I64)` gives the return type as the
+                    // pointer's target. Without it a class the call returned had no
+                    // type, and `t[1]=f(7)` was refused as "a class of 24 bytes cannot
+                    // be assigned from a single value".
+                    .or_else(|| {
+                        let t = self.expr_type(&Expr::Ident(name.clone()))?;
+                        if t.pointers == 1 && t.array.is_none() && self.class_size(&t.base).is_some()
+                        {
+                            Some(Type {
+                                pointers: 0,
+                                ..t
+                            })
+                        } else {
+                            None
+                        }
+                    }),
                 _ => None,
             },
             Expr::Binary { op, lhs, rhs } => match op {
@@ -2516,7 +2533,21 @@ impl Codegen {
                         .iter()
                         .map(|arg| self.expr_type(arg).and_then(|t| self.memory_class(&t)))
                         .collect();
-                    let mut n = 0usize;
+                    // A call through a function pointer that returns a class of more
+                    // than sixteen bytes takes a hidden pointer first, in rdi, to
+                    // write the result through - the same convention the direct call
+                    // uses. The return type comes from the pointer's target.
+                    let ret_mem = self
+                        .expr_type(callee)
+                        .filter(|t| t.pointers == 1 && t.array.is_none())
+                        .and_then(|t| {
+                            self.memory_class(&Type {
+                                pointers: 0,
+                                ..t
+                            })
+                        });
+                    let ret_slot = ret_mem.map(|size| self.mem_temp(size));
+                    let mut n = if ret_mem.is_some() { 1 } else { 0 };
                     let mut spilled = false;
                     let mut on_stack = vec![false; args.len()];
                     let mut stack_words = 0usize;
@@ -2565,6 +2596,11 @@ impl Codegen {
                             self.expr(arg);
                             self.out.push_str("  push rax\n");
                         }
+                    }
+                    // The hidden pointer goes in first so that it lands in rdi when
+                    // the registers are popped; every argument shifts one along.
+                    if let Some(off) = ret_slot {
+                        let _ = writeln!(self.out, "  lea rax, [rbp{}]\n  push rax", off);
                     }
                     for i in 0..args.len() {
                         if on_stack[i] {
