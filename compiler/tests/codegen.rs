@@ -283,10 +283,11 @@ fn sizeof_of_a_type_name_uses_the_layout() {
 
 #[test]
 fn two_floats_combine_with_a_truth_test() {
-    // `f && g` on floats is a truth test, not a bit operation.
+    // `f && g` on floats is a truth test, not a bit operation: each side is compared
+    // with zero, and the right side only runs when the left one is true.
     let a = asm("I64 Main()\n{\n  F64 a=1.5,b=0.0;\n  if (a && b) return 1;\n  return 0;\n}\n");
     assert!(a.contains("ucomisd"), "{}", a);
-    assert!(a.contains("and rax, rcx"), "{}", a);
+    assert!(a.contains("je .Lshort"), "{}", a);
 }
 
 #[test]
@@ -733,4 +734,17 @@ fn a_pointer_difference_is_a_count_and_is_not_scaled_again() {
     let a = asm("I64 f(I64 *p, I64 *q)\n{\n  return (p-q)+2;\n}\n");
     assert!(a.contains("idiv rcx"), "{}", a);
     assert!(!a.contains("imul"), "{}", a);
+}
+
+#[test]
+fn and_skips_the_right_side_when_the_left_one_decides() {
+    let a = asm("I64 f(I64 n)\n{\n  if (0 && (n=5))\n    n=9;\n  return n;\n}\n");
+    assert!(a.contains("je .Lshort"), "{}", a);
+    assert!(a.contains(".Lshort"), "{}", a);
+}
+
+#[test]
+fn or_skips_the_right_side_when_the_left_one_decides() {
+    let a = asm("I64 f(I64 n)\n{\n  if (1 || (n=5))\n    n=9;\n  return n;\n}\n");
+    assert!(a.contains("jne .Lshort"), "{}", a);
 }
