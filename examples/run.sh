@@ -123,6 +123,9 @@ check grid 138
 check globdata 170
 # Values at file scope: a scalar, a byte array and a two-dimension array.
 check globalinit 203
+# A global that holds an address: a string literal, &g, a function's name, and an
+# index into an array of pointers.
+check globptr 237
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
