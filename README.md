@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all seventy-six examples. Four of them
+`examples/run.sh` builds, links, runs and checks all seventy-seven examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -305,6 +305,13 @@ read back through a sign extension became -294967296, so a switch on it matched 
 and a comparison against a large constant was false; a `U32` field, a `U32` global and a
 dereference all take their extension from the type now. `examples/u32load.HC`,
 gcc-verified at 42.
+
+A cast to a pointer of a class was a parse error: `(A *)&b` only worked when the name
+was a built-in type, so the shape that reads a prefix of a class - what TempleOS does
+with its linked lists - could not be written at all. A name the parser knows as a type,
+followed by a star and a close parenthesis, is a cast; a name it does not know stays a
+parenthesised expression, so `(i)*2` is still a multiplication.
+`examples/castptr.HC`, gcc-verified at 42.
 
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
