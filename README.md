@@ -337,6 +337,11 @@ added to that count was scaled by the element size a second time: `(p-q)+2` was 
 was right, and `(p-q)*10+2` was 46 where 32 was right. The difference now has the integer
 type it is. `examples/ptrdiffscale.HC`, gcc-verified at 32.
 
+`&&` and `||` evaluated both sides. C does not: the right side is skipped when the left
+one already decides the answer, and evaluating it ran whatever side effect it carried -
+`0 && (n=5)` left `n` at 5, and `1 || (m=5)` did the same. Both are branches now, with the
+right side behind a jump, `examples/shortcircuit.HC`, gcc-verified at 42.
+
 Three of the files the backend still refuses are refused for a reason worth naming: they
 ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
 with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
