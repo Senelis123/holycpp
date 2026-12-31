@@ -1,0 +1,129 @@
+//! Which `#define` bodies are constants the whole tree may share.
+//!
+//! HolyC has no `#include`: a file uses names another file defined, and the compiler
+//! has to decide which macros mean the same thing everywhere. The rules here are the
+//! ones that survived the corpus, and each one has a test because getting them wrong
+//! is either a refusal or, worse, a wrong value pasted into code.
+
+use crate::token;
+
+pub fn is_constant_body(
+    body: &[token::Token],
+    shared: &std::collections::HashMap<String, Vec<token::Token>>,
+    classes: &std::collections::HashSet<String>,
+) -> bool {
+    if body.iter().all(is_literal_token) {
+        return true;
+    }
+    // `#define DOC_DFT I32_MIN` is an alias: the body is one name that is already
+    // a constant for the tree.
+    if body.len() == 1 && shared.contains_key(&body[0].text) {
+        return true;
+    }
+
+    // `#define FILEMASK_TXT FILEMASK_DD ";*.TXT*"` builds text out of another text
+    // constant and a literal. HolyC joins a run of string literals, so the value is
+    // a string, and pasting it where a string belongs is exactly right.
+    if body.len() >= 2 && body.iter().all(|t| is_text_token(t, shared, 0)) {
+        return true;
+    }
+    // `#define DOC_ATTR_DFT_TEXT WHITE<<4+BLACK` is a constant expression that was
+    // never wrapped in parentheses. Every name in it is a shared constant and every
+    // other token is an operator or a number, so its value is a number too.
+    if body.iter().all(|t| {
+        is_literal_token(t)
+            || shared.contains_key(&t.text)
+            || matches!(
+                t.text.as_str(),
+                "(" | ")" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
+            )
+    }) {
+        return true;
+    }
+    let parenthesised = body.first().map(|t| t.kind) == Some(token::Kind::LParen)
+        && body.last().map(|t| t.kind) == Some(token::Kind::RParen);
+    if !parenthesised {
+        return false;
+    }
+    // `#define CDIR_SIZE (sizeof(CDirEntry)-offset(CDirEntry.start))` is a
+    // compile-time expression: the backend evaluates sizeof and offset of a
+    // laid-out class itself. A body that asks for a size or an offset therefore has
+    // no run-time name in it, whatever names it mentions, so those names are
+    // allowed where a plain body would not be.
+    let compile_time = body.iter().any(|t| {
+        t.kind == token::Kind::KwSizeof || (t.kind == token::Kind::Ident && t.text == "offset")
+    });
+    body.iter().all(|t| {
+        is_literal_token(t)
+            || shared.contains_key(&t.text)
+            || classes.contains(&t.text)
+            || (compile_time
+                && matches!(
+                    t.kind,
+                    token::Kind::KwSizeof
+                        | token::Kind::Ident
+                        | token::Kind::Dot
+                        | token::Kind::Arrow
+                ))
+            || t.text == "sizeof"
+            || t.text == "offset"
+            // A builtin type name is allowed because HolyC writes a bit pattern as
+            // a cast: `#define π (0x400921FB54442D18(F64))` is the double nearest to
+            // pi, spelled as its bits. That body has no free name in it.
+            || is_builtin_type_token(t)
+            || matches!(
+                t.text.as_str(),
+                "(" | ")" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
+                    // `offset(CDirEntry.start)` reaches a field with a dot.
+                    | "."
+            )
+    })
+}
+
+/// Whether a token is text, or a constant whose body is only text.
+fn is_text_token(
+    token: &token::Token,
+    shared: &std::collections::HashMap<String, Vec<token::Token>>,
+    depth: usize,
+) -> bool {
+    if token.kind == token::Kind::Str {
+        return true;
+    }
+    if token.kind != token::Kind::Ident || depth > 4 {
+        return false;
+    }
+    match shared.get(&token.text) {
+        Some(body) if !body.is_empty() => body.iter().all(|t| is_text_token(t, shared, depth + 1)),
+        _ => false,
+    }
+}
+
+/// Whether a token is one of the types the language starts with.
+fn is_builtin_type_token(token: &token::Token) -> bool {
+    matches!(
+        token.kind,
+        token::Kind::KwI0
+            | token::Kind::KwI8
+            | token::Kind::KwI16
+            | token::Kind::KwI32
+            | token::Kind::KwI64
+            | token::Kind::KwU0
+            | token::Kind::KwU8
+            | token::Kind::KwU16
+            | token::Kind::KwU32
+            | token::Kind::KwU64
+            | token::Kind::KwF32
+            | token::Kind::KwF64
+            | token::Kind::KwBool
+    )
+}
+
+/// A token a constant can be made of: a number, a character or a string, or the
+/// sign in front of a number. Anything else is code, and code stays in its file.
+fn is_literal_token(token: &token::Token) -> bool {
+    matches!(
+        token.kind,
+        token::Kind::Int | token::Kind::Float | token::Kind::Char | token::Kind::Str
+    ) || token.text == "-"
+        || token.text == "+"
+}
