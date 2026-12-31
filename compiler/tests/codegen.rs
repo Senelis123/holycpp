@@ -663,3 +663,9 @@ fn a_conditional_leaves_one_of_two_values() {
     assert!(a.contains("je .Lelse"), "{}", a);
     assert!(a.contains(".Lend"), "{}", a);
 }
+
+#[test]
+fn a_name_the_assembler_reads_as_an_operator_is_renamed() {
+    let a = asm("I64 Eq(I64 a,I64 b){ return a-b; }\nI64 main(){ return Eq(2,1); }\n");
+    assert!(a.contains("hc_Eq"), "{}", a);
+}
