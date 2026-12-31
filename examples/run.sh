@@ -147,6 +147,8 @@ check ternary 42
 check keyword 42
 # sizeof of an array of classes and of an array of words.
 check sizeofarr 80
+# A 32-bit sum wraps at 32 bits, unsigned and signed.
+check wrap32 182
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
