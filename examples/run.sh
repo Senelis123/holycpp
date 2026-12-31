@@ -165,6 +165,8 @@ check bigswap 56
 check bignest 200
 check bigseven 36
 check ifnbig 6
+# An array member used as a value decays to its address.
+check memberarray 42
 # A float compound step is float arithmetic, and a pointer global holds an address.
 check floatstep 42
 check strglobal 42
