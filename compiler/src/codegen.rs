@@ -1829,7 +1829,14 @@ impl Codegen {
             }
             Expr::SizeofExpr(inner) => match self.expr_type(inner) {
                 Some(ty) => {
-                    let size = self.class_size(&ty.base).unwrap_or_else(|| size_of(&ty));
+                    // A pointer is eight bytes whatever it points at. Asking the class
+                    // table first made `sizeof(p)` the size of the class `p` points at,
+                    // so `sizeof(P)+sizeof(p)` read 32 where gcc says 24.
+                    let size = if ty.pointers > 0 {
+                        self.size_of_ty(&ty)
+                    } else {
+                        self.class_size(&ty.base).unwrap_or_else(|| size_of(&ty))
+                    };
                     let _ = writeln!(self.out, "  mov rax, {}", size);
                 }
                 // `sizeof(CD3I32)` names a type, not a value: the class is laid out
