@@ -332,6 +332,7 @@ impl<'a> Parser<'a> {
                 base: name,
                 pointers: 0,
                 array: None,
+                more: Vec::new(),
                 span,
             };
             while self.eat(Kind::Star) {
@@ -467,6 +468,7 @@ impl<'a> Parser<'a> {
                 },
                 pointers: 0,
                 array: None,
+                more: Vec::new(),
                 span,
             };
             if let Some(decls) = self.parse_declarators(ty, true) {
@@ -730,6 +732,7 @@ impl<'a> Parser<'a> {
             pointers += 1;
         }
         let mut array = None;
+        let mut more: Vec<usize> = Vec::new();
         if self.eat(Kind::LBracket) {
             if !self.at(Kind::RBracket) {
                 // A dimension this pass cannot fold is still a dimension:
@@ -744,11 +747,22 @@ impl<'a> Parser<'a> {
                 }
             }
             self.expect(Kind::RBracket, "]");
+            while self.eat(Kind::LBracket) {
+                let mut n = 0usize;
+                if !self.at(Kind::RBracket) {
+                    if let Some(Expr::Int(v)) = self.parse_assign() {
+                        n = v as usize;
+                    }
+                }
+                more.push(n);
+                self.expect(Kind::RBracket, "]");
+            }
         }
         Some(Type {
             base,
             pointers,
             array,
+            more,
             span,
         })
     }
@@ -919,13 +933,19 @@ impl<'a> Parser<'a> {
                 had_brackets = true;
                 // The size is an expression: `I32 bugs_x[BUGS_NUM]`. A constant
                 // the parser cannot fold yet is not an error, it is a later pass.
+                let mut n = 0usize;
                 if !self.at(Kind::RBracket) {
                     // Zero marks an array whose length is not a literal yet; see
                     // `type_after_pointer` above.
-                    decl_ty.array = Some(0);
-                    if let Some(Expr::Int(n)) = self.parse_assign() {
-                        decl_ty.array = Some(n as usize);
+                    if let Some(Expr::Int(v)) = self.parse_assign() {
+                        n = v as usize;
                     }
+                }
+                if had_brackets && decl_ty.array.is_some() {
+                    // A second pair of brackets is a second dimension.
+                    decl_ty.more.push(n);
+                } else {
+                    decl_ty.array = Some(n);
                 }
                 self.expect(Kind::RBracket, "]");
             }
