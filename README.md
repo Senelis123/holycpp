@@ -1,585 +1,200 @@
-# HolyC++
-
-A modern HolyC. The language of TempleOS stays the base; the compiler and the
-toolchain are new, and the target is the software where memory and tick time decide
-everything: Minecraft servers, clients, mods and launchers.
-
-**Status: phase 1.** The compiler front end runs: source decoding, tokens, lexer, parser,
-and a conformance command that reads the TempleOS corpus and turns it into a syntax tree. The measurement harness that every
-later claim about speed has to pass through is in place and measured against C and Go.
-
-## Why a new compiler and not a new language
-
-HolyC already has what most languages spend years adding: everything is compiled and
-executed at once, so there is no build step, no linker and no difference between a
-script and a program. TempleOS code compiles unchanged, and that corpus is the honesty
-check: if the old code stops compiling, the compiler is wrong.
-
-What HolyC lacks, and what this project adds: a real memory model (ownership and
-borrowing, memory safety by default, a garbage collector you can switch off),
-deterministic math that matches Java bit for bit so Minecraft parity is possible, and
-a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 64-bit PC.
-
-## What is here
-
-`compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
-source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 141 tests.
-`holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
-prints the item, function and statement counts, so a file that parses to nothing is
-visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
-much of the file it could actually see.
-
-The backend emits x86-64 assembler for a first subset: I64 and U8 arithmetic,
-comparisons, locals, arrays, parameters, calls between functions in the same file,
-if/else, while and for, return, string literals as addresses in read-only data, `sizeof`,
-`NULL`, reads and writes through an index, structs with a real layout (field offsets from
-the platform's alignment rules, `p->field` and `s.field` as values and as assignment
-targets, `&` and `*`), `switch` with `break`, calls with more than six arguments (the
-platform passes the extras on the stack), and F64 arithmetic and comparisons. A float
-travels in a general register as its bit pattern and moves into the vector registers for
-the arithmetic: one expression model instead of two, at the cost of a move per operation. Everything else is refused with the line it came from, because a
-backend that silently miscompiles is worse than one that says "not yet". `holycpp build`
-prints the assembler, and the end-to-end check is one command:
-
-```sh
-cargo run -- build ../examples/fib.HC > /tmp/fib.s
-gcc -no-pie /tmp/fib.s -o /tmp/fib && /tmp/fib; echo "exit $?"
-```
-
-`examples/fib.HC` is a recursive Fibonacci plus a loop that sums the first ten terms, and
-the binary exits with 88, which is the right answer. `examples/arrays.HC` fills a local
-array in a loop, passes it to a function that takes a pointer, and sums through it: the
-binary exits with 30. `examples/structs.HC` builds a two-field struct, takes its address,
-edits a field through the pointer and sums the fields: the binary exits with 43.
-`examples/switch.HC` classifies numbers through a switch and sums the answers: the binary
-exits with 159. `examples/floats.HC` halves a float, compares it, adds to it and casts the
-result to an integer: the binary exits with 80. `examples/hello.HC` prints through HolyC's
-print statement, `"HolyC++ says %d\n",a+b;`, and the program prints `HolyC++ says 42` and
-exits with 42. Printing bridges to the host's own printf, which has the same calling shape;
-that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
-something that runs.
-
-`examples/run.sh` builds, links, runs and checks all seventy-nine examples. Four of them
-are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
-sixteen bytes go in two registers - handing over the first word and reading the second
-half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
-class in the middle of the argument list, and a varargs call through HolyC's print
-statement. Four more came from the float and initialiser probe: an `F32` carried as a double (a
-four-byte slot with eight-byte arithmetic made `F32 a; a=1.5; if (a==1.5)` false), `-3.7`
-negated as an integer instead of by its sign bit, `I64 a[3]=1,2,3;` storing only the last
-value in the first element, and `s++` on a `U8 *` moving eight bytes and truncating the
-pointer to a byte - which walked off the end of every string. `F32` is now eight bytes,
-which is not the C ABI's `F32`; use `F64` for anything that has to match C.
-
-`__DATE__` and `__TIME__` are refused, and that is a decision rather than a gap in the
-backend. They are not builtins in TempleOS: `Kernel/KernelA.HH` defines them as
-`#define __DATE__ #exe{StreamPrint("\"%D\"",Now);}` and the same for the time, a DolDoc
-exec that runs at compile time. Three files in the mirror use them. Reproducing that means
-running DolDoc during compilation, which this backend does not do, so it refuses instead of
-inventing a date.
-
-A class larger than sixteen bytes now goes through memory, which is what the C ABI does
-with it: an argument is copied onto the caller's stack and takes no register, and a return
-is handed a pointer to write through, in `rdi`, so every other argument shifts one register
-along. `examples/bigclass.HC` passes and returns a twenty-four byte class in the middle of
-an argument list and at the end of it, and the same program built with gcc gives the same
-answer. What used to be here, a probe of `Outer` with an `Inner` field that returned 1 where
-6 was right, is fixed.
-
-The same class goes through the rest of its shapes in the suite: passed in and returned by
-one function (`bigswap.HC`, 56), nested inside another class (`bignest.HC`, 200), as the
-seventh argument past the six registers (`bigseven.HC`, 36), and through a function pointer
-(`ifnbig.HC`, 6 - that one answered 9 for 6 before, because an indirect call still handed
-over a single word for it).
-
-Two more shapes of it are in the suite: a field of a class a call returned
-(`bigfield.HC`, 116 - `Make(2).a` has no variable to address, so the base is evaluated
-into the temporary the callee filled), and a whole class copied through a pointer
-(`derefbig.HC`, 200 - `*p=c` and `Big d=*p`).
-
-One part of that shape is still refused rather than answered: a function that promises a
-class of more than sixteen bytes and returns something that is not that class. TempleOS's
-own `Adam/Opt/Utils/Merge.HC` declares `CDirEntry MGFind(...)` and returns a pointer, and
-copying that pointer's bytes out as if they were the class would be a silent wrong answer,
-so the backend says "this function returns a class of 1536 bytes, but the value is a
-CDirEntry" and stops. Three files are refused for that, which is one of the reasons
-the compiled count below is 344 rather than 394.
-
-`examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
-of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
-`Panel *panels[Y][X]` indexed twice read as the class instead of a pointer to it. A type now
-carries a dimension list, and a global's size multiplies every dimension once - a doubled
-count made `I16 elevations[1024][1024]` a two-terabyte global, which is how the mistake was
-caught: the assembler ran out of room for it.
-
-`examples/classidx.HC` is the other half of the same work. An index into an array of
-classes steps one class, and the backend was stepping one word: `Big g[3]; g[1]` landed
-inside `g[0]`, so every store through it overwrote a neighbour and `Sum(g[1])` read the
-wrong fields. The element size now comes from the class table. Two smaller corrections came
-with it. A built-in type name is a type and never a class, because `Kernel/KernelA.HH`
-really does declare `I64i union I64` and `I32i union I32`, and letting that union answer for
-`I64` made every `I64` local a 512-byte slot and made `x = y` look like a class copy. And an
-array dimension the parser cannot fold is still an array: `CMemUnused
-*heap_hash[MEM_HEAP_HASH_SIZE/sizeof(U8 *)]` is an array of pointers, and dropping the
-brackets made `heap_hash[i]` read as the class those pointers point at.
-
-Six more are the closest thing here to running TempleOS code: a linked-list queue with
-insert and count, a bubble sort over an array reached through a pointer, a byte-copy loop,
-a class passed in and returned by value, a `goto` back to a label inside a loop, and
-`continue` in a nested loop.
-
-Nine more are the rest of that probing batch: a pointer difference in elements, a class
-among stack arguments, a call through a function pointer with a class argument, a class
-field that is itself a class, an array of classes inside a class, byte stores through a
-pointer, a `switch` on a `U8`, a `for` with a comma step, and `do/while`. Four of them were
-wrong when first written - the stack argument lost a field, the indirect call passed one
-word, and `q-p` returned bytes - which is the point of writing them down.
-
-Three of the forty are bugs the probing found in the same evening: a function
-returning a class (the words come back in rax:rdx, and returning the address instead left
-`q=Make(20,22)` with 20 in one field and nothing in the other), a local array of a
-class (`Item a[4]` was given eight bytes of stack, because a class name was taken as a
-size on its own, and it wrote over the saved frame pointer), and `p+2` on a class
-pointer, which moved two bytes instead of two elements. Six more
-are the shapes the corpus itself exposed rather than invented exercises: a bare `case:`
-that takes one more than the case before it, one label name written twice in a function,
-a global named after a register, two declarators on one line, inheritance with a union in
-the middle, and `sizeof` in an array dimension. Each one exits with the answer worked out
-from the language rule, not from what the compiler happened to print.
-
-Pointed at the whole TempleOS mirror (`--include mirror/TempleOSCD`), the same 99 files
-yield 152,425 tokens instead of 136,584 and 702 functions instead of 649, and the compiled
-count falls from 12 to 10 because the headers bring in code the backend does not handle
-yet. That is the honest direction: including more of the program exposes more of the gap.
-
-The backend's own score is measured, not claimed: `holycpp corpus corpus/files` reports
-how many files it accepts whole, and today that is 12 of 99, with the 87 refusals counted
-along with the constructs they asked for (11,594 of them). That count went up when
-`switch` started compiling, and that is correct: a switch used to be one refusal and its
-body was never looked at, so its inner gaps were hidden. That number is the honest size of the
-remaining backend work.
-
-`#include` is expanded before the lexer: a quoted path is resolved against the file's own
-directory and then the search path (`--include DIR`, where `::/` is the mirror root), and
-a header that cannot be found is reported with its line instead of disappearing, and a
-name written without an extension is tried as `.HC` and `.HH`, which is how TempleOS
-writes `#include "SpriteEd"`. That
-matters because a TempleOS file is a fragment: without its headers, a compiler sees names
-it has no way to resolve, and the honest answer is to say so.
-
-`holycpp project <dir>` treats a whole tree as one program, which is close to how
-TempleOS is built: its source is one namespace, and most files carry no `#include` at all
-because they expect everything else to be present. It is an approximation, and the place
-it shows is duplicate class names: fourteen class names are defined in more than one file
-(`Unit` is a checkers piece in one app and a soldier in another), and one program can only
-hold one of each. The semantic errors that follow from that are artifacts of the merge,
-not of any single file. That is measured, not assumed: `HOLYC_DEBUG_SEMA` prints every
-error, and of the 1,946 that `project` reports, 1,731 are a field of one of those fourteen
-names read from the wrong class, 119 are the same collision one level down - the base is a
-built-in type, so a name that is an `I32` in one file is a class instance in another - 47
-are the same again on other class names, and 49 are a function defined twice with different
-signatures. All 507 files type-check on their own, so none of the 1,946 is an error in a
-single file: they are the price of the merge, which is why `holycpp files` is the number to
-trust for "how much of this corpus compiles". A constant defined anywhere in
-the tree is visible everywhere, the way `#define RT_I64 10` in a kernel header reaches a
-compiler file that never includes it. A name is shared only when every file that defines
-it agrees, no file declares it as anything of its own, and its body is a literal or a
-parenthesised expression of literals and other shared constants; a shared name is also
-never pasted next to a string literal, where it would stop being text, and never after a
-dot, where it names a field rather than a macro. A file also sees the classes written next to it before the rest of the tree, because
-several programs define the same class name differently: `Unit` is a checkers piece in one
-app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
-that is 507 files, 1,297,889 tokens, 10,469 top-level items, 6,348 functions, 607 classes,
-1,309 globals, 40,168 checked calls and 71,794 checked member accesses, in about two seconds. Every one of
-the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
-2,963 constructs; every one of those numbers is printed by the tool rather than claimed
-here.
-
-`holycpp files <dir>` answers a different question, one file at a time: how far each file
-gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
-signatures and constants of the rest of the tree are loaded first, which is what a HolyC
-file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-344 compiled to assembly with no refusal at all. The gap between 507 and 344 is where the
-backend work is, and it is the number to watch: the parser and the checker are done on
-this corpus, the code generator is not.
-
-A global's initialiser is data, and until this was fixed every shape the emitter did not
-recognise was written as zeros: `class P{I64 x,y;}; P g[3]={1,2,3,4,5,6};` compiled to
-`.zero 48`, and `I64 g[4]=1,2,3,4;` read back as four zeros. The assembler was happy and
-the file "compiled", so this was a silent wrong answer in the one place nobody looks. The
-emitter now folds what the source wrote - a scalar, a class, an array of words in
-row-major order, a `U8` array, a string with no length, a float by its bits, a partial
-list padded with zeros - and refuses what it cannot represent. Two examples hold the
-shapes that work, both gcc-verified: `examples/globalinit.HC` exits 203 and
-`examples/globdata.HC` exits 170.
-
-That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
-fifty-two files had globals the backend was zeroing. A pointer slot now takes an address
-as well as a number - a string literal, `&global`, or a function's name - so
-`U8 *names[]={"one","two"}` and `I64 (*fn)(I64)=Twice` are data the assembler resolves,
-and `examples/globptr.HC` exits 237 built either way. What is still refused in that class
-is `$IB` sprite data, which needs DolDoc to run at compile time. The compiled count stayed at
-340 then, because those files refuse other constructs too; the project's backend refusals
-fell from 2,966 to 2,963.
-
-Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
-as a value was taken as its own address, so `*pg` returned the pointer instead of what it
-points at: a global's storage was reached with `lea` whatever its type, and a pointer
-variable is a load. And an index into an array of pointers stepped one byte instead of
-eight, because dropping an array dimension also dropped the pointer count, so `names[1]`
-landed inside `names[0]` and every read through it was a neighbour's bytes. Both are in
-`examples/globptr.HC`, gcc-verified. The third came from the same probe: an array of
-classes passed to a pointer parameter counted its element's two registers as two
-arguments, so `Sum(t,2)` handed the callee the first two fields of `t[0]` instead of the
-array's address, and every read through the parameter went off into memory that was not
-there. An array argument now passes one word, its address, which is
-`examples/classparam.HC`, gcc-verified at 42. The fourth was the same probe one level
-down: `P *arr[2]` was given a single pointer's eight bytes of frame instead of one per
-element, so `arr[1]` wrote over the variable declared before it and read that variable's
-first field back. An array of pointers is now one pointer per element, in the frame and
-in the data; `examples/ptrarray.HC` is gcc-verified at 42.
-
-A local initialiser list in braces was refused outright, while the brace-less form
-worked: `I64 a[3]={1,2,3};` and `P t[2]={1,2,3,4};` now store the values the global
-emitter folds into the frame slot, and `examples/localinit.HC` exits 61 built either way.
-
-`sizeof` of a pointer was the size of what it points at, because the class table was
-asked before the pointer was looked at: `sizeof(P)+sizeof(p)` read 32 where gcc reads 24.
-A pointer is eight bytes whatever it points at.
-
-Two more silent wrong answers came out of the same batch. Copying a class of nine to
-sixteen bytes read only the first word and stored the second register unloaded, so `b=a`
-gave a `b` whose first field was right and whose second was whatever the last instruction
-left behind: `examples/classcopy.HC`, gcc-verified at 42. And `U8 s[4]="abc";` stored the
-address of the text instead of the text, leaving the array uninitialised so `s[i]` read a
-byte of the pointer: `examples/strinit.HC`, gcc-verified at 99.
-
-Pointer arithmetic looked only at `pointers`, so an array name did not decay: `t+1` on
-`P t[2]` added one byte instead of one class, and the store through the result landed
-inside `t[0]` while the read looked at `t[1]`. An array name now steps one element,
-`examples/arrayarith.HC`, gcc-verified at 42.
-
-A two-dimension array of pointers was the same mistake in the other direction: the
-second index loaded the pointer sitting in `grid[1][0]` and stepped from that value
-instead of taking the address of the slot, so `P *grid[2][2]; grid[1][1]=&b;` wrote into
-memory the program never owned and the read crashed. An array base gives its element's
-address; only a pointer base is loaded. `examples/gridptr.HC`, gcc-verified at 42.
-
-A float next to an integer was read as a bit pattern: `y*12` put 12's bits in the
-register and multiplied them as a double, and `I64 i=x;` kept the double's bits instead
-of the number, so a program that should answer 36 answered 0. An assignment and an
-operation now convert across the boundary, and a value whose type is not known is left
-alone rather than converted twice. `examples/floatmix.HC`, gcc-verified at 36.
-
-`a ? b : c` used to be refused by the backend ("a conditional is not supported"), which
-is a gap rather than a wrong answer but a gap in a language feature the plan keeps. It
-is now a branch that leaves one of the two values in rax, nested and in an initialiser
-as well as in a return: `examples/ternary.HC`, gcc-verified at 42.
-
-A name gas reads as one of its own words is emitted with an `hc_` prefix, at the
-definition and at every use: a function called `Eq` produced `invalid use of operator
-"Eq"` and the file never assembled, which is the same failure `dx` had as a register
-name. `examples/keyword.HC`, gcc-verified at 42.
-
-`sizeof` of an array of classes asked the class table first and answered one element:
-`P t[3]` gave 16 where gcc gives 48, so a loop sized by `sizeof` walked a third of the
-way. An array is its whole length, class element or not: `examples/sizeofarr.HC`,
-gcc-verified at 80.
-
-A 32-bit operation now happens at 32 bits. `U32 a=4000000000,b=1000000000; I64 c=a+b;`
-kept five billion where C wraps to 705032704, and an `I32` sum did not wrap to a
-negative at all; the result of an operation whose wider side is `I32` or `U32` is cut
-back to that width before anything wider reads it. `examples/wrap32.HC` is gcc-verified
-at 182, and the same change made the earlier `I32` overflow probe agree with gcc for the
-first time.
-
-An array of function pointers, `I64 (*t[2])(I64,I64)`, was a parse error: the declarator
-read the name inside the parentheses and the signature after them, and stopped at the
-brackets. A dispatch table is ordinary TempleOS code, so the brackets are read as
-dimensions of the pointer and the table is called through like any other:
-`examples/fnptrtable.HC`, gcc-verified at 42.
-
-A four-byte load is signed or unsigned by its own type, not by its width. `U32 v=4000000000;`
-read back through a sign extension became -294967296, so a switch on it matched no case
-and a comparison against a large constant was false; a `U32` field, a `U32` global and a
-dereference all take their extension from the type now. `examples/u32load.HC`,
-gcc-verified at 42.
-
-A cast to a pointer of a class was a parse error: `(A *)&b` only worked when the name
-was a built-in type, so the shape that reads a prefix of a class - what TempleOS does
-with its linked lists - could not be written at all. A name the parser knows as a type,
-followed by a star and a close parenthesis, is a cast; a name it does not know stays a
-parenthesised expression, so `(i)*2` is still a multiplication.
-`examples/castptr.HC`, gcc-verified at 42.
-
-A class of more than sixteen bytes returned through a function pointer was refused
-outright ("a class of 24 bytes cannot be assigned from a single value"). The indirect
-call now takes the hidden pointer in rdi the way a direct call does, and the return type
-comes from what the function pointer points at, so `Big (*f)(I64)=Make; t[1]=f(7);` is a
-call like any other: `examples/fnptrret.HC`, gcc-verified at 42.
-
-`p+=2` on a pointer moves two elements, not two bytes. The compound path added the number
-as it stood, so `p+=2` on an `I64 *` landed inside the first element and read a zero where
-the third value was; the step is scaled by the element now, `examples/ptrstep.HC`,
-gcc-verified at 42.
-
-An unsigned value went through a signed divide, a signed right shift and a signed
-compare. `U64 u=0; u--; u/3` came out 0, because -1/3 is 0, where the true quotient is
-6148914691236517205; `(U64)-1>0` was false; and `u>>63` gave -1 instead of 1. Division now
-zeroes rdx and uses `div` for an unsigned pair, the right shift uses `shr`, and the
-comparison uses the unsigned set (`seta`, `setb` and their kin), each decided by the
-operand types the way C decides them - `U64` against a signed side wins, a narrow unsigned
-next to an `I64` widens to signed. `examples/udiv.HC`, gcc-verified at 42.
-
-`q-p` on two pointers is a count of elements, and it kept the pointer type, so a constant
-added to that count was scaled by the element size a second time: `(p-q)+2` was 19 where 5
-was right, and `(p-q)*10+2` was 46 where 32 was right. The difference now has the integer
-type it is. `examples/ptrdiffscale.HC`, gcc-verified at 32.
-
-`&&` and `||` evaluated both sides. C does not: the right side is skipped when the left
-one already decides the answer, and evaluating it ran whatever side effect it carried -
-`0 && (n=5)` left `n` at 5, and `1 || (m=5)` did the same. Both are branches now, with the
-right side behind a jump, `examples/shortcircuit.HC`, gcc-verified at 42.
-
-A compound step on a float was integer arithmetic. `s+=0.5` added the bits of 0.5 to the
-bits of `s`, so the first step looked right only because `0.0` is all zeros and the second
-answered 0 where 2.0 was right; the float shapes now use `addsd`, `subsd`, `mulsd`, `divsd`
-and the float remainder, and an integer on the right is converted first.
-`examples/floatstep.HC`, gcc-verified at 42.
-
-A `U8 *` global whose initialiser is a string wrote the text into the pointer's own
-eight-byte slot instead of storing the address of the text, and a string longer than eight
-characters was refused outright with "the text is longer than the object". The slot takes
-the address now, which is what a pointer global means: four files that were refused for
-this compile, the compiled count went from 340 to 344, and the project's backend refusals
-fell from 2,963 to 2,953. `examples/strglobal.HC`, gcc-verified at 42.
-
-An array member used as a value was loaded instead of addressed. A struct's `I64 v[3]`
-member handed to a function passed its first eight bytes as if they were an address, so
-`Sum(s.v,3)` read garbage - a segfault here, a plausible number elsewhere. It decays to its
-address now, the way an array name does. `examples/memberarray.HC`, gcc-verified at 42.
-
-A local that started from a call returning a class of nine to sixteen bytes stored only
-`rax`, so the second half of the value stayed zero: `S t=Make(40)` gave `t.v[0]=40` and
-`t.v[1]=0` where 2 was right. Both words are stored now, the same pair the assignment path
-already used. `examples/classinit.HC`, gcc-verified at 42.
-
-`U8 s[]="hi there";` was given one word of frame whatever its text, so the terminator was
-written past the slot - `[rbp0]`, which the assembler read as a symbol and the linker could
-not find. An unsized array of bytes is now as long as its text plus the terminator.
-`examples/localstring.HC`, gcc-verified at 42.
-
-`t+1` on an array of classes kept the array's type instead of becoming a pointer to an
-element, so `(t+1)->v` was refused with "-> needs a pointer" - the shape a struct array is
-normally walked with. A pointer sum now has a pointer type. `examples/elementptr.HC`,
-gcc-verified at 42.
-
-A narrow value was stored and loaded as a whole word, so a `U8`, `U16`, `U32` or `I32`
-local kept an older value in the upper bytes of its slot. Three silent wrong answers came
-from that one habit: `U8 b=-1;` compared unequal to 255, `I32 i=2147483647; i=i+1;` looked
-positive instead of wrapping, and `U32 u=0x1FFFFFFFF;` kept the bit above its 32nd. Locals
-are now read and written at their declared width, with the load's sign extension chosen by
-the type. `examples/widths.HC`, gcc-verified at 42.
-
-A two-byte value was read and written as a whole word wherever it was not a local: a
-`U16` field and a `U16` global both kept the bits above their sixteenth, so `h+=1` on
-65535 stayed 65536 instead of wrapping to zero, and a signed `I16` read back as a large
-positive number. Every width is handled now, with the sign extension chosen by the type.
-A function that promises a narrow value cuts it to that width on the way out as well:
-`U8 Narrow(){return -1;}` used to leave -1 in rax, which the caller compared against 255
-and answered no. `examples/wordwidth.HC`, gcc-verified at 42.
-
-A local class started from braces was refused with "an initializer list is not supported
-by the backend yet", although the global emitter had folded the same shape all along. A
-class of words, a class with an array member, a class inside a class and an array of
-classes all start from braces now, written into the frame slot with the values the global
-path already computes; the project's backend refusals fell from 2,953 to 2,951.
-`examples/braceinit.HC`, gcc-verified at 42.
-
-`I64 Sum(I64 a[3])` and `U8 Fill(U8 s[])` are C's way of writing a pointer parameter, and
-the parser stopped at the bracket, so a C-style prototype could not be written at all. The
-dimensions are read and dropped, and the parameter is a pointer to the element. A parameter
-of more than one dimension is refused by name: that is a pointer to an array, which this
-compiler still has no type for, and a plain pointer would index with the wrong stride and
-read the wrong element without a word of warning. `examples/arrayparam.HC`,
-gcc-verified at 42.
-
-Three of the files the backend still refuses are refused for a reason worth naming: they
-ask for the address of a constant. `SpriteSideBar.HC` writes `Bt(&tmpg->type,&SPf_SEL)`
-with `#define SPf_SEL 7` - and the statement right after it passes `SPf_SEL` with no `&` -
-while `DocForm.HC` and `MakeDoc.HC` do the same with `DOCEf_DFT_LEN`, which is 60. TempleOS
-accepts that and hands over the address of a temporary, which is not the bit index anyone
-meant, so this compiler refuses it and says "the address of a constant is not an address"
-rather than reproducing the slip.
-
-Every one of those 344 files also assembles: `examples/assemble.sh` writes each file's
-assembler out and hands it to gcc, which is a second witness for the word "compiled".
-The script reads the compiler's summary from a file rather than through a pipe: `head -1`
-closed the pipe while the compiler was still writing, and the run ended in a broken-pipe
-abort after the count was printed - a program that dies mid-run is not a program whose
-count you can trust.
-That check found twelve files whose output gcc refused. `dx` is an ordinary global in
-`Demo/Graphics/Bounce.HC` and a register name at the same time, so `lea rax, [rip+dx]`
-is not an address the assembler accepts; a global whose name collides with a register is
-now emitted as `hc_dx`. `Compiler/PrsExp.HC` writes `start:` twice inside one switch, and
-two symbols with one name are not assembler, so each `label:` definition gets its own
-number while a `goto` still finds the label before it.
-
-`case:` with no value is not the default arm. It is one more than the case before it, and
-zero when it is the first, which is what `Demo/NullCase.HC` says in a comment. Reading it
-as `default` gave four arms of one switch the same label: the file compiled, assembled and
-would have run the wrong arm.
-
-`lock` takes one statement, with or without braces: `lock cnts.jiffies++;` is the same
-modifier as `lock { ... }`, and reading it as a name left `lock` in the code as an
-unknown identifier in three files.
-
-A header outranks a source of the same name. TempleOS compiles one `.HC` at a time, so a
-global written in a neighbouring source is not visible to its neighbours, and a header
-anywhere in the tree is. `Demo/Games/Maze.HC` declares `U32 text[TEXT_ROWS][TEXT_COLS]`,
-and that was hiding the kernel's `CTextGlbls text` from `CharDemo.HC` beside it, which
-then reported `U32 has no field font`. Dropping sources from the tree altogether is not
-the answer: it costs 10 type-checked files and 311 compiled ones, because HolyC sources
-do include each other. `tests/prelude.rs` pins both halves of the rule.
-
-The semantic pass collects classes, signatures and globals in one walk, then checks the
-bodies in a second. It is deliberately quiet about names it has never seen, because a
-TempleOS file is a fragment: `#include` brings in names this compiler does not expand
-yet, and guessing that they are mistakes would make the checker useless. It reports only
-what the file itself proves: a call to a function defined here with the wrong number of
-arguments (defaults and varargs respected), a field a class defined here does not have,
-`break` or `case` in the wrong place, two definitions of one function.
-
-The parser is recursive descent with one token of lookahead, and it reports the first
-thing it does not understand with a line and a column rather than skipping it. Six
-shapes in real TempleOS code that no C parser would accept, each of which had to be
-handled rather than worked around:
-
-- a cast is written after the value: `*ptr(I64 *)` means `*(I64 *)ptr`.
-- statements are legal at the top level and run at compile time, so an `if` outside any
-  function is an item, not an error.
-- `"value %d\n",x;` is a print statement, so a comma is an operator.
-- bare assembly mnemonics stand alone in a body: `PUSHFD`, `CLI`, `POPFD`, and
-  `WBINVD` on a line of its own with a comment after it and no semicolon, which
-  `Kernel/MultiProc.HC` writes before a `*(...)` statement.
-- `_extern CMP_TEMPLATES U32 x;` puts attribute names where a type would be.
-- a `$...$` DolDoc command inside a string contains quotes, so a string scanner that
-  stops at the next quote mangles the line.
-
-Three things the TempleOS corpus taught the lexer, none of which a guess would have
-found: TempleOS source is CP437, not UTF-8, so `.HC`/`.HH` fall back to CP437 while
-`.HCP`/`.HCPP` must be UTF-8; a backslash before a newline continues the line, which is
-how `#help_index` directives are written; and a legacy file ends at its first NUL
-byte, because some `.HC` files carry binary sprite data after the code. With those
-three rules, 25 of 25 randomly chosen files from the TempleOS mirror lex with zero
-errors.
-
-`corpus/` is the honesty check made runnable. `manifest.json` pins 25 files from the
-TempleOS source mirror at one commit with a SHA-256 each, `fetch.py` downloads them and
-refuses a file whose hash changed, and five small ASCII files are committed directly so
-the test runs with no network. `holycpp corpus corpus/files` prints one summary line;
-today it reads `lexed 25/25 files, 36502 tokens, 0 failed` and
-`parsed 25/25 files, 406 items, 4894 statements, 0 failed`. The corpus is public domain,
-which is why it can live here at all.
-
-`bench/harness.py` is the measurement harness. Five programs with golden outputs,
-three workflows each (cold build, warm rebuild after a one-line edit, timed runs),
-peak RSS per child, medians, JSON receipts. A second mode generates a compile-time
-scale ladder at 206, 35,700 and 1,045,000 lines.
-
-The rule that gives the numbers their meaning: **every run must print the workload's
-exact golden line.** If it does not, the run is a failure and its timing is thrown
-away, so a fast wrong answer can never appear as a win.
-
-The five programs are not vendored here. The harness fetches them from a pinned
-commit of the published `anomalyco/blood-benchmarks` suite, so the comparison is
-against a rival's own benchmark rather than one chosen to flatter us, and this
-repository redistributes no third-party benchmark source. The TempleOS files under
-`corpus/` are third-party in the other direction: public domain, unmodified, and named
-in `NOTICE` rather than claimed.
-
-## Written in Rust now, HolyC++ later
-
-The compiler is Rust today and that is deliberate: the first job is to be correct and
-fast against the C and Go baselines, and Rust gets there with a mature toolchain and no
-new language to debug at the same time. The end state is a HolyC++ compiler written in
-HolyC++, compiling itself, the way TempleOS compiled itself with its own compiler. That
-step comes after the language is stable enough to express its own front end: the lexer
-and parser are the first pieces to move, and each move is a milestone with a passing
-conformance run, not a rewrite. Nothing in the design blocks it; the front end is
-already split into a library (`compiler/src/lib.rs`) so the same code can be driven from
-either side.
-
-## Running it
-
-```sh
-cd compiler && cargo test
-cargo run -- parse ../corpus/files/DocFile.HC
-cargo run -- corpus ../corpus/files
-cd bench
-python3 harness.py                        # every installed language arm
-python3 harness.py --arms c --workloads sieve
-python3 harness.py --scale --rungs small,medium
-```
-
-A skipped arm is reported with its reason and never filled in with a guess. Adding an
-arm is one entry in `ARMS`: a build command, a run command, a source path. The HolyC++
-arm is already declared and waits for a compiler.
-
-## First numbers (2026-12-30)
-
-Host: 2 vCPU, 1.9 GiB RAM, Linux x86-64. Median of 3 runs. C is gcc 11.4 at `-O2`,
-Go is 1.26.
-
-| Arm | Workload | Cold build | Warm rebuild | Run |
-|---|---|---|---|---|
-| c | hello | 26.6 ms | 24.2 ms | 1.17 ms |
-| c | sieve | 29.1 ms | 28.8 ms | 44.99 ms |
-| c | mandelbrot | 30.6 ms | 28.8 ms | 198.82 ms |
-| c | nbody | 52.7 ms | 56.4 ms | 230.93 ms |
-| c | heapsort | 37.0 ms | 33.7 ms | 58.87 ms |
-| go | sieve | 4294.1 ms | 114.2 ms | 43.59 ms |
-
-Go's cold build includes rebuilding the standard library into an empty `GOCACHE`;
-that is a cold-cache property, not a language property. Rust, Blood and Calx arms are
-declared and skipped: their toolchains are not on that host. This is a sandbox, not
-the target machine, so these are baselines for the harness, not a verdict.
-
-Scale ladder, generated C: 206 lines checks in 7.3 ms using 11.4 MiB and builds in
-27.7 ms; 35,700 lines checks in 95.3 ms using 46.6 MiB and builds in 828.5 ms. The
-1,045,000-line rung is declared and not run, because 1.9 GiB of RAM and a single
-million-line translation unit are not a real shape. A rung that was not run is written
-as not run.
-
-## The plan in short
-
-Language: HolyC syntax and semantics kept, plus `continue`, `?:`, `typedef`,
-function-like `#define`, UTF-8 identifiers, modules, `match`, `?` for errors, `&`/`&mut`,
-`for x in`, f-strings, literals. Twelve new keywords at most.
-
-Memory: `owned` by default, `shared`, `gc` (opt-in, `--no-gc` removes it), `arena`.
-Memory safety is a requirement, not a feature, and `unsafe` is explicit and counted.
-
-Compiler: our own backend, AOT and JIT from one front end, LLVM or Cranelift only as an
-optional `-O2`. Compile speed and compiler memory are the wins we are chasing, and they
-are lost the moment the optimiser becomes the default.
-
-Devices: Android first, then macOS, then iOS by AOT only, plus Windows, Linux, the
-browser through wasm64, and RISC-V.
-
-Extensions: `.HCP` and `.HCPP` are the new defaults; `.HC` and `.HH` are accepted as
-legacy and marked old-mode, so one toolchain serves both.
-
-## Licence
-
-All rights reserved for the work this project wrote: the compiler, the harness, the
-corpus tooling and these documents. This repository is public so the work can be read;
-no licence is granted to copy, modify, distribute or use it. See `LICENSE`.
-
-That licence does not reach material the project did not write. The TempleOS files in
-`corpus/` are public domain, written by Terry A. Davis, and are not relicensed here. The
-benchmark programs are fetched at a pinned commit from an MIT-licensed suite and are
-not distributed here. See `NOTICE`.
-
-Copyright (c) 2026 Senelis_Durnelis.
+#!/bin/sh
+# Build every example, link it, run it, and compare its exit code with the one
+# listed here. The expected code is the program's answer: these files return the
+# value they compute instead of printing it, so a wrong answer is a wrong exit.
+#
+# Needs gcc and a built compiler:
+#   cargo build --release --manifest-path ../compiler/Cargo.toml
+#   ./run.sh
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+compiler=${COMPILER:-$here/../compiler/target/release/holycpp}
+tmp=${TMPDIR:-/tmp}/holycpp-examples
+mkdir -p "$tmp"
+failed=0
+count=0
+
+check() {
+  name=$1
+  want=$2
+  if ! "$compiler" build "$here/$name.HC" > "$tmp/$name.s" 2> "$tmp/$name.err"; then
+    echo "FAIL $name: the compiler refused it"
+    sed -n '1,3p' "$tmp/$name.err"
+    failed=1
+    return
+  fi
+  if ! gcc -no-pie -o "$tmp/$name" "$tmp/$name.s" -lm 2> "$tmp/$name.link"; then
+    echo "FAIL $name: the assembler or linker refused it"
+    sed -n '1,3p' "$tmp/$name.link"
+    failed=1
+    return
+  fi
+  "$tmp/$name"
+  got=$?
+  if [ "$got" = "$want" ]; then
+    count=$((count + 1))
+    echo "ok   $name = $got"
+  else
+    echo "FAIL $name: got $got, expected $want"
+    failed=1
+  fi
+}
+
+check fib 88
+check arrays 30
+check structs 43
+check switch 159
+check floats 80
+check hello 42
+check compound 77
+check args 81
+check unions 2
+check fnptr 42
+check fnparam 49
+check caserange 42
+check steps 16
+check pow 32
+# The six below are the bug shapes found by reading the corpus, not invented
+# exercises: a bare `case:`, one label name twice in a function, a global named
+# after a register, two declarators on one line, inheritance with a union in the
+# middle, and `sizeof` in an array dimension.
+check barecase 63
+check labels 13
+check regname 15
+check multidecl 12
+check inherit 10
+check sizeofconst 19
+# The C ABI shapes: a class by value, a float argument, a class in the middle of the
+# argument list, and a varargs call through HolyC's print statement.
+check structarg 42
+check floatarg 42
+check mixedargs 42
+check varargs 42
+# Language edges found by probing the backend with small programs: a local array of a
+# class (which used to get eight bytes of stack), pointer arithmetic on a class
+# pointer, U8 and U16 fields, a nested call as an argument, division and modulo with
+# negative operands, and shifts of a negative value.
+check classarray 30
+check ptrarith 50
+check bytefields 226
+check nested 42
+check negdiv 42
+check shifts 42
+# A function that returns a class: nine to sixteen bytes come back in rax:rdx, and the
+# assignment that receives them has to store both words.
+check retclass 42
+# The rest of the probing batch: a pointer difference in elements, a class among stack
+# arguments, a call through a function pointer with a class argument, a class field that
+# is a class, an array of classes inside a class, byte stores through a pointer, a
+# switch on a U8, a for with a comma step, and do/while.
+check ptrdiff 3
+check manyargs 41
+check fnptrclass 42
+check nestedclass 10
+check classarrayinclass 9
+check bytestore 230
+check u8switch 30
+check commaloop 24
+check dowhile 10
+# Float and initialiser edges: an F32 carried as a double, float to integer truncation
+# with a negative value, an array initialiser list, and a string walked by a pointer.
+check f32 42
+check ftrunc 42
+check arrinit 6
+check strwalk 5
+# The closest thing here to running TempleOS code: a linked-list queue with insert and
+# count, a bubble sort over an array through a pointer, a byte copy loop, a class passed
+# in and returned by value, `goto` back to a label in a loop, and `continue` in a nested
+# loop.
+check passret 21
+check queuesort 7
+check bubblesort 42
+check gotoloop 6
+check nestedcont 26
+check bytecopy 32
+# The C ABI's memory class, and an index that steps a whole class: a twenty-four byte
+# class passed and returned by value, and an array of classes indexed correctly.
+check bigclass 109
+check classidx 164
+# Two dimensions: a grid of words and a grid of classes, indexed twice.
+check grid 138
+# A global's initialiser is data: a class, an array of words, a string with no
+# length, a float and a partial list. These used to be written as zeros.
+check globdata 170
+# Values at file scope: a scalar, a byte array and a two-dimension array.
+check globalinit 203
+# A global that holds an address: a string literal, &g, a function's name, and an
+# index into an array of pointers.
+check globptr 237
+# An array of classes passed to a pointer parameter, indexed in a loop.
+check classparam 42
+# An array of pointers: one frame slot per element, and a field through each.
+check ptrarray 42
+# A local initialiser list in braces, over a class array and a word array.
+check localinit 61
+# A class of two words copied whole, and a string into a U8 array as bytes.
+check classcopy 42
+check strinit 99
+# An array name decays to a pointer: `t+1` moves one class.
+check arrayarith 42
+# A two-dimension array of pointers, indexed twice.
+check gridptr 42
+# A float next to an integer: conversion on assignment and in arithmetic.
+check floatmix 36
+# A conditional expression, in a return and in an initialiser.
+check ternary 42
+# A function named `Eq`, which gas reads as its own operator.
+check keyword 42
+# sizeof of an array of classes and of an array of words.
+check sizeofarr 80
+# A 32-bit sum wraps at 32 bits, unsigned and signed.
+check wrap32 182
+# An array of function pointers, called through the table.
+check fnptrtable 42
+# A U32 field and a U32 global read back without a sign extension.
+check u32load 42
+# A cast to a pointer of a class, and a prefix read through it.
+check castptr 42
+# A class of more than sixteen bytes returned through a function pointer.
+check fnptrret 42
+# A compound step on a pointer moves elements, not bytes.
+check ptrstep 42
+# The memory class in the rest of its shapes: passed and returned by one function, a
+# class nested in a class, a seventh argument, and a call through a function pointer.
+check bigswap 56
+check bignest 200
+check bigseven 36
+check ifnbig 6
+# A table of text: rows of bytes, and one class a row.
+check texttable 42
+# A C-style array parameter, with and without a length.
+check arrayparam 42
+# A local class started from braces, in its four shapes.
+check braceinit 42
+# A two-byte field, a two-byte global and a narrow return value keep their width.
+check wordwidth 42
+# A narrow local is read and written at its own width.
+check widths 42
+# `t+1` on an array of classes is a pointer to an element.
+check elementptr 42
+# A class of two words from a call, and a local byte array sized by its text.
+check classinit 42
+check localstring 42
+# An array member used as a value decays to its address.
+check memberarray 42
+# A float compound step is float arithmetic, and a pointer global holds an address.
+check floatstep 42
+check strglobal 42
+# `&&` and `||` do not evaluate the right side when the left one decides.
+check shortcircuit 42
+# An unsigned divide, shift and compare, and a pointer difference used as a count.
+check udiv 42
+check ptrdiffscale 32
+# A field of a class a call returned, and a whole class copied through a pointer.
+check bigfield 116
+check derefbig 200
+
+if [ "$failed" = 0 ]; then
+  echo "all $count examples passed"
+fi
+exit "$failed"
