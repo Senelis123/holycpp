@@ -137,6 +137,8 @@ check classcopy 42
 check strinit 99
 # An array name decays to a pointer: `t+1` moves one class.
 check arrayarith 42
+# A two-dimension array of pointers, indexed twice.
+check gridptr 42
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
