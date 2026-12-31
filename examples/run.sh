@@ -155,6 +155,8 @@ check fnptrtable 42
 check u32load 42
 # A cast to a pointer of a class, and a prefix read through it.
 check castptr 42
+# A class of more than sixteen bytes returned through a function pointer.
+check fnptrret 42
 # The memory class in the rest of its shapes: passed and returned by one function, a
 # class nested in a class, a seventh argument, and a call through a function pointer.
 check bigswap 56
