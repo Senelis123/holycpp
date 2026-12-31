@@ -208,12 +208,321 @@ pub fn defines_in(tokens: &[Token], src: &str) -> HashMap<String, Vec<Token>> {
     defs
 }
 
+
+/// Drop the arms of `#ifdef`/`#if`/`#else`/`#endif` that are not taken.
+///
+/// The corpus has no `#ifdef` at all, but a program that used one would otherwise be
+/// compiled with both arms present - two `main`s, or a constant defined twice - which
+/// is a wrong answer rather than a refusal. Directives in a branch that is off are
+/// dropped with it, so a macro defined there does not leak out.
+/// The constant expression of an `#if` line, with the macros the walk has seen
+/// pasted in. `None` means this compiler cannot work the value out, and the caller
+/// keeps the arm.
+///
+/// A name that no `#define` explains counts as zero, as it does in C: `#if mp_cnt>1`
+/// is about a variable the program sets at run time, and at compile time it is zero.
+fn const_eval(expr: &[Token], known: &HashMap<String, Vec<Token>>) -> Option<i64> {
+    if let Some(first) = expr.first() {
+        // `defined NAME` asks about the name itself, so it is answered before any
+        // body is pasted in.
+        if first.kind == Kind::Ident && first.text == "defined" {
+            let name = match expr.get(1) {
+                Some(t) if t.kind == Kind::LParen => expr.get(2),
+                other => other,
+            }?;
+            return Some(if known.contains_key(&name.text) { 1 } else { 0 });
+        }
+    }
+    let flat = pasted(expr, known, 0);
+    let mut at = 0;
+    let value = eval_or(&flat, &mut at)?;
+    if at != flat.len() {
+        return None;
+    }
+    Some(value)
+}
+
+/// A copy of an expression with every macro body pasted in, so the evaluator sees
+/// numbers and operators only. The depth limit stops `#define A B` / `#define B A`.
+fn pasted(expr: &[Token], known: &HashMap<String, Vec<Token>>, depth: usize) -> Vec<Token> {
+    let mut out = Vec::with_capacity(expr.len());
+    for token in expr {
+        if depth < 16 && token.kind == Kind::Ident {
+            if let Some(body) = known.get(&token.text) {
+                if !body.is_empty() {
+                    out.extend(pasted(body, known, depth + 1));
+                    continue;
+                }
+            }
+        }
+        out.push(token.clone());
+    }
+    out
+}
+
+fn eval_or(tokens: &[Token], at: &mut usize) -> Option<i64> {
+    let mut value = eval_and(tokens, at)?;
+    while tokens.get(*at).map(|t| t.kind) == Some(Kind::PipePipe) {
+        *at += 1;
+        let right = eval_and(tokens, at)?;
+        value = i64::from(value != 0 || right != 0);
+    }
+    Some(value)
+}
+
+fn eval_and(tokens: &[Token], at: &mut usize) -> Option<i64> {
+    let mut value = eval_compare(tokens, at)?;
+    while tokens.get(*at).map(|t| t.kind) == Some(Kind::AmpAmp) {
+        *at += 1;
+        let right = eval_compare(tokens, at)?;
+        value = i64::from(value != 0 && right != 0);
+    }
+    Some(value)
+}
+
+fn eval_compare(tokens: &[Token], at: &mut usize) -> Option<i64> {
+    let left = eval_unary(tokens, at)?;
+    // Nothing after the operand is a plain value, not a failure: `?` here made
+    // every single-token expression such as `#if X` unevaluable.
+    let op = match tokens.get(*at).map(|t| t.kind) {
+        Some(op) => op,
+        None => return Some(left),
+    };
+    let right = match op {
+        Kind::EqEq | Kind::BangEq | Kind::Lt | Kind::Le | Kind::Gt | Kind::Ge => {
+            *at += 1;
+            eval_unary(tokens, at)?
+        }
+        _ => return Some(left),
+    };
+    Some(match op {
+        Kind::EqEq => i64::from(left == right),
+        Kind::BangEq => i64::from(left != right),
+        Kind::Lt => i64::from(left < right),
+        Kind::Le => i64::from(left <= right),
+        Kind::Gt => i64::from(left > right),
+        _ => i64::from(left >= right),
+    })
+}
+
+fn eval_unary(tokens: &[Token], at: &mut usize) -> Option<i64> {
+    match tokens.get(*at).map(|t| t.kind)? {
+        Kind::Bang => {
+            *at += 1;
+            Some(i64::from(eval_unary(tokens, at)? == 0))
+        }
+        Kind::Minus => {
+            *at += 1;
+            Some(-eval_unary(tokens, at)?)
+        }
+        Kind::Tilde => {
+            *at += 1;
+            Some(!eval_unary(tokens, at)?)
+        }
+        _ => eval_primary(tokens, at),
+    }
+}
+
+fn eval_primary(tokens: &[Token], at: &mut usize) -> Option<i64> {
+    let token = tokens.get(*at)?;
+    match token.kind {
+        Kind::LParen => {
+            *at += 1;
+            let value = eval_or(tokens, at)?;
+            if tokens.get(*at).map(|t| t.kind) != Some(Kind::RParen) {
+                return None;
+            }
+            *at += 1;
+            Some(value)
+        }
+        Kind::KwTrue => {
+            *at += 1;
+            Some(1)
+        }
+        Kind::KwFalse => {
+            *at += 1;
+            Some(0)
+        }
+        Kind::Char => {
+            *at += 1;
+            let body = token.text.trim_matches('\'');
+            let mut chars = body.chars();
+            let first = chars.next()?;
+            if first == '\\' {
+                Some(match chars.next()? {
+                    'n' => 10,
+                    't' => 9,
+                    'r' => 13,
+                    '0' => 0,
+                    '\\' => 92,
+                    '\'' => 39,
+                    other => other as i64,
+                })
+            } else {
+                Some(first as i64)
+            }
+        }
+        Kind::Int => {
+            *at += 1;
+            let text = token
+                .text
+                .trim_end_matches(|c: char| matches!(c, 'u' | 'U' | 'l' | 'L'));
+            let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+                Some(rest) => (rest, 16),
+                None => match text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+                    Some(rest) => (rest, 2),
+                    None => (text, 10),
+                },
+            };
+            i64::from_str_radix(&digits.replace('_', ""), radix).ok()
+        }
+        // A name no `#define` explains is zero, as in C.
+        Kind::Ident => {
+            *at += 1;
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+fn conditional(tokens: &[Token], src: &str, defs: &HashMap<String, Vec<Token>>) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::with_capacity(tokens.len());
+    // A `#define` earlier in this same file decides a `#ifdef` later in it, so the
+    // names the walk has seen are tracked here: `collect_into` runs after this pass
+    // and its results are not available yet.
+    let mut known: HashMap<String, Vec<Token>> = defs.clone();
+    // (outer active, this arm active, an arm has already been taken)
+    let mut stack: Vec<(bool, bool, bool)> = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let active = stack.last().map(|s| s.1).unwrap_or(true);
+        if tokens[i].kind != Kind::Hash {
+            if active {
+                out.push(tokens[i].clone());
+            }
+            i += 1;
+            continue;
+        }
+        // `else` and `if` are keyword tokens, not identifiers, so the name is read by
+        // its text: matching on `Kind::Ident` left `#else` unhandled and dropped both
+        // arms of the conditional.
+        let name = tokens
+            .get(i + 1)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        let mut j = i + 1;
+        let mut last_end = tokens[i].span.end.offset;
+        let mut cur_line = tokens[i].span.start.line;
+        while j < tokens.len() {
+            let same = tokens[j].span.start.line == cur_line;
+            if !same && !continues(src, last_end, tokens[j].span.start.offset) {
+                break;
+            }
+            last_end = tokens[j].span.end.offset;
+            cur_line = tokens[j].span.start.line;
+            j += 1;
+        }
+        let argument = tokens.get(i + 2).map(|t| t.text.clone()).unwrap_or_default();
+        match name.as_str() {
+            "define" => {
+                // The same adjacency test as `collect_into`: `#define F(x)` is
+                // function-like and defines nothing; `#define N (1<<9)` is a constant.
+                let name_at = tokens.get(i + 2);
+                let function_like = tokens
+                    .get(i + 3)
+                    .map(|t| {
+                        t.kind == Kind::LParen
+                            && name_at.map(|n| {
+                                t.span.start.line == n.span.end.line
+                                    && t.span.start.offset == n.span.end.offset
+                            }) == Some(true)
+                    })
+                    .unwrap_or(false);
+                if active && !function_like {
+                    if let Some(n) = name_at {
+                        // `#define ON` with nothing after it defines the name as
+                        // nothing at all, and `#ifdef ON` is true. Its body stays
+                        // empty, so `known` has the name without the expansion
+                        // `collect_into` would refuse to record.
+                        if n.kind == Kind::Ident {
+                            known.insert(n.text.clone(), tokens[i + 3..j].to_vec());
+                        }
+                    }
+                }
+            }
+            "undef" => {
+                if active {
+                    known.remove(&argument);
+                }
+            }
+            "ifdef" | "ifndef" => {
+                let defined = known.contains_key(&argument);
+                let want = if name == "ifdef" { defined } else { !defined };
+                // The third field records that this arm was taken, so a later
+                // `#elif` or `#else` does not take a second arm of the same group.
+                stack.push((active, active && want, want));
+            }
+            "if" => {
+                // `#if 0` was the whole of this before; `#if MAKE_DBG` with
+                // `#define MAKE_DBG 0` is the same question, so the expression is
+                // worked out rather than read as a number.
+                let truth = match const_eval(&tokens[i + 2..j], &known) {
+                    Some(value) => value != 0,
+                    // Not a constant this compiler can work out: keep the arm, as
+                    // the file did before this pass existed.
+                    None => true,
+                };
+                stack.push((active, active && truth, truth));
+            }
+            "else" => {
+                // An `#else` closes the group: if no arm has been taken it takes the
+                // arm, and if one has been it leaves the arm off. Leaving it on was
+                // emitting both branches, and two `main`s do not link.
+                if let Some(top) = stack.last_mut() {
+                    top.1 = top.0 && !top.2;
+                    top.2 = true;
+                }
+            }
+            "elif" => {
+                let truth = match const_eval(&tokens[i + 2..j], &known) {
+                    Some(value) => value != 0,
+                    None => true,
+                };
+                if let Some(top) = stack.last_mut() {
+                    if top.2 {
+                        top.1 = false;
+                    } else {
+                        top.1 = top.0 && truth;
+                        top.2 = truth;
+                    }
+                }
+            }
+            "endif" => {
+                stack.pop();
+            }
+            _ => {}
+        }
+        if active {
+            for k in i..j {
+                out.push(tokens[k].clone());
+            }
+        }
+        i = j;
+    }
+    out
+}
+
 /// The same expansion, with macros from elsewhere in the program available.
 pub fn expand_defines_with(
     tokens: &[Token],
     src: &str,
     shared: &HashMap<String, Vec<Token>>,
 ) -> Vec<Token> {
+    // Conditional compilation decides which tokens exist at all, so it runs before
+    // anything else. A stray `#endif` - the mirror has one in `Kernel/KernelA.HH`
+    // with nothing open - is ignored rather than refused: a header that fails to
+    // parse takes every file that includes it with it.
+    let tokens = &conditional(tokens, src, shared);
     let mut own = HashMap::new();
     let mut skipped = vec![false; tokens.len()];
     collect_into(tokens, src, &mut own, &mut skipped);
