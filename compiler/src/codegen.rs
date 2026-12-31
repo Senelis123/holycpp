@@ -1064,6 +1064,21 @@ impl Codegen {
                             span: Span::default(),
                         });
                     }
+                    // `t+1` on an array of classes is a pointer to an element, not the
+                    // array itself: keeping the array type made `(t+1)->v` fail with
+                    // "-> needs a pointer" and made a sum of two pointers keep a shape
+                    // it no longer has.
+                    if matches!(op, BinOp::Add | BinOp::Sub) {
+                        let side = if is_pointer(&l) { l.clone() } else { r.clone() };
+                        if let Some(mut t) = side {
+                            if t.pointers > 0 || t.array.is_some() {
+                                t.array = None;
+                                t.more.clear();
+                                t.pointers = t.pointers.max(1);
+                                return Some(t);
+                            }
+                        }
+                    }
                     let is_float = |t: &Option<Type>| {
                         t.as_ref()
                             .map(|t| t.base == "F64" || t.base == "F32")
