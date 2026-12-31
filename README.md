@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 128 tests.
+x86-64 backend, with 131 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -109,6 +109,20 @@ file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-ch
 394 compiled to assembly with no refusal at all. The gap between 507 and 394 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
+
+Every one of those 394 files also assembles: `examples/assemble.sh` writes each file's
+assembler out and hands it to gcc, which is a second witness for the word "compiled".
+That check found twelve files whose output gcc refused. `dx` is an ordinary global in
+`Demo/Graphics/Bounce.HC` and a register name at the same time, so `lea rax, [rip+dx]`
+is not an address the assembler accepts; a global whose name collides with a register is
+now emitted as `hc_dx`. `Compiler/PrsExp.HC` writes `start:` twice inside one switch, and
+two symbols with one name are not assembler, so each `label:` definition gets its own
+number while a `goto` still finds the label before it.
+
+`case:` with no value is not the default arm. It is one more than the case before it, and
+zero when it is the first, which is what `Demo/NullCase.HC` says in a comment. Reading it
+as `default` gave four arms of one switch the same label: the file compiled, assembled and
+would have run the wrong arm.
 
 `lock` takes one statement, with or without braces: `lock cnts.jiffies++;` is the same
 modifier as `lock { ... }`, and reading it as a name left `lock` in the code as an
