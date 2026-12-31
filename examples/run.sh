@@ -70,6 +70,16 @@ check structarg 42
 check floatarg 42
 check mixedargs 42
 check varargs 42
+# Language edges found by probing the backend with small programs: a local array of a
+# class (which used to get eight bytes of stack), pointer arithmetic on a class
+# pointer, U8 and U16 fields, a nested call as an argument, division and modulo with
+# negative operands, and shifts of a negative value.
+check classarray 30
+check ptrarith 50
+check bytefields 226
+check nested 42
+check negdiv 42
+check shifts 42
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
