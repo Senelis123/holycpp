@@ -513,3 +513,19 @@ fn a_class_comes_back_in_two_registers() {
     assert!(a.contains("mov rdx, [rax+8]"), "the second word must come back in rdx:\n{}", a);
     assert!(a.contains("mov [rcx+8], rdx"), "the caller must store the second word:\n{}", a);
 }
+
+#[test]
+fn an_indirect_call_passes_a_class_in_two_registers() {
+    // `f(q)` through a function pointer handed over one word and returned 204 for 42.
+    let a = asm("class Pair { I64 a; I64 b; };\n\nI64 Add(Pair p)\n{\n  return p.a+p.b;\n}\n\nI64 F()\n{\n  I64 (*f)(Pair);\n  Pair q;\n  q.a=20;\n  q.b=22;\n  f=&Add;\n  return f(q);\n}\n");
+    assert!(a.contains("call r11"), "{}", a);
+    assert!(a.contains("push qword ptr [rax+8]"), "{}", a);
+}
+
+#[test]
+fn a_pointer_difference_counts_elements() {
+    // `q-p` on two `Item *` is a count of Items: 24 bytes is 3 elements, not 24.
+    let a = asm("class Item { I64 v; };\n\nI64 F(Item *p,Item *q)\n{\n  return ToI64(q-p);\n}\n");
+    assert!(a.contains("sub rax, rcx"), "{}", a);
+    assert!(a.contains("idiv rcx"), "{}", a);
+}
