@@ -1286,6 +1286,68 @@ impl Codegen {
                         }
                         initialised = true;
                     }
+                    // `P t[2]={1,2,3,4};` and `I64 a[3]={1,2,3};` are the brace form of
+                    // the same thing, and they used to be refused. The values are the
+                    // ones the global emitter folds, stored into the frame slot.
+                    if let Expr::Init(_) = init {
+                        match self.global_data(&d.ty, init) {
+                            Ok((_, writes)) => {
+                                for (at, value, width) in writes {
+                                    let at = off + at as i32;
+                                    match value {
+                                        SlotValue::Num(v) => match width {
+                                            8 => {
+                                                let _ = writeln!(
+                                                    self.out,
+                                                    "  mov qword ptr [rbp{}], {}",
+                                                    at, v
+                                                );
+                                            }
+                                            4 => {
+                                                let _ = writeln!(
+                                                    self.out,
+                                                    "  mov dword ptr [rbp{}], {}",
+                                                    at, v
+                                                );
+                                            }
+                                            2 => {
+                                                let _ = writeln!(
+                                                    self.out,
+                                                    "  mov word ptr [rbp{}], {}",
+                                                    at, v
+                                                );
+                                            }
+                                            _ => {
+                                                let _ = writeln!(
+                                                    self.out,
+                                                    "  mov byte ptr [rbp{}], {}",
+                                                    at, v
+                                                );
+                                            }
+                                        },
+                                        SlotValue::Label(label) => {
+                                            let _ = writeln!(
+                                                self.out,
+                                                "  lea rax, [rip+{}]\n  mov [rbp{}], rax",
+                                                label, at
+                                            );
+                                        }
+                                    }
+                                }
+                                initialised = true;
+                            }
+                            Err(why) => {
+                                self.error(
+                                    Span::default(),
+                                    format!(
+                                        "this initialiser is not data the backend can write: {}",
+                                        why
+                                    ),
+                                );
+                                return;
+                            }
+                        }
+                    }
                 }
                 if !initialised {
                     if let Some(init) = &d.init {
