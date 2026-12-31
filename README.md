@@ -423,6 +423,16 @@ program compiles and answers 137 (5001 mod 256), and two thousand nested parenth
 fine. Fifty thousand terms is still slow enough to be worth avoiding - it did not finish in
 two minutes - so the depth is bounded by patience, not by a crash.
 
+Conditional compilation is not implemented, and this is written down because the failure
+is silent: `#ifdef`, `#if`, `#else` and `#endif` are dropped like any other directive, so
+both arms of a conditional block would be compiled. The mirror never shows it - there is
+not one `#ifdef` in the 507 files, only a bare `#endif` in nine of them - and refusing the
+directives instead is not free: the bare `#endif` on line 2807 of `Kernel/KernelA.HH` sits
+in a header every file is compiled against, so a strict refusal took the corpus from 345
+compiled files to 104, measured. A program that really used a conditional would therefore
+be compiled wrong rather than refused, and that is the one shape here where the honest
+answer is still missing.
+
 The gaps above are held by a test, not only by this paragraph:
 `the_known_gaps_are_refused_and_not_answered_wrong` compiles a pointer to an array, an
 anonymous struct in a union, a two-dimensional array parameter and an enum constant, and
