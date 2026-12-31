@@ -176,6 +176,20 @@ impl Codegen {
     /// elements; `2+p` the same; `p-q` on two pointers is a count of elements.
     fn pointer_scale(&self, lhs: &Expr, rhs: &Expr, op: BinOp) -> i64 {
         let element = |ty: Type| -> i64 {
+            // An array name decays to a pointer to its element, so `t+1` on `P t[2]`
+            // moves one class and not one byte: adding one to an array's address
+            // landed inside the first element, and the store through it went there.
+            if ty.array.is_some() {
+                let mut elem = ty.clone();
+                let mut more = elem.more.clone();
+                elem.array = if more.is_empty() {
+                    None
+                } else {
+                    Some(more.remove(0))
+                };
+                elem.more = more;
+                return self.size_of_ty(&elem);
+            }
             let mut pointee = ty.clone();
             pointee.pointers -= 1;
             pointee.array = None;
@@ -183,7 +197,8 @@ impl Codegen {
         };
         let lhs_type = self.expr_type(lhs);
         let rhs_type = self.expr_type(rhs);
-        let is_pointer = |ty: &Option<Type>| ty.as_ref().map(|t| t.pointers > 0).unwrap_or(false);
+        let is_pointer =
+            |ty: &Option<Type>| ty.as_ref().map(|t| t.pointers > 0 || t.array.is_some()).unwrap_or(false);
         // Pointer minus pointer is a difference of addresses, and the caller divides
         // it: that is not this case, so only scale when one side is a pointer.
         if is_pointer(&lhs_type) && !is_pointer(&rhs_type) {
