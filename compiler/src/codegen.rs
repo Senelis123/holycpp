@@ -728,6 +728,19 @@ impl Codegen {
             // `(CDate *)p = x` and `((U8 *)p)[i] = x` keep the lvalue inside.
             Expr::Cast { expr: inner, .. } => self.lvalue_addr(inner),
             _ => {
+                // `Bt(&tmpg->type,&SPf_SEL)` where `#define SPf_SEL 7`, and
+                // `LBtr(&doc_e->de_flags,&DOCEf_DFT_LEN)` where `DOCEf_DFT_LEN` is 60:
+                // both ask for the address of a constant, and both look like slips in
+                // TempleOS's own source - the statement right after the first one
+                // passes `SPf_SEL` with no `&`. A temporary's address is not what was
+                // meant, so say what is wrong instead of guessing.
+                if matches!(expr, Expr::Int(_) | Expr::Float(_) | Expr::Char(_)) {
+                    if std::env::var("HOLYC_DEBUG_ASSIGN").is_ok() {
+                        eprintln!("constant address in {}: {:?}", self.current, expr);
+                    }
+                    self.error(Span::default(), "the address of a constant is not an address");
+                    return false;
+                }
                 if std::env::var("HOLYC_DEBUG_ASSIGN").is_ok() {
                     eprintln!("assign miss in {} from {}: {:?}", self.current, self.lvalue_from, expr);
                 }
@@ -798,6 +811,11 @@ impl Codegen {
                 let _ = writeln!(self.out, "  {}", instruction);
             }
             Stmt::Expr(e) => {
+                if let Ok(f) = std::env::var("HOLYC_DEBUG_ASSIGN_FN") {
+                    if f == self.current {
+                        eprintln!("stmt {}: {:?}", self.current, e);
+                    }
+                }
                 self.expr(e);
             }
             Stmt::Decl(d) => {
