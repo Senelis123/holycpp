@@ -884,8 +884,39 @@ impl Codegen {
                 }
             }
             Stmt::Return(value) => {
+                // A function that returns a class returns its words, not its address:
+                // nine to sixteen bytes come back in rax:rdx, which is what the C ABI
+                // does and what the caller's assignment now expects. Returning the
+                // address left `q=Make(20,22)` with 20 in `q.a` and nothing in `q.b`.
+                let ret = self.returns.get(&self.current).cloned();
+                let words = ret.as_ref().map(|t| self.param_words(t)).unwrap_or(1);
+                let ret_is_class = ret
+                    .as_ref()
+                    .filter(|t| t.pointers == 0)
+                    .and_then(|t| self.class_size(&t.base))
+                    .is_some();
+                // Only a variable, a field or an element can be returned by its words.
+                // Anything else is a value the expression already produced.
+                let addressable = value.as_ref().map(is_addressable).unwrap_or(false);
                 if let Some(v) = value {
-                    self.expr(v);
+                    if words == 2 && addressable {
+                        self.lvalue_from = "return";
+                        if self.lvalue_addr(v) {
+                            self.out.push_str("  mov rdx, [rax+8]\n  mov rax, [rax]\n");
+                        }
+                    } else if words == 2 {
+                        self.error(
+                            Span::default(),
+                            "returning a class from an expression that is not a variable is not supported yet",
+                        );
+                    } else if ret_is_class && addressable {
+                        self.lvalue_from = "return";
+                        if self.lvalue_addr(v) {
+                            self.out.push_str("  mov rax, [rax]\n");
+                        }
+                    } else {
+                        self.expr(v);
+                    }
                 } else {
                     self.out.push_str("  mov rax, 0\n");
                 }
@@ -1529,13 +1560,23 @@ impl Codegen {
                 // One path for every lvalue: compute the address, keep it on the
                 // stack, evaluate the value, store through the address. The size of
                 // the store comes from the lvalue's type.
-                let size = self.expr_type(lhs).map(|t| size_of(&t)).unwrap_or(8);
+                let lhs_type = self.expr_type(lhs);
+                let size = lhs_type.as_ref().map(|t| self.size_of_ty(t)).unwrap_or(8);
+                // `q=Make(20,22)`: a class of nine to sixteen bytes arrives in rax:rdx
+                // and both words have to be stored, or the second field never lands.
+                let words = lhs_type.as_ref().map(|t| self.param_words(t)).unwrap_or(1);
                 self.lvalue_from = "assign";
                 if !self.lvalue_addr(lhs) {
                     return;
                 }
                 self.out.push_str("  push rax\n");
                 self.expr(rhs);
+                if words == 2 && *op == AssignOp::Assign {
+                    self.out.push_str(
+                        "  mov rcx, [rsp]\n  mov [rcx], rax\n  mov [rcx+8], rdx\n  add rsp, 8\n",
+                    );
+                    return;
+                }
                 if *op != AssignOp::Assign {
                     self.out.push_str("  mov rcx, rax\n  mov rax, [rsp]\n");
                     if size == 1 {
@@ -1842,6 +1883,20 @@ fn kind_name(stmt: &Stmt) -> &'static str {
 /// A label may sit right before a `case`, which TempleOS does in its own source:
 /// `start:` then `case 'π':`. The switch has to treat that pair as one arm, or the
 /// case falls through to the general statement emitter and refuses.
+/// Whether this expression names storage: a variable, a field, an element or what a
+/// pointer points at. Those can be loaded, and a class among them can be returned by
+/// its words.
+fn is_addressable(expr: &Expr) -> bool {
+    match expr {
+        Expr::Ident(_) | Expr::Member { .. } | Expr::Index { .. } => true,
+        Expr::Unary {
+            op: UnOp::Deref, ..
+        } => true,
+        Expr::Cast { expr, .. } => is_addressable(expr),
+        _ => false,
+    }
+}
+
 /// The value of a `case` written as a number, when it is written as one. A bare
 /// `case:` after a value the compiler cannot read is refused rather than guessed.
 fn constant_case_value(expr: &Expr) -> Option<i64> {
