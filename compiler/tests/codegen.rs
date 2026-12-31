@@ -843,3 +843,37 @@ fn a_row_of_text_and_numbers_starts_at_its_own_row() {
     assert!(a.contains(".byte 99"), "{}", a);
     assert!(a.contains(".quad 2"), "{}", a);
 }
+
+/// What the compiler says when it refuses a program: the parse errors if it cannot be
+/// parsed, the backend errors otherwise. Empty means it was accepted.
+fn refusals(src: &str) -> String {
+    let tokens = lex(src).expect("lex");
+    let (program, errors) = parse(&tokens, src);
+    if !errors.is_empty() {
+        return errors
+            .iter()
+            .map(|e| e.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ");
+    }
+    let (_text, errors) = compile(&program);
+    errors
+        .iter()
+        .map(|e| e.message.clone())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[test]
+fn the_known_gaps_are_refused_and_not_answered_wrong() {
+    // A pointer to an array has no type here, so it must not be quietly read as
+    // `I64 *p[2]` - that would index with the wrong stride and answer a wrong number.
+    assert!(!refusals("I64 Main()\n{\n  I64 t[2];\n  I64 (*p)[2];\n  p=&t;\n  return 0;\n}\n").is_empty());
+    // An anonymous struct inside a union.
+    assert!(!refusals("union U { I64 w; struct { I64 lo,hi; } s; };\nI64 Main()\n{\n  return 0;\n}\n").is_empty());
+    // A parameter of more than one dimension: a plain pointer would index with the
+    // wrong stride, so it is refused by name.
+    assert!(refusals("I64 F(I64 m[2][3])\n{\n  return 0;\n}\n").contains("more than one dimension"));
+    // An enum constant the backend cannot resolve is an error, not a zero.
+    assert!(refusals("enum {A=40,B=2};\nI64 Main()\n{\n  return A;\n}\n").contains("unknown name"));
+}
