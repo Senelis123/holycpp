@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 131 tests.
+x86-64 backend, with 132 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -166,7 +166,9 @@ handled rather than worked around:
 - statements are legal at the top level and run at compile time, so an `if` outside any
   function is an item, not an error.
 - `"value %d\n",x;` is a print statement, so a comma is an operator.
-- bare assembly mnemonics stand alone in a body: `PUSHFD`, `CLI`, `POPFD`.
+- bare assembly mnemonics stand alone in a body: `PUSHFD`, `CLI`, `POPFD`, and
+  `WBINVD` on a line of its own with a comment after it and no semicolon, which
+  `Kernel/MultiProc.HC` writes before a `*(...)` statement.
 - `_extern CMP_TEMPLATES U32 x;` puts attribute names where a type would be.
 - a `$...$` DolDoc command inside a string contains quotes, so a string scanner that
   stops at the next quote mangles the line.
