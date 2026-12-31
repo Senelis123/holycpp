@@ -1921,7 +1921,19 @@ impl<'a> Parser<'a> {
                 Some(Expr::Init(values))
             }
             Kind::LParen => {
-                if self.is_type_start(self.peek_at(1)) {
+                // `(A *)&b` is a cast to a pointer of a class this file or the tree
+                // defines. Only a known type name counts here: treating any name
+                // followed by a star as a type would read `(i)*2` as a cast.
+                let pointer_cast = matches!(self.peek_at(1), Kind::Ident)
+                    && matches!(self.peek_at(2), Kind::Star)
+                    && self
+                        .tokens
+                        .get(self.pos + 1)
+                        .map(|t| {
+                            self.type_names.contains(&t.text) || self.known_types.contains(&t.text)
+                        })
+                        .unwrap_or(false);
+                if self.is_type_start(self.peek_at(1)) || pointer_cast {
                     let save = self.pos;
                     self.bump(); // '('
                     if let Some(ty) = self.parse_type() {
