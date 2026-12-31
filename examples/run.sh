@@ -80,6 +80,9 @@ check bytefields 226
 check nested 42
 check negdiv 42
 check shifts 42
+# A function that returns a class: nine to sixteen bytes come back in rax:rdx, and the
+# assignment that receives them has to store both words.
+check retclass 42
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
