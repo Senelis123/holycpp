@@ -165,6 +165,8 @@ check bigswap 56
 check bignest 200
 check bigseven 36
 check ifnbig 6
+# A two-byte field, a two-byte global and a narrow return value keep their width.
+check wordwidth 42
 # A narrow local is read and written at its own width.
 check widths 42
 # `t+1` on an array of classes is a pointer to an element.
