@@ -230,7 +230,10 @@ impl Codegen {
     /// handles, two for a class of nine to sixteen bytes, which the C ABI passes in a
     /// pair of registers.
     fn param_words(&self, ty: &Type) -> usize {
-        if ty.pointers > 0 {
+        // An array decays to its address, so `Sum(t,2)` passes one word even when the
+        // element is a class: counting the element's two registers made the call hand
+        // over the first two fields of `t[0]` as two arguments.
+        if ty.pointers > 0 || ty.array.is_some() {
             return 1;
         }
         match self.class_size(&ty.base) {
