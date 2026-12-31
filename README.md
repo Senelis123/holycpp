@@ -414,6 +414,14 @@ One more file of the corpus compiles because of it, the compiled count went from
 345, and the project's backend refusals fell from 2,951 to 2,950.
 `examples/texttable.HC`, gcc-verified at 42.
 
+A long chain of operators is a deep tree, and the backend walks it by recursion: five
+thousand `+` terms overflowed the default stack and killed the compiler with "has
+overflowed its stack" instead of compiling the file. The work now runs on a thread with a
+512 MB stack, which is what a batch compiler should do; the same five-thousand-term
+program compiles and answers 137 (5001 mod 256), and two thousand nested parentheses are
+fine. Fifty thousand terms is still slow enough to be worth avoiding - it did not finish in
+two minutes - so the depth is bounded by patience, not by a crash.
+
 The gaps above are held by a test, not only by this paragraph:
 `the_known_gaps_are_refused_and_not_answered_wrong` compiles a pointer to an array, an
 anonymous struct in a union, a two-dimensional array parameter and an enum constant, and
