@@ -782,3 +782,12 @@ fn an_unsized_byte_array_takes_its_length_from_the_text() {
     let a = asm("I64 Main()\n{\n  U8 s[]=\"hi there\";\n  return s[0];\n}\n");
     assert!(a.contains("[rbp-8], 0"), "{}", a);
 }
+
+#[test]
+fn an_array_plus_one_is_a_pointer_to_an_element() {
+    // `(t+1)->v` was refused because the sum kept the array's type; the step is
+    // scaled by the element, and the arrow needs a pointer.
+    let a = asm("class S { I64 v; };\nI64 Main()\n{\n  S t[3];\n  (t+1)->v=40;\n  return 0;\n}\n");
+    assert!(a.contains("imul rcx, 8"), "{}", a);
+    assert!(a.contains("mov [rcx], rax"), "{}", a);
+}
