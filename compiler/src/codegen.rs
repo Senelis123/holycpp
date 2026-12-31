@@ -203,10 +203,25 @@ impl Codegen {
         if ty.pointers > 0 {
             return size_of(ty);
         }
-        let element = self.class_size(&ty.base).unwrap_or_else(|| size_of(ty));
+        // The element size comes from the type without its dimensions: `size_of`
+        // multiplies the dimensions in itself, and doing that twice made
+        // `I16 elevations[1024][1024]` a two-terabyte global.
+        let bare = Type {
+            array: None,
+            more: Vec::new(),
+            ..ty.clone()
+        };
+        let element = self.class_size(&ty.base).unwrap_or_else(|| size_of(&bare));
         match ty.array {
-            // Zero is an array whose length is not a literal yet.
-            Some(n) => element * (n.max(1) as i64),
+            // Zero is an array whose length is not a literal yet, and every
+            // dimension after the first multiplies in.
+            Some(n) => {
+                let mut total = element * (n.max(1) as i64);
+                for d in &ty.more {
+                    total *= (*d).max(1) as i64;
+                }
+                total
+            }
             None => element,
         }
     }
@@ -641,8 +656,21 @@ impl Codegen {
                 // An array of pointers keeps its pointer level when indexed:
                 // `CMeshEdVertex *t[3]` has elements of type `CMeshEdVertex *`, not
                 // of type `CMeshEdVertex`. Dropping it made `t[0]->field` fail.
+                // One index drops one dimension: `Panel *panels[Y][X]` indexed twice
+                // is a `Panel *`, and reading it as `Panel` made `panels[y][x]`
+                // look like a whole class.
                 if t.array.is_some() {
-                    return Some(Type { array: None, ..t });
+                    let mut rest = t.more.clone();
+                    let next = if rest.is_empty() {
+                        None
+                    } else {
+                        Some(rest.remove(0))
+                    };
+                    return Some(Type {
+                        array: next,
+                        more: rest,
+                        ..t
+                    });
                 }
                 if t.pointers > 0 {
                     Some(Type {
@@ -703,6 +731,7 @@ impl Codegen {
                         base: "Bool".to_string(),
                         pointers: 0,
                         array: None,
+                        more: Vec::new(),
                         span: Span::default(),
                     })
                 }
@@ -721,6 +750,7 @@ impl Codegen {
                             base: "F64".to_string(),
                             pointers: 0,
                             array: None,
+                            more: Vec::new(),
                             span: Span::default(),
                         })
                     } else {
@@ -732,18 +762,21 @@ impl Codegen {
                 base: "I64".to_string(),
                 pointers: 0,
                 array: None,
+                more: Vec::new(),
                 span: Span::default(),
             }),
             Expr::Float(_) => Some(Type {
                 base: "F64".to_string(),
                 pointers: 0,
                 array: None,
+                more: Vec::new(),
                 span: Span::default(),
             }),
             Expr::Str(_) => Some(Type {
                 base: "U8".to_string(),
                 pointers: 1,
                 array: None,
+                more: Vec::new(),
                 span: Span::default(),
             }),
             _ => None,
@@ -829,9 +862,16 @@ impl Codegen {
                     );
                     return false;
                 };
+                let mut rest = base_type.more.clone();
+                let next = if rest.is_empty() {
+                    None
+                } else {
+                    Some(rest.remove(0))
+                };
                 let elem = Type {
                     pointers: 0,
-                    array: None,
+                    array: next,
+                    more: rest,
                     ..base_type.clone()
                 };
                 // The element's size comes from the class table: `Big g[3]` steps
@@ -2286,8 +2326,14 @@ pub fn size_of(ty: &Type) -> i64 {
     };
     match ty.array {
         // Zero is an array whose length is not a literal: one element is the size
-        // this backend can stand behind.
-        Some(n) => element * (n.max(1) as i64),
+        // this backend can stand behind. Every dimension after the first counts too.
+        Some(n) => {
+            let mut total = element * (n.max(1) as i64);
+            for d in &ty.more {
+                total *= (*d).max(1) as i64;
+            }
+            total
+        }
         None => element,
     }
 }
@@ -2472,6 +2518,7 @@ fn segment_builtin(name: &str) -> Option<Type> {
         base: base.to_string(),
         pointers: 1,
         array: None,
+        more: Vec::new(),
         span: Span::default(),
     })
 }
