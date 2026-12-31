@@ -66,6 +66,13 @@ pub struct Codegen {
     /// Return types of functions declared elsewhere in the tree, for the same
     /// reason.
     prelude_returns: std::collections::HashMap<String, Type>,
+    /// A label written in the source, and the unique number its assembler label got.
+    /// `PrsExp.HC` writes `start:` in five different functions, and `.Luser_start` in
+    /// each of them is one symbol the assembler refuses to see twice.
+    user_labels: std::collections::HashMap<String, usize>,
+    /// Labels a `goto` has already pointed at, waiting for their definition.
+    pending_labels: std::collections::HashSet<usize>,
+    user_label_count: usize,
 }
 
 impl Default for Codegen {
@@ -95,7 +102,39 @@ impl Codegen {
             parents: std::collections::HashMap::new(),
             prelude_globals: std::collections::HashMap::new(),
             prelude_returns: std::collections::HashMap::new(),
+            user_labels: std::collections::HashMap::new(),
+            pending_labels: std::collections::HashSet::new(),
+            user_label_count: 0,
         }
+    }
+
+    /// The assembler label a `goto` jumps to: the nearest `label:` of that name written
+    /// before it, or a fresh one that the next definition takes over, which is how a
+    /// forward `goto` finds its label.
+    fn goto_label(&mut self, name: &str) -> usize {
+        if let Some(id) = self.user_labels.get(name) {
+            return *id;
+        }
+        self.user_label_count += 1;
+        let id = self.user_label_count;
+        self.user_labels.insert(name.to_string(), id);
+        self.pending_labels.insert(id);
+        id
+    }
+
+    /// The assembler label for a `label:` written in the source. A name already used in
+    /// this function gets a fresh number: `PrsExp.HC` writes `start:` twice inside one
+    /// switch, and two `.Luser_start` symbols are one symbol the assembler refuses.
+    fn define_label(&mut self, name: &str) -> usize {
+        if let Some(id) = self.user_labels.get(name).copied() {
+            if self.pending_labels.remove(&id) {
+                return id;
+            }
+        }
+        self.user_label_count += 1;
+        let id = self.user_label_count;
+        self.user_labels.insert(name.to_string(), id);
+        id
     }
 
     pub fn errors(&self) -> &[CodegenError] {
@@ -271,8 +310,8 @@ impl Codegen {
                 } else {
                     size_of(&d.ty)
                 };
-                let _ = writeln!(text, ".globl {}", d.name);
-                let _ = writeln!(text, "{}:", d.name);
+                let _ = writeln!(text, ".globl {}", symbol(&d.name));
+                let _ = writeln!(text, "{}:", symbol(&d.name));
                 match &d.init {
                     Some(Expr::Int(v)) if size == 8 => {
                         let _ = writeln!(text, "  .quad {}", v);
@@ -591,7 +630,7 @@ impl Codegen {
                 // through rip; its storage belongs to that file's unit, so a link
                 // of the whole program finds it.
                 if self.globals.contains_key(name) || self.prelude_globals.contains_key(name) {
-                    let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
+                    let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                     return true;
                 }
                 if segment_register(name).is_some() {
@@ -698,6 +737,8 @@ impl Codegen {
         // next one, and `c[0].p` then asked an F64 for a field.
         self.types.clear();
         self.next_slot = 0;
+        self.user_labels.clear();
+        self.pending_labels.clear();
         self.current = f.name.clone();
         self.breaks.clear();
         self.continues.clear();
@@ -723,8 +764,8 @@ impl Codegen {
         let body_text = std::mem::replace(&mut self.out, outer);
 
         let mut text = String::new();
-        let _ = writeln!(text, ".globl {}", f.name);
-        let _ = writeln!(text, "{}:", f.name);
+        let _ = writeln!(text, ".globl {}", symbol(&f.name));
+        let _ = writeln!(text, "{}:", symbol(&f.name));
         text.push_str("  push rbp\n  mov rbp, rsp\n");
         if frame > 0 {
             let _ = writeln!(text, "  sub rsp, {}", frame);
@@ -864,19 +905,37 @@ impl Codegen {
                 let mut default_label: Option<usize> = None;
                 for s in list {
                     match case_behind(s) {
-                        Some(Stmt::Case(_)) | Some(Stmt::CaseRange(_, _)) => {
-                            labels.push(self.next_label())
-                        }
+                        Some(Stmt::Case(_))
+                        | Some(Stmt::CaseAuto)
+                        | Some(Stmt::CaseRange(_, _)) => labels.push(self.next_label()),
                         Some(Stmt::Default) => default_label = Some(self.next_label()),
                         _ => {}
                     }
                 }
                 let mut next = 0usize;
+                // `case:` takes one more than the case before it, and zero when it is
+                // the first arm. The value has to be a constant, or the compiler cannot
+                // know what it is.
+                let mut previous: Option<i64> = None;
                 for s in list {
                     match case_behind(s) {
+                        Some(Stmt::CaseAuto) => {
+                            let label = labels[next];
+                            next += 1;
+                            let value = match previous {
+                                Some(v) => v + 1,
+                                None => 0,
+                            };
+                            previous = Some(value);
+                            let _ = writeln!(self.out, "  mov rax, {}", value);
+                            let _ = writeln!(self.out, "  mov rcx, [rbp{}]", slot);
+                            self.out.push_str("  cmp rcx, rax\n");
+                            let _ = writeln!(self.out, "  je .Lcase{}", label);
+                        }
                         Some(Stmt::Case(value)) => {
                             let label = labels[next];
                             next += 1;
+                            previous = constant_case_value(value);
                             self.expr(value);
                             let _ = writeln!(self.out, "  mov rcx, [rbp{}]", slot);
                             self.out.push_str("  cmp rcx, rax\n");
@@ -916,11 +975,14 @@ impl Codegen {
                 for s in list {
                     if let Stmt::Label(name, _) = s {
                         if case_behind(s).is_some() {
-                            let _ = writeln!(self.out, ".Luser_{}:", name);
+                            let id = self.define_label(name);
+                            let _ = writeln!(self.out, ".Luser{}_{}:", id, name);
                         }
                     }
                     match case_behind(s) {
-                        Some(Stmt::Case(_)) | Some(Stmt::CaseRange(_, _)) => {
+                        Some(Stmt::Case(_))
+                        | Some(Stmt::CaseAuto)
+                        | Some(Stmt::CaseRange(_, _)) => {
                             let _ = writeln!(self.out, ".Lcase{}:", labels[next]);
                             next += 1;
                         }
@@ -936,10 +998,12 @@ impl Codegen {
                 let _ = writeln!(self.out, ".Lend{}:", end);
             }
             Stmt::Goto(name) => {
-                let _ = writeln!(self.out, "  jmp .Luser_{}", name);
+                let id = self.goto_label(name);
+                let _ = writeln!(self.out, "  jmp .Luser{}_{}", id, name);
             }
             Stmt::Label(name, inner) => {
-                let _ = writeln!(self.out, ".Luser_{}:", name);
+                let id = self.define_label(name);
+                let _ = writeln!(self.out, ".Luser{}_{}:", id, name);
                 self.stmt(inner);
             }
             Stmt::Break => match self.breaks.last().copied() {
@@ -1158,7 +1222,7 @@ impl Codegen {
                 {
                     // A function's name in a value position is its address, which is
                     // how HolyC fills a callback: `draw_it=DrawIt;` needs no `&`.
-                    let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
+                    let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                 } else if let Some(ty) = self
                     .globals
                     .get(name)
@@ -1168,11 +1232,11 @@ impl Codegen {
                     // A global lives at a fixed address, so it is reached through
                     // rip. An array name decays to that address.
                     if ty.array.is_some() || ty.pointers > 0 {
-                        let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
+                        let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                     } else if size_of(&ty) == 4 {
-                        let _ = writeln!(self.out, "  movsxd rax, dword ptr [rip+{}]", name);
+                        let _ = writeln!(self.out, "  movsxd rax, dword ptr [rip+{}]", symbol(name));
                     } else {
-                        let _ = writeln!(self.out, "  mov rax, [rip+{}]", name);
+                        let _ = writeln!(self.out, "  mov rax, [rip+{}]", symbol(name));
                     }
                 } else {
                     self.error(
@@ -1193,7 +1257,7 @@ impl Codegen {
                         || self.returns.contains_key(name)
                         || self.prelude_returns.contains_key(name);
                     if known {
-                        let _ = writeln!(self.out, "  lea rax, [rip+{}]", name);
+                        let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                         return;
                     }
                 }
@@ -1495,11 +1559,11 @@ impl Codegen {
                     for reg in ARG_REGS.iter() {
                         let _ = writeln!(self.out, "  pop {}", reg);
                     }
-                    let _ = writeln!(self.out, "  call {}", name);
+                    let _ = writeln!(self.out, "  call {}", symbol(name));
                     let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack + pad));
                     return;
                 }
-                let _ = writeln!(self.out, "  call {}", name);
+                let _ = writeln!(self.out, "  call {}", symbol(name));
             }
             // `"value %d\n",x;` is HolyC's print statement: a statement that begins
             // with a string literal prints it with the values that follow.
@@ -1594,6 +1658,40 @@ pub fn size_of(ty: &Type) -> i64 {
     }
 }
 
+/// The name the assembler sees for a HolyC global or function.
+///
+/// HolyC has one namespace and no reserved words for registers, so `dx` is an
+/// ordinary global in `Demo/Graphics/Bounce.HC` and the x86-64 name of a register at
+/// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
+/// twelve files that "compiled" produced text gcc refused. A name that collides is
+/// prefixed, always the same way, so the file still links against itself.
+fn symbol(name: &str) -> String {
+    if is_register_name(name) {
+        format!("hc_{}", name)
+    } else {
+        name.to_string()
+    }
+}
+
+/// Whether gas reads this name as a register.
+fn is_register_name(name: &str) -> bool {
+    matches!(
+        name,
+        "rax" | "rbx" | "rcx" | "rdx" | "rsi" | "rdi" | "rbp" | "rsp" | "rip"
+            | "eax" | "ebx" | "ecx" | "edx" | "esi" | "edi" | "ebp" | "esp" | "eip"
+            | "ax" | "bx" | "cx" | "dx" | "si" | "di" | "bp" | "sp" | "ip"
+            | "al" | "ah" | "bl" | "bh" | "cl" | "ch" | "dl" | "dh"
+            | "sil" | "dil" | "bpl" | "spl"
+    ) || name
+        .strip_prefix('r')
+        .and_then(|rest| rest.parse::<u8>().ok())
+        .map(|n| (8..=15).contains(&n))
+        .unwrap_or(false)
+        || ["xmm", "ymm", "zmm"]
+            .iter()
+            .any(|p| name.strip_prefix(p).and_then(|n| n.parse::<u8>().ok()).is_some())
+}
+
 fn kind_name(stmt: &Stmt) -> &'static str {
     match stmt {
         Stmt::For { .. } => "for",
@@ -1613,9 +1711,24 @@ fn kind_name(stmt: &Stmt) -> &'static str {
 /// A label may sit right before a `case`, which TempleOS does in its own source:
 /// `start:` then `case 'π':`. The switch has to treat that pair as one arm, or the
 /// case falls through to the general statement emitter and refuses.
+/// The value of a `case` written as a number, when it is written as one. A bare
+/// `case:` after a value the compiler cannot read is refused rather than guessed.
+fn constant_case_value(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::Int(v) => Some(*v as i64),
+        Expr::Char(v) => Some(*v as i64),
+        Expr::Bool(v) => Some(if *v { 1 } else { 0 }),
+        Expr::Unary {
+            op: UnOp::Neg,
+            expr,
+        } => constant_case_value(expr).map(|v| -v),
+        _ => None,
+    }
+}
+
 fn case_behind(stmt: &Stmt) -> Option<&Stmt> {
     match stmt {
-        Stmt::Case(_) | Stmt::CaseRange(_, _) | Stmt::Default => Some(stmt),
+        Stmt::Case(_) | Stmt::CaseAuto | Stmt::CaseRange(_, _) | Stmt::Default => Some(stmt),
         Stmt::Label(_, inner) => case_behind(inner),
         _ => None,
     }
@@ -1653,7 +1766,7 @@ fn expr_shape(expr: &Expr) -> String {
         Expr::Member { name, .. } => format!("member .{}", name),
         Expr::Index { .. } => "index".to_string(),
         Expr::Call { callee, .. } => match &**callee {
-            Expr::Ident(name) => format!("call {}", name),
+            Expr::Ident(name) => format!("call {}", symbol(name)),
             _ => "call".to_string(),
         },
         Expr::Cast { ty, .. } => format!("cast to {}", ty.base),
