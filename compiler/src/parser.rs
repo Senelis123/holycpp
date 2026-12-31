@@ -790,6 +790,22 @@ impl<'a> Parser<'a> {
                 } else {
                     String::new()
                 };
+                // `I64 (*t[2])(I64,I64)` is an array of function pointers: the
+                // brackets after the name are dimensions of the pointer itself.
+                while self.eat(Kind::LBracket) {
+                    let mut n = 0usize;
+                    if !self.at(Kind::RBracket) {
+                        if let Some(Expr::Int(v)) = self.parse_assign() {
+                            n = v as usize;
+                        }
+                    }
+                    if fp_ty.array.is_some() {
+                        fp_ty.more.push(n);
+                    } else {
+                        fp_ty.array = Some(n);
+                    }
+                    self.expect(Kind::RBracket, "]");
+                }
                 self.expect(Kind::RParen, ")");
                 if self.at(Kind::LParen) {
                     let mut depth = 0i32;
