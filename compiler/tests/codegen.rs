@@ -589,3 +589,10 @@ fn an_array_of_pointers_steps_one_pointer() {
     assert!(a.contains(".quad .Lstr0"), "{}", a);
     assert!(a.contains("mov rcx, 8"), "{}", a);
 }
+
+#[test]
+fn an_array_argument_passes_its_address() {
+    let a = asm("class P{I64 x,y;};\nP t[2];\nI64 Sum(P *p,I64 n){ return p[0].x; }\nI64 main(){ return Sum(t,2); }\n");
+    assert!(a.contains("lea rax, [rip+t]"), "{}", a);
+    assert!(!a.contains("push qword ptr [rax+8]"), "{}", a);
+}
