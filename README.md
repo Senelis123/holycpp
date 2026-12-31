@@ -80,9 +80,14 @@ writes `#include "SpriteEd"`. That
 matters because a TempleOS file is a fragment: without its headers, a compiler sees names
 it has no way to resolve, and the honest answer is to say so.
 
-`holycpp project <dir>` treats a whole tree as one program, which is how TempleOS is
-built: its source is one namespace compiled together, and most files carry no `#include`
-at all because they expect everything else to be present. A constant defined anywhere in
+`holycpp project <dir>` treats a whole tree as one program, which is close to how
+TempleOS is built: its source is one namespace, and most files carry no `#include` at all
+because they expect everything else to be present. It is an approximation, and the place
+it shows is duplicate class names: fourteen class names are defined in more than one file
+(`Unit` is a checkers piece in one app and a soldier in another), and one program can only
+hold one of each. The semantic errors that follow from that are artifacts of the merge,
+not of any single file, which is why `holycpp files` is the number to trust for "how much
+of this corpus compiles". A constant defined anywhere in
 the tree is visible everywhere, the way `#define RT_I64 10` in a kernel header reaches a
 compiler file that never includes it. A name is shared only when every file that defines
 it agrees, no file declares it as anything of its own, and its body is a literal or a
