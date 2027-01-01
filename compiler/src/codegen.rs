@@ -1301,6 +1301,16 @@ impl Codegen {
 
     /// What type an expression has, when this subset can tell. Used to resolve
     /// `p->field` and `a[i]`, never to guess: `None` means the backend refuses.
+    /// A float scalar is the C ABI's second register file: it is passed and
+    /// returned in xmm0..xmm7, not in an integer register. `F32` counts too, even
+    /// though this backend carries it as a double, because the slot C gives it is
+    /// a vector one all the same.
+    fn is_sse_scalar(&self, ty: &Type) -> bool {
+        ty.pointers == 0
+            && ty.array.is_none()
+            && (ty.base == "F64" || ty.base == "F32")
+    }
+
     fn expr_type(&self, expr: &Expr) -> Option<Type> {
         match expr {
             Expr::Ident(name) => self
@@ -1784,6 +1794,8 @@ impl Codegen {
         // return address and the saved frame pointer.
         let mut stack_at = 16i64;
         let mut spilled = false;
+        let mut sse = 0usize;
+        let mut spilled_sse = false;
         for param in f.params.iter() {
             if let Some(size) = self.memory_class(&param.ty) {
                 let bytes = (size + 7) / 8 * 8;
@@ -1793,6 +1805,32 @@ impl Codegen {
                     self.copy_mem(("rbp", off as i64), ("rbp", stack_at), size);
                 }
                 stack_at += bytes;
+                continue;
+            }
+            // A float arrives in xmm0..xmm7, never in an integer register, and
+            // integer arguments that ran out of integer registers do not push it
+            // onto the stack: the two register files are counted apart.
+            if self.is_sse_scalar(&param.ty) {
+                if param.name.is_empty() {
+                    if !spilled_sse && sse < 8 {
+                        sse += 1;
+                    } else {
+                        spilled_sse = true;
+                        stack_at += 8;
+                    }
+                    continue;
+                }
+                self.types.insert(param.name.clone(), param.ty.clone());
+                let off = self.slot_sized(&param.name, 8);
+                if !spilled_sse && sse < 8 {
+                    let _ = writeln!(self.out, "  movq [rbp{}], xmm{}", off, sse);
+                    sse += 1;
+                } else {
+                    spilled_sse = true;
+                    let _ = writeln!(self.out, "  mov rax, [rbp+{}]", stack_at);
+                    let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                    stack_at += 8;
+                }
                 continue;
             }
             let words = self.param_words(&param.ty);
@@ -1838,6 +1876,11 @@ impl Codegen {
             let _ = writeln!(text, "  sub rsp, {}", frame);
         }
         text.push_str(&body_text);
+        if self.is_sse_scalar(&f.ret) {
+            // The C ABI returns a double in xmm0, and a caller compiled by gcc
+            // reads it there. The body leaves the bits in rax.
+            text.push_str("  movq xmm0, rax\n");
+        }
         let _ = writeln!(text, ".Lret_{}:", f.name);
         text.push_str("  leave\n  ret\n");
         text
@@ -3600,14 +3643,31 @@ impl Codegen {
                 // Registers: an argument that does not fit in what is left of the six
                 // goes on the stack, and so does everything after it. A class in
                 // memory never takes a register and never ends that run.
+                let arg_ty: Vec<Option<Type>> = args.iter().map(|a| self.expr_type(a)).collect();
+                let sse_scalar: Vec<bool> = arg_ty
+                    .iter()
+                    .map(|t| t.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false))
+                    .collect();
                 let mut reg_count = if ret_mem.is_some() { 1 } else { 0 };
+                let mut sse_count = 0usize;
                 let mut spilled = false;
+                let mut spilled_sse = false;
                 let mut on_stack = vec![false; args.len()];
                 let mut stack_words = 0usize;
                 for (i, count) in words.iter().enumerate() {
                     if let Some(size) = mem[i] {
                         on_stack[i] = true;
                         stack_words += ((size + 7) / 8) as usize;
+                    } else if sse_scalar[i] {
+                        // A float takes the next xmm register; past xmm7 it goes on
+                        // the stack, and it never falls back to an integer one.
+                        if !spilled_sse && sse_count < 8 {
+                            sse_count += 1;
+                        } else {
+                            spilled_sse = true;
+                            on_stack[i] = true;
+                            stack_words += 1;
+                        }
                     } else if !spilled && reg_count + count <= ARG_REGS.len() {
                         reg_count += count;
                     } else {
@@ -3674,10 +3734,48 @@ impl Codegen {
                         self.out.push_str("  push rax\n");
                     }
                 }
-                for reg in ARG_REGS.iter().enumerate().take(reg_count).rev() {
-                    let _ = writeln!(self.out, "  pop {}", reg.1);
+                // Popped in the reverse of the order they were pushed, so a nested
+                // call cannot clobber one already computed: a float lands in the next
+                // xmm register, an integer in the next integer one.
+                let mut pops: Vec<String> = Vec::new();
+                let mut ir = if ret_mem.is_some() { 1 } else { 0 };
+                let mut sr = 0usize;
+                for i in 0..args.len() {
+                    if on_stack[i] {
+                        continue;
+                    }
+                    if sse_scalar[i] {
+                        pops.push(format!("xmm{}", sr));
+                        sr += 1;
+                    } else {
+                        for w in 0..words[i] {
+                            pops.push(ARG_REGS[ir + w].to_string());
+                        }
+                        ir += words[i];
+                    }
+                }
+                for dest in pops.iter().rev() {
+                    if dest.starts_with("xmm") {
+                        let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                    } else {
+                        let _ = writeln!(self.out, "  pop {}", dest);
+                    }
+                }
+                if ret_mem.is_some() {
+                    self.out.push_str("  pop rdi\n");
                 }
                 let _ = writeln!(self.out, "  call {}", symbol(name));
+                if self
+                    .returns
+                    .get(name)
+                    .or_else(|| self.prelude_returns.get(name))
+                    .map(|t| self.is_sse_scalar(t))
+                    .unwrap_or(false)
+                {
+                    // A function that returns a double hands it back in xmm0; the
+                    // rest of this backend keeps a float's bits in rax.
+                    self.out.push_str("  movq rax, xmm0\n");
+                }
                 if stack_words > 0 {
                     let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
                 }
