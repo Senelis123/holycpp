@@ -1301,6 +1301,49 @@ impl Codegen {
 
     /// What type an expression has, when this subset can tell. Used to resolve
     /// `p->field` and `a[i]`, never to guess: `None` means the backend refuses.
+    /// How the C ABI splits a class into eightbytes: a word whose fields are all
+    /// floats goes in a vector register, a word with anything else in it goes in
+    /// an integer one. `class CS{I64 a; F64 b;}` is one of each, and the class is
+    /// passed as an integer register plus an xmm register rather than two integer
+    /// ones.
+    fn class_sse_words(&self, ty: &Type) -> Option<Vec<bool>> {
+        if ty.pointers > 0 || ty.array.is_some() {
+            return None;
+        }
+        let fields = self.layouts.get(&ty.base)?.clone();
+        let size = self.size_of_ty(ty);
+        if size <= 0 {
+            return None;
+        }
+        let words = (size as usize + 7) / 8;
+        let mut sse = vec![true; words];
+        for (_, off, fty) in fields.iter() {
+            let start = (*off as usize) / 8;
+            if start >= words {
+                continue;
+            }
+            let fsize = self.size_of_ty(fty).max(1) as usize;
+            let end = (((*off as usize) + fsize + 7) / 8).min(words);
+            if let Some(sub) = self.class_sse_words(fty) {
+                for (k, w) in (start..end).enumerate() {
+                    if let Some(&bit) = sub.get(k) {
+                        if !bit {
+                            sse[w] = false;
+                        }
+                    }
+                }
+                continue;
+            }
+            let is_float = fty.pointers == 0 && (fty.base == "F64" || fty.base == "F32");
+            if !is_float {
+                for w in start..end.max(start + 1).min(words) {
+                    sse[w] = false;
+                }
+            }
+        }
+        Some(sse)
+    }
+
     /// A float scalar is the C ABI's second register file: it is passed and
     /// returned in xmm0..xmm7, not in an integer register. `F32` counts too, even
     /// though this backend carries it as a double, because the slot C gives it is
@@ -1845,18 +1888,45 @@ impl Codegen {
             }
             self.types.insert(param.name.clone(), param.ty.clone());
             let off = self.slot_sized(&param.name, 8 * words as i64);
-            if !spilled && reg + words <= ARG_REGS.len() {
-                let _ = writeln!(self.out, "  mov [rbp{}], {}", off, ARG_REGS[reg]);
-                if words == 2 {
-                    let _ = writeln!(self.out, "  mov [rbp{}], {}", off + 8, ARG_REGS[reg + 1]);
+            // A class of two words takes one register from each file when one of
+            // its eightbytes is all floats: `class CS{I64 a; F64 b;}` arrives as
+            // an integer register and an xmm register, the way C passes it.
+            let sse_words = self.class_sse_words(&param.ty);
+            let want_sse = sse_words
+                .as_ref()
+                .map(|v| v.iter().filter(|b| **b).count())
+                .unwrap_or(0);
+            let want_int = words - want_sse;
+            if !spilled && !spilled_sse && reg + want_int <= ARG_REGS.len() && sse + want_sse <= 8 {
+                let mut ir = reg;
+                let mut sr = sse;
+                for w in 0..words {
+                    let is_sse = sse_words
+                        .as_ref()
+                        .map(|v| v.get(w).copied().unwrap_or(false))
+                        .unwrap_or(false);
+                    if is_sse {
+                        let _ = writeln!(self.out, "  movq [rbp{}], xmm{}", off + 8 * w as i32, sr);
+                        sr += 1;
+                    } else {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov [rbp{}], {}",
+                            off + 8 * w as i32,
+                            ARG_REGS[ir]
+                        );
+                        ir += 1;
+                    }
                 }
-                reg += words;
+                reg = ir;
+                sse = sr;
             } else {
                 // The seventh register's worth of arguments onward sits above the
                 // saved frame pointer: return address, saved rbp. A class of two
                 // words takes two of those slots, and reading only the first lost
                 // its second field (`Sum8(...,q)` returned 31 for 41).
                 spilled = true;
+                spilled_sse = true;
                 for w in 0..words {
                     let _ = writeln!(self.out, "  mov rax, [rbp+{}]", stack_at + 8 * w as i64);
                     let _ = writeln!(self.out, "  mov [rbp{}], rax", off + 8 * w as i32);
@@ -1880,6 +1950,15 @@ impl Codegen {
             // The C ABI returns a double in xmm0, and a caller compiled by gcc
             // reads it there. The body leaves the bits in rax.
             text.push_str("  movq xmm0, rax\n");
+        } else if let Some(sw) = self.class_sse_words(&f.ret) {
+            if sw.len() == 2 {
+                match (sw[0], sw[1]) {
+                    (false, true) => text.push_str("  movq xmm0, rdx\n"),
+                    (true, false) => text.push_str("  movq xmm0, rax\n  movq rax, rdx\n"),
+                    (true, true) => text.push_str("  movq xmm0, rax\n  movq xmm1, rdx\n"),
+                    _ => {}
+                }
+            }
         }
         let _ = writeln!(text, ".Lret_{}:", f.name);
         text.push_str("  leave\n  ret\n");
@@ -3648,6 +3727,10 @@ impl Codegen {
                     .iter()
                     .map(|t| t.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false))
                     .collect();
+                let class_words: Vec<Option<Vec<bool>>> = arg_ty
+                    .iter()
+                    .map(|t| t.as_ref().and_then(|t| self.class_sse_words(t)))
+                    .collect();
                 let mut reg_count = if ret_mem.is_some() { 1 } else { 0 };
                 let mut sse_count = 0usize;
                 let mut spilled = false;
@@ -3668,12 +3751,25 @@ impl Codegen {
                             on_stack[i] = true;
                             stack_words += 1;
                         }
-                    } else if !spilled && reg_count + count <= ARG_REGS.len() {
-                        reg_count += count;
                     } else {
-                        spilled = true;
-                        on_stack[i] = true;
-                        stack_words += count;
+                        let want_sse = class_words[i]
+                            .as_ref()
+                            .map(|v| v.iter().filter(|b| **b).count())
+                            .unwrap_or(0);
+                        let want_int = count - want_sse;
+                        if !spilled
+                            && !spilled_sse
+                            && reg_count + want_int <= ARG_REGS.len()
+                            && sse_count + want_sse <= 8
+                        {
+                            reg_count += want_int;
+                            sse_count += want_sse;
+                        } else {
+                            spilled = true;
+                            spilled_sse = true;
+                            on_stack[i] = true;
+                            stack_words += count;
+                        }
                     }
                 }
                 let pad = stack_words % 2;
@@ -3749,9 +3845,18 @@ impl Codegen {
                         sr += 1;
                     } else {
                         for w in 0..words[i] {
-                            pops.push(ARG_REGS[ir + w].to_string());
+                            let is_sse = class_words[i]
+                                .as_ref()
+                                .map(|v| v.get(w).copied().unwrap_or(false))
+                                .unwrap_or(false);
+                            if is_sse {
+                                pops.push(format!("xmm{}", sr));
+                                sr += 1;
+                            } else {
+                                pops.push(ARG_REGS[ir].to_string());
+                                ir += 1;
+                            }
                         }
-                        ir += words[i];
                     }
                 }
                 for dest in pops.iter().rev() {
@@ -3765,16 +3870,26 @@ impl Codegen {
                     self.out.push_str("  pop rdi\n");
                 }
                 let _ = writeln!(self.out, "  call {}", symbol(name));
-                if self
+                let ret_ty = self
                     .returns
                     .get(name)
                     .or_else(|| self.prelude_returns.get(name))
-                    .map(|t| self.is_sse_scalar(t))
-                    .unwrap_or(false)
-                {
+                    .cloned();
+                if ret_ty.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false) {
                     // A function that returns a double hands it back in xmm0; the
                     // rest of this backend keeps a float's bits in rax.
                     self.out.push_str("  movq rax, xmm0\n");
+                } else if let Some(sw) = ret_ty.as_ref().and_then(|t| self.class_sse_words(t)) {
+                    // A two-word class comes back one word per register file. This
+                    // backend keeps word 0 in rax and word 1 in rdx.
+                    if sw.len() == 2 {
+                        match (sw[0], sw[1]) {
+                            (false, true) => self.out.push_str("  movq rdx, xmm0\n"),
+                            (true, false) => self.out.push_str("  movq rdx, rax\n  movq rax, xmm0\n"),
+                            (true, true) => self.out.push_str("  movq rdx, xmm1\n  movq rax, xmm0\n"),
+                            _ => {}
+                        }
+                    }
                 }
                 if stack_words > 0 {
                     let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
