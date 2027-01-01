@@ -247,6 +247,16 @@ build, which it is not - the empty literal in front is what makes the statement 
 value after it is what to print. A type this cannot name is still refused, because the wrong
 format prints a number that looks plausible and is not the value.
 
+A call through a function pointer converts its arguments the way the pointer's declarator says.
+`F64 (*dp)(F64,F64)=dadd; dp(7,1.25)` handed the 7 over in an integer register and printed
+1.250000 where C prints 8.250000: both the register file and the value follow the declaration, as
+they already did for a direct call. The parameter list comes from the same `FnSigs` entry the
+`...` pointer path reads, so an `F32` parameter still receives a four-byte float, `dq(2.5,3)`
+still hands the 3 over as an integer, and a pointer with eight integer parameters still spills
+onto the stack. Checked against gcc on seven shapes - integers, `F32`, `F64`, float to integer,
+eight integers, three doubles, and integers handed to double parameters - every printed line
+agrees.
+
 A `sizeof` in a global initialiser was refused as "a value that is not a constant", even for a
 primitive: `I64 g = sizeof(I64);` stopped the whole file while the same expression worked inside a
 function, because the constant folder knows values and has no layouts or typedefs to measure a type
