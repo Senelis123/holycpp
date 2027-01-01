@@ -97,6 +97,10 @@ pub struct Codegen {
     /// declarator's type: a call through a pointer has nowhere else to find its
     /// parameter types, so a `...` pointer could not build its array.
     fn_sigs: crate::ast::FnSigs,
+    /// Global initialisers that are not data: `U8 *old_font=text.font;` reads another
+    /// global, which HolyC does when the file is loaded. The storage starts as zeros
+    /// and the assignment runs in `__toplevel`, in declaration order.
+    runtime_inits: Vec<Stmt>,
     /// The file the function being emitted came from. A class name defined in several
     /// files resolves to the definition this file wrote, the same rule the semantic
     /// pass applies.
@@ -189,6 +193,7 @@ impl Codegen {
             stack_extra: 0,
             vararg_fns: std::collections::HashSet::new(),
             fn_sigs: crate::ast::FnSigs::default(),
+            runtime_inits: Vec::new(),
             current_file: String::new(),
             call_toplevel_in: None,
             array_slots: 0,
@@ -909,7 +914,14 @@ impl Codegen {
         // `main`, and a file may have either. The call is only put there when there is
         // something to call: a `call __toplevel` with no such function is an undefined
         // symbol at link time.
-        self.call_toplevel_in = if !has_toplevel {
+        // A global whose initialiser is not data is assigned in `__toplevel` too, so
+        // the function is needed when there is one of those as well.
+        let wants_toplevel = has_toplevel
+            || program
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Decl(d) if d.init.is_some()));
+        self.call_toplevel_in = if !wants_toplevel {
             None
         } else if program.items.iter().any(|i| matches!(i, Item::Function(f) if f.body.is_some() && f.name == "Main")) {
             Some("Main".to_string())
@@ -936,27 +948,6 @@ impl Codegen {
         // as a function of their own, in the order the source wrote them, and the entry
         // point runs it before `Main`, which is the closest thing to "when the file is
         // loaded" that a standalone program has.
-        if has_toplevel {
-            let f = Function {
-                name: "__toplevel".to_string(),
-                file: String::new(),
-                ret: Type {
-                    base: "U0".to_string(),
-                    pointers: 0,
-                    array: None,
-                    more: Vec::new(),
-                    span: Span::default(),
-                },
-                params: Vec::new(),
-                varargs: false,
-                implicit_params: Vec::new(),
-                body: Some(Stmt::Block(toplevel)),
-                span: Span::default(),
-            };
-            let body = f.body.clone().unwrap_or(Stmt::Block(Vec::new()));
-            let asm = self.function(&f, &body);
-            text.push_str(&asm);
-        }
         // A C-ABI entry point so the output can be linked and run. HolyC's own
         // entry conventions come later; this is the smallest honest bridge.
         if self.functions.iter().any(|n| n == "Main") {
@@ -983,6 +974,20 @@ impl Codegen {
                     None => (self.size_of_ty(&d.ty), Vec::new()),
                     Some(init) => match self.global_data(&d.ty, init) {
                         Ok((size, writes)) => (size, writes),
+                        // `U8 *old_font=text.font;` is not data - it reads another
+                        // global - and HolyC runs it when the file is loaded. The
+                        // storage stays zeros here and the assignment goes into
+                        // `__toplevel`, in declaration order, which is the same
+                        // moment. A shape that cannot be written at all is still
+                        // refused: that is a different answer from "not yet".
+                        Err(why) if why == "a value that is not a constant" => {
+                            self.runtime_inits.push(Stmt::Expr(Expr::Assign {
+                                op: crate::ast::AssignOp::Assign,
+                                lhs: Box::new(Expr::Ident(d.name.clone())),
+                                rhs: Box::new(init.clone()),
+                            }));
+                            (self.size_of_ty(&d.ty), Vec::new())
+                        }
                         Err(why) => {
                             self.errors.push(CodegenError {
                                 message: format!(
@@ -999,6 +1004,34 @@ impl Codegen {
                 let _ = writeln!(text, "{}:", symbol(&d.name));
                 self.emit_global_bytes(&mut text, size, &writes);
             }
+        }
+        if wants_toplevel {
+            // Back to code: the globals above left the assembler in `.data`, and a
+            // function emitted there is data, which segfaults the moment it is called.
+            text.push_str(".text\n");
+            let f = Function {
+                name: "__toplevel".to_string(),
+                file: String::new(),
+                ret: Type {
+                    base: "U0".to_string(),
+                    pointers: 0,
+                    array: None,
+                    more: Vec::new(),
+                    span: Span::default(),
+                },
+                params: Vec::new(),
+                varargs: false,
+                implicit_params: Vec::new(),
+                body: Some(Stmt::Block({
+                    let mut all = std::mem::take(&mut self.runtime_inits);
+                    all.extend(toplevel.iter().cloned());
+                    all
+                })),
+                span: Span::default(),
+            };
+            let body = f.body.clone().unwrap_or(Stmt::Block(Vec::new()));
+            let asm = self.function(&f, &body);
+            text.push_str(&asm);
         }
         if !self.strings.is_empty() {
             text.push_str(".section .rodata\n");
