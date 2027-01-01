@@ -15,6 +15,9 @@ typedef union { long a; double b; } U;
 typedef struct { long *p; long *q; } PP;
 typedef struct { long a; } Inner;
 typedef struct { Inner in; double d; } Nest;
+typedef struct { double v[2]; } DV;
+typedef struct { long a[2]; } IV;
+typedef struct { double (*fp)(double); long tag; } Holder;
 
 long add3(long a, long b, long c){ return a+b+c; }
 long takeint(long a){ return a+1; }
@@ -53,3 +56,14 @@ PP mkpp(long *p, long *q){ PP x; x.p=p; x.q=q; return x; }
 double sumnest(Nest n){ return (double)n.in.a + n.d; }
 Nest mknest(long a, double d){ Nest n; n.in.a=a; n.d=d; return n; }
 double twice(double x){ return x*2.0; }
+DV mkdv(double x, double y){ DV d; d.v[0]=x; d.v[1]=y; return d; }
+double sumdv(DV d){ return d.v[0] + d.v[1]; }
+IV mkiv(long x, long y){ IV d; d.a[0]=x; d.a[1]=y; return d; }
+long sumiv(IV d){ return d.a[0] + d.a[1]; }
+long five(CS s, long a, long b, long c, long d, long e){
+  return s.a + (long)s.b + a + b + c + d + e;
+}
+long six(CS s, long a, long b, long c, long d, long e, long f){
+  return s.a + (long)s.b + a + b + c + d + e + f;
+}
+double callholder(Holder h, double x){ return h.fp(x) + (double)h.tag; }
