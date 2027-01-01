@@ -1069,6 +1069,10 @@ impl Codegen {
                     Expr::Ident(name) if self.functions.iter().any(|f| f == name) => {
                         Some(SlotValue::Label(symbol(name)))
                     }
+                    // `CMathODE *ode=NULL;` is the null pointer, and zero is exactly
+                    // the value the slot wants: refusing it left thirteen files in the
+                    // mirror without assembly over a global that holds nothing.
+                    Expr::Null => Some(SlotValue::Num(0)),
                     _ => None,
                 };
                 if let Some(address) = address {
