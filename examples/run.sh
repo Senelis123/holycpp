@@ -215,6 +215,9 @@ check ptrdiffscale 32
 check bigfield 116
 check derefbig 200
 check doubleptr 42
+# Signed division, modulo, right shift and a float-to-int cast on negatives, plus a
+# byte pair that only sums to 300 if the bytes are promoted before the add.
+check intsem 92
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
