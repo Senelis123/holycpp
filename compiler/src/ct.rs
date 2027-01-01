@@ -252,7 +252,18 @@ fn expression(block: &[Token], i: usize, ctx: &Context) -> Result<(Value, usize)
             Value::Float(token.text.parse().unwrap_or(0.0)),
             i + 1,
         )),
-        Kind::Str => Ok((Value::Str(unescape(&token.text)), i + 1)),
+        // HolyC joins a run of adjacent string literals into one, the way C does:
+        // `StreamPrint("A" "B")` prints `AB`. Without this the argument reader saw
+        // a value followed by another value and refused the whole block.
+        Kind::Str => {
+            let mut text = unescape(&token.text);
+            let mut next = i + 1;
+            while block.get(next).map(|t| t.kind) == Some(Kind::Str) {
+                text.push_str(&unescape(&block[next].text));
+                next += 1;
+            }
+            Ok((Value::Str(text), next))
+        }
         Kind::Ident if token.text == "Now" => Ok((Value::Float(ctx.clock.now()), i + 1)),
         // `__FILE__` and `__LINE__` in the corpus are field reads on the compiler's
         // own state. The two fields a compile-time block asks for are answered from
@@ -536,6 +547,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(printed, "7 /a/b.HC");
+    }
+
+    #[test]
+    fn adjacent_string_literals_are_one_string() {
+        let printed = run(
+            &block("StreamPrint(\"A\" \"B\" \"%d\",7);"),
+            &Context::new(Clock::pinned(0.0), "", 0),
+        )
+        .unwrap();
+        assert_eq!(printed, "AB7");
     }
 
     #[test]
