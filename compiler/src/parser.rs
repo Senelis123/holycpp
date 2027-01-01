@@ -49,6 +49,9 @@ pub struct Parser<'a> {
     /// `I64 a[B*20]` is an array of 820 slots, and reading the bound as a length the
     /// parser could not fold gave it one slot and a silent out-of-bounds write.
     constants: std::collections::HashMap<String, crate::consteval::Value>,
+    /// The parameter lists of the function-pointer declarators in this file. They
+    /// used to be read and thrown away; see `FnSigs`.
+    fn_sigs: FnSigs,
 }
 
 impl<'a> Parser<'a> {
@@ -74,6 +77,7 @@ impl<'a> Parser<'a> {
             errors: Vec::new(),
             pending: Vec::new(),
             constants: std::collections::HashMap::new(),
+            fn_sigs: FnSigs::default(),
         }
     }
 
@@ -101,7 +105,13 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        (Program { items }, self.errors)
+        (
+            Program {
+                items,
+                fn_sigs: self.fn_sigs,
+            },
+            self.errors,
+        )
     }
 
     // ---- token helpers -------------------------------------------------
@@ -851,6 +861,10 @@ impl<'a> Parser<'a> {
             // `U0 (*fp_old_scrn_update)(CDC *dc);` declares a function pointer:
             // the name sits inside the parens and the signature follows them.
             if self.at(Kind::LParen) && self.peek_at(1) == Kind::Star {
+                // Where the declarator starts. The pointer type carries it, so a
+                // call through the pointer can find its signature again, and two
+                // pointers declared in one statement stay apart.
+                let fp_span = self.span();
                 self.bump(); // '('
                 let mut fp_ty = ty.clone();
                 while self.eat(Kind::Star) {
@@ -940,26 +954,21 @@ impl<'a> Parser<'a> {
                     }
                     fp_ty.more = dims;
                 }
+                // The signature of the pointer. Counting parentheses was enough to
+                // find the end of it and threw away the only thing a call through
+                // the pointer needs: the parameter types. `dp(7,1.25)` passed an I64
+                // where an F64 was wanted, and answered 1.25 where C answers 8.25.
+                let mut fn_sig = None;
                 if self.at(Kind::LParen) {
-                    let mut depth = 0i32;
-                    while !self.at(Kind::Eof) {
-                        match self.peek() {
-                            Kind::LParen => {
-                                depth += 1;
-                                self.bump();
-                            }
-                            Kind::RParen => {
-                                depth -= 1;
-                                self.bump();
-                                if depth == 0 {
-                                    break;
-                                }
-                            }
-                            _ => {
-                                self.bump();
-                            }
-                        }
-                    }
+                    let (params, varargs) = self.parse_params();
+                    fn_sig = Some(FnSig {
+                        params: params.into_iter().map(|p| p.ty).collect(),
+                        varargs,
+                    });
+                }
+                if let Some(sig) = fn_sig {
+                    fp_ty.span = fp_span;
+                    self.fn_sigs.insert(&fp_ty, sig);
                 }
                 let init = if self.eat(Kind::Assign) {
                     self.parse_assign()
@@ -1239,6 +1248,7 @@ impl<'a> Parser<'a> {
                     // A function pointer parameter: `U8 (*link_cvt)(U8 *link_st)`.
                     let mut ty = ty;
                     if self.at(Kind::LParen) && self.peek_at(1) == Kind::Star {
+                        let fp_span = self.span();
                         self.bump(); // '('
                         self.bump(); // '*'
                         ty.pointers += 1;
@@ -1267,26 +1277,19 @@ impl<'a> Parser<'a> {
                             }
                             ty.more = dims;
                         }
+                        // The signature of the parameter's pointer, kept for the
+                        // same reason a declared one is.
+                        let mut fn_sig = None;
                         if self.at(Kind::LParen) {
-                            let mut depth = 0;
-                            while !self.at(Kind::Eof) {
-                                match self.peek() {
-                                    Kind::LParen => {
-                                        depth += 1;
-                                        self.bump();
-                                    }
-                                    Kind::RParen => {
-                                        depth -= 1;
-                                        self.bump();
-                                        if depth == 0 {
-                                            break;
-                                        }
-                                    }
-                                    _ => {
-                                        self.bump();
-                                    }
-                                }
-                            }
+                            let (params, varargs) = self.parse_params();
+                            fn_sig = Some(FnSig {
+                                params: params.into_iter().map(|p| p.ty).collect(),
+                                varargs,
+                            });
+                        }
+                        if let Some(sig) = fn_sig {
+                            ty.span = fp_span;
+                            self.fn_sigs.insert(&ty, sig);
                         }
                         let default = if self.eat(Kind::Assign) {
                             self.parse_assign()
