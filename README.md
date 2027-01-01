@@ -218,6 +218,16 @@ there: across the whole mirror the name appears once, in the type-name string ta
 four-byte `F32` would change the size of no compiled corpus file. It is still eight bytes here,
 for the reason written down above.
 
+A function declared with `...` now gets HolyC's own `argc` and `argv` in its body. They are not
+parameters the source writes: the caller passes its extra arguments as a count and an array, and the
+language binds the two names inside the body. The caller builds the array - eight bytes per argument
+in a frame temporary - and hands the count and the address over as two more arguments, so the
+ordinary register and stack machinery places them; the callee binds them after its declared
+parameters, which is where the caller put them. `I64 Sum(I64 a, ...) { for (I64 i=0;i<argc;i++) t=t+argv[i]; }`
+answers 16 for `Sum(10,1,2,3)` with `argc` 3, and 5 for `Sum(5)` with `argc` 0. That took `holycpp
+files` from 368 to 386 compiled and the project's backend refusals from 2,911 to 2,676 - more than
+the 370 a zero binding predicted, because a zero `argv` cannot be indexed.
+
 A `sizeof` in a global initialiser was refused as "a value that is not a constant", even for a
 primitive: `I64 g = sizeof(I64);` stopped the whole file while the same expression worked inside a
 function, because the constant folder knows values and has no layouts or typedefs to measure a type
