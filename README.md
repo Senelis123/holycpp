@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 195 tests.
+x86-64 backend, with 243 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
