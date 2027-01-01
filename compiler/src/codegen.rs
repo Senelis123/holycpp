@@ -894,7 +894,10 @@ impl Codegen {
         // row's worth of fields at a time: a string fills the byte array it lands in
         // and everything else is folded as a constant. The slot path cannot do this,
         // because a string is not a value it can fold.
-        if ty.pointers == 0 && ty.array.is_some() && !flat.is_empty() {
+        // The same row walk serves one class instance: `class N{U8 name[8]; I64 v;};
+        // N gn={"abc",5};` is a row of one, and without this the string in it was
+        // refused as a value that is not a constant.
+        if ty.pointers == 0 && (ty.array.is_some() || self.layouts.contains_key(&ty.base)) && !flat.is_empty() {
             let elem = Type {
                 array: None,
                 ..ty.clone()
