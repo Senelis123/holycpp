@@ -1956,7 +1956,7 @@ impl Codegen {
             Expr::Member { base, name, arrow } => {
                 let Some(base_type) = self.expr_type(base) else {
                     if std::env::var("HOLYC_DEBUG_MEMBERS").is_ok() {
-                        eprintln!("member miss: base={:?} field={}", base, name);
+                        eprintln!("member miss in {}: base={:?} field={}", self.current, base, name);
                     }
                     self.error(
                         Span::default(),
