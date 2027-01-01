@@ -261,7 +261,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 187 tests and all 111
+(the null-pointer fix further down took them to 359 and 2,932), all 187 tests and all 112
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
@@ -338,6 +338,12 @@ temporary the caller owns and the field is read from there. The mirror does not 
 file in it reads a field off a call - but three probes do, so the probe sweep goes from 567
 pass and 6 refusals to 570 and 3, and the ladder stays at 359 compiled, 2,932 refusals and
 359 assembled. `examples/callmember.HC`, gcc-verified at 42.
+
+A pointer to a pointer is one of the shapes the probe sweep has covered for a long time and
+the examples did not: `I64 **pp=&p` holds the address of a pointer variable, `**pp` reads the
+value two dereferences away and writing through it writes the variable the inner pointer
+names. `examples/doubleptr.HC`, gcc-verified at 42, pins it next to a pointer difference
+taken through a function that returns its argument.
 
 Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
 as a value was taken as its own address, so `*pg` returned the pointer instead of what it
