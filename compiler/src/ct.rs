@@ -22,6 +22,16 @@ pub struct Refusal {
     pub span: Span,
 }
 
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}:{}: {}",
+            self.span.start.line, self.span.start.column, self.message
+        )
+    }
+}
+
 impl Refusal {
     fn new(message: impl Into<String>, span: Span) -> Self {
         Refusal {
@@ -68,6 +78,22 @@ pub struct Clock {
 }
 
 impl Clock {
+    /// The clock a build runs on: `HOLYC_NOW` when it is set (seconds since the
+    /// Unix epoch), otherwise the host clock. Pinning it is what makes a build
+    /// that uses `__DATE__` reproduce.
+    pub fn from_env_or_now() -> Self {
+        let seconds = std::env::var("HOLYC_NOW")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0)
+            });
+        Clock { unix_seconds: seconds }
+    }
+
     pub fn pinned(unix_seconds: f64) -> Self {
         Clock { unix_seconds }
     }
