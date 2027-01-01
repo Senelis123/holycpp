@@ -1203,4 +1203,4 @@ That licence does not reach material the project did not write. The TempleOS fil
 benchmark programs are fetched at a pinned commit from an MIT-licensed suite and are
 not distributed here. See `NOTICE`.
 
-Copyright (c) 2026 Senelis_Durnelis.
+Copyright (c) 2027 Senelis_Durnelis.
