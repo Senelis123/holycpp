@@ -886,3 +886,12 @@ fn the_known_gaps_are_refused_and_not_answered_wrong() {
     // stays here so a regression puts it back under the same name.
     assert!(refusals("enum {A=40,B=2};\nI64 Main()\n{\n  return A+B;\n}\n").is_empty());
 }
+
+#[test]
+fn a_global_pointer_set_to_null_is_a_zero() {
+    // `CMathODE *ode=NULL;` is the first line of thirteen files in the TempleOS
+    // mirror; a pointer slot that cannot hold NULL refuses the whole file.
+    let a = asm("class M\n{\n  I64 x;\n};\nM *ode=NULL;\nI64 main()\n{\n  return 42;\n}\n");
+    assert!(a.contains("ode:"), "{}", a);
+    assert!(a.contains(".quad 0"), "{}", a);
+}
