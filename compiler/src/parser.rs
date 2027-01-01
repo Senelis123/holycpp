@@ -982,6 +982,7 @@ impl<'a> Parser<'a> {
                     None
                 };
                 items.push(Item::Decl(VarDecl {
+                file: String::new(),
                     name: fp_name,
                     ty: fp_ty,
                     init,
@@ -1173,6 +1174,7 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
             items.push(Item::Decl(VarDecl {
+                file: String::new(),
                 name,
                 ty: decl_ty,
                 init,

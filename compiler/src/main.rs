@@ -486,6 +486,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
                 match &mut item {
                     ast::Item::Class(c) => c.file = path.clone(),
                     ast::Item::Function(f) => f.file = path.clone(),
+                    ast::Item::Decl(d) => d.file = path.clone(),
                     _ => {}
                 }
                 item
@@ -536,6 +537,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     consteval::collect_in_items(&merged.items, &mut project_constants);
     for (name, value) in &project_constants {
         merged.items.push(ast::Item::Decl(ast::VarDecl {
+            file: String::new(),
             name: name.clone(),
             ty: ast::Type {
                 base: if value.integer { "I64" } else { "F64" }.to_string(),
@@ -1080,6 +1082,7 @@ fn tree_context(
                     match item {
                         ast::Item::Class(c) => c.file = path.clone(),
                         ast::Item::Function(f) => f.file = path.clone(),
+                        ast::Item::Decl(d) => d.file = path.clone(),
                         _ => {}
                     }
                 }
@@ -1204,6 +1207,7 @@ fn tree_context(
         }
         for (name, value) in &constants {
             items.push(ast::Item::Decl(ast::VarDecl {
+                file: String::new(),
                 name: name.clone(),
                 ty: ast::Type {
                     base: if value.integer { "I64" } else { "F64" }.to_string(),

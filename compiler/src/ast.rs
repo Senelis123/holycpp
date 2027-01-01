@@ -154,6 +154,11 @@ pub struct VarDecl {
     pub ty: Type,
     pub init: Option<Expr>,
     pub span: Span,
+    /// The file this declaration came from, filled in when a tree is merged into
+    /// one program. Two files can give the same global name different types - a
+    /// class instance `a` in one and a `U8 a` in another - and the file that uses
+    /// the name is what decides which one it means.
+    pub file: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]

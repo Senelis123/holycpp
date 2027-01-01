@@ -85,6 +85,10 @@ pub struct Sema {
     /// Every definition of each class name, kept instead of collapsed: the file a
     /// function belongs to decides which one its member access means.
     class_variants: HashMap<String, Vec<ClassInfo>>,
+    /// Every definition of each global name, with the file it came from. `a` is a
+    /// `SpanAnimateStruct` in `Span.HH` and a `U8` elsewhere in the tree, and the
+    /// file that reads the name is what decides which one it means.
+    global_variants: HashMap<String, Vec<(String, Type)>>,
     /// The file the item being checked came from, so a member access can ask for
     /// the class its own file defines before one from elsewhere in the tree.
     current_file: String,
@@ -113,6 +117,7 @@ impl Sema {
         Sema {
             symbols: HashMap::new(),
             class_variants: HashMap::new(),
+            global_variants: HashMap::new(),
             current_file: String::new(),
             errors: Vec::new(),
             stats: Stats::default(),
@@ -231,6 +236,33 @@ impl Sema {
             .cloned()
     }
 
+    /// The global a name means: the one declared in the same file, else the one in
+    /// the nearest directory, else the last declaration, which is what the single
+    /// symbol table gave before the variants were kept.
+    fn global_for(&self, name: &str) -> Option<Type> {
+        let variants = self.global_variants.get(name)?;
+        if variants.len() == 1 {
+            return variants.first().map(|(_, ty)| ty.clone());
+        }
+        let dir = |path: &str| {
+            std::path::Path::new(path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let mine = dir(&self.current_file);
+        variants
+            .iter()
+            .find(|(file, _)| !file.is_empty() && *file == self.current_file)
+            .or_else(|| {
+                variants
+                    .iter()
+                    .find(|(file, _)| !file.is_empty() && dir(file) == mine)
+            })
+            .or_else(|| variants.last())
+            .map(|(_, ty)| ty.clone())
+    }
+
     fn collect(&mut self, item: &Item) {
         match item {
             Item::Function(f) => {
@@ -310,6 +342,10 @@ impl Sema {
             }
             Item::Decl(d) => {
                 self.stats.globals += 1;
+                self.global_variants
+                    .entry(d.name.clone())
+                    .or_default()
+                    .push((d.file.clone(), d.ty.clone()));
                 self.symbols
                     .insert(d.name.clone(), Symbol::Global(d.ty.clone()));
             }
@@ -446,8 +482,8 @@ impl Sema {
                     .locals
                     .get(name)
                     .cloned()
+                    .or_else(|| self.global_for(name))
                     .or_else(|| match self.symbols.get(name) {
-                        Some(Symbol::Global(ty)) => Some(ty.clone()),
                         Some(Symbol::Typedef(ty)) => Some(ty.clone()),
                         Some(Symbol::Function(sig)) => Some(sig.ret.clone()),
                         _ => None,
