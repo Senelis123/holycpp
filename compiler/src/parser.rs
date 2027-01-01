@@ -931,6 +931,7 @@ impl<'a> Parser<'a> {
                         ret: fp_ty,
                         params,
                         varargs,
+                        implicit_params: Parser::vararg_bindings(varargs, span),
                         body,
                         span,
                     }));
@@ -1071,6 +1072,7 @@ impl<'a> Parser<'a> {
                     ret: ty.clone(),
                     params,
                     varargs,
+                    implicit_params: Parser::vararg_bindings(varargs, span),
                     body,
                     span,
                 }));
@@ -1219,6 +1221,36 @@ impl<'a> Parser<'a> {
             (Kind::Star, _) => true,
             _ => false,
         }
+    }
+
+    /// The two names a `...` function has in its body: the count of the extra
+    /// arguments and the array of them. HolyC does not make the source write them.
+    fn vararg_bindings(varargs: bool, span: Span) -> Vec<Param> {
+        if !varargs {
+            return Vec::new();
+        }
+        let ty = |base: &str, pointers: u32| Type {
+            base: base.to_string(),
+            pointers,
+            array: None,
+            more: Vec::new(),
+            span,
+        };
+        vec![
+            Param {
+                name: "argc".to_string(),
+                ty: ty("I64", 0),
+                default: None,
+            },
+            // `I64 *argv`, which is how the corpus itself writes the pair:
+            // `I64 LastFun(I64 argc,I64 *argv)`. One machine word per argument; the
+            // body decides whether a word is a number or an address.
+            Param {
+                name: "argv".to_string(),
+                ty: ty("I64", 1),
+                default: None,
+            },
+        ]
     }
 
     fn parse_params(&mut self) -> (Vec<Param>, bool) {
