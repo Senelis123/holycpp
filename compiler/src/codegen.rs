@@ -1129,6 +1129,25 @@ impl Codegen {
     fn fold_sizes(&self, expr: &Expr) -> Expr {
         match expr {
             Expr::SizeofType(ty) => Expr::Int(self.size_value(ty)),
+            // `offset(CFAT32DirEntryLong.name1)` is a number the layout already
+            // knows, and a global initialiser needs it as data:
+            // `U8 fat_long_name_map[13]={offset(CFat32DirEntryLong.name1),...}` is how
+            // the mirror writes its field table, and without this it was refused as
+            // "a value that is not a constant".
+            Expr::Call { callee, args }
+                if matches!(&**callee, Expr::Ident(n) if n == "offset") && args.len() == 1 =>
+            {
+                if let Expr::Member { base, name, arrow } = &args[0] {
+                    if !*arrow {
+                        if let Expr::Ident(class) = &**base {
+                            if let Some((off, _)) = self.field(class, name) {
+                                return Expr::Int(off);
+                            }
+                        }
+                    }
+                }
+                expr.clone()
+            }
             Expr::SizeofExpr(inner) => match self.expr_type(inner) {
                 Some(ty) => Expr::Int(self.size_value(&ty)),
                 // `sizeof(CD3I32)` names a type rather than a value, and a class
