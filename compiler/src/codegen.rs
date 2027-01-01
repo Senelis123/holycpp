@@ -1354,6 +1354,13 @@ impl Codegen {
             && (ty.base == "F64" || ty.base == "F32")
     }
 
+    /// `F32` is carried as a double inside this backend, but the C ABI gives it a
+    /// real four-byte float in a vector register. So it is narrowed on the way
+    /// out of a call and widened on the way back in, at every boundary.
+    fn is_f32(ty: &Type) -> bool {
+        ty.pointers == 0 && ty.array.is_none() && ty.base == "F32"
+    }
+
     fn expr_type(&self, expr: &Expr) -> Option<Type> {
         match expr {
             Expr::Ident(name) => self
@@ -1915,13 +1922,32 @@ impl Codegen {
                 }
                 self.types.insert(param.name.clone(), param.ty.clone());
                 let off = self.slot_sized(&param.name, 8);
+                // C hands an `F32` over as a four-byte float; it is widened here
+                // once and stays wide inside this backend.
+                let narrow = Self::is_f32(&param.ty);
                 if !spilled_sse && sse < 8 {
-                    let _ = writeln!(self.out, "  movq [rbp{}], xmm{}", off, sse);
+                    if narrow {
+                        let _ = writeln!(
+                            self.out,
+                            "  cvtss2sd xmm{}, xmm{}\n  movq [rbp{}], xmm{}",
+                            sse, sse, off, sse
+                        );
+                    } else {
+                        let _ = writeln!(self.out, "  movq [rbp{}], xmm{}", off, sse);
+                    }
                     sse += 1;
                 } else {
                     spilled_sse = true;
-                    let _ = writeln!(self.out, "  mov rax, [rbp+{}]", stack_at);
-                    let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                    if narrow {
+                        let _ = writeln!(
+                            self.out,
+                            "  movss xmm15, [rbp+{}]\n  cvtss2sd xmm15, xmm15\n  movq [rbp{}], xmm15",
+                            stack_at, off
+                        );
+                    } else {
+                        let _ = writeln!(self.out, "  mov rax, [rbp+{}]", stack_at);
+                        let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                    }
                     stack_at += 8;
                 }
                 continue;
@@ -2002,10 +2028,21 @@ impl Codegen {
             let _ = writeln!(text, "  sub rsp, {}", frame);
         }
         text.push_str(&body_text);
+        // The label goes first: an explicit `return` jumps here, so anything
+        // emitted before it would be skipped on every `return` and only the
+        // falling-off-the-end path would hand the value over. That went unnoticed
+        // while the move was a plain copy of bits that were already in place; it
+        // stopped being invisible when an `F32` return had to convert.
+        let _ = writeln!(text, ".Lret_{}:", f.name);
         if self.is_sse_scalar(&f.ret) {
             // The C ABI returns a double in xmm0, and a caller compiled by gcc
-            // reads it there. The body leaves the bits in rax.
-            text.push_str("  movq xmm0, rax\n");
+            // reads it there. The body leaves the bits in rax. An `F32` goes back
+            // as a four-byte float, so the double is narrowed first.
+            if Self::is_f32(&f.ret) {
+                text.push_str("  movq xmm0, rax\n  cvtsd2ss xmm0, xmm0\n");
+            } else {
+                text.push_str("  movq xmm0, rax\n");
+            }
         } else if let Some(sw) = self.class_sse_words(&f.ret) {
             if sw.len() == 2 {
                 match (sw[0], sw[1]) {
@@ -2016,7 +2053,6 @@ impl Codegen {
                 }
             }
         }
-        let _ = writeln!(text, ".Lret_{}:", f.name);
         text.push_str("  leave\n  ret\n");
         text
     }
@@ -3685,6 +3721,10 @@ impl Codegen {
                         .iter()
                         .map(|t| t.as_ref().and_then(|t| self.class_sse_words(t)))
                         .collect();
+                    let sse_narrow: Vec<bool> = arg_ty
+                        .iter()
+                        .map(|t| t.as_ref().map(Self::is_f32).unwrap_or(false))
+                        .collect();
                     let mut n = if ret_mem.is_some() { 1 } else { 0 };
                     let mut sse_count = 0usize;
                     let mut spilled = false;
@@ -3757,6 +3797,11 @@ impl Codegen {
                             }
                             self.out.push_str("  push qword ptr [rax+8]\n");
                             self.out.push_str("  push qword ptr [rax]\n");
+                        } else if sse_narrow[i] {
+                            self.expr(arg);
+                            self.out.push_str(
+                                "  movq xmm15, rax\n  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n  push rax\n",
+                            );
                         } else {
                             self.expr(arg);
                             self.out.push_str("  push rax\n");
@@ -3785,6 +3830,7 @@ impl Codegen {
                         }
                     }
                     let mut pops: Vec<String> = Vec::new();
+                    let mut nar: Vec<bool> = Vec::new();
                     let mut ir = if ret_mem.is_some() { 1 } else { 0 };
                     let mut sr = 0usize;
                     for i in 0..args.len() {
@@ -3793,6 +3839,7 @@ impl Codegen {
                         }
                         if sse_scalar[i] {
                             pops.push(format!("xmm{}", sr));
+                            nar.push(sse_narrow[i]);
                             sr += 1;
                         } else {
                             for w in 0..words[i] {
@@ -3802,17 +3849,28 @@ impl Codegen {
                                     .unwrap_or(false);
                                 if is_sse {
                                     pops.push(format!("xmm{}", sr));
+                                    nar.push(false);
                                     sr += 1;
                                 } else {
                                     pops.push(INDIRECT_REGS[ir].to_string());
+                                    nar.push(false);
                                     ir += 1;
                                 }
                             }
                         }
                     }
-                    for dest in pops.iter().rev() {
+                    for (k, dest) in pops.iter().enumerate().rev() {
                         if dest.starts_with("xmm") {
-                            let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                            if nar[k] {
+                                // C wants a four-byte float in the register for an `F32`.
+                                let _ = writeln!(
+                                    self.out,
+                                    "  pop rax\n  movq {}, rax\n  cvtsd2ss {}, {}",
+                                    dest, dest, dest
+                                );
+                            } else {
+                                let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                            }
                         } else {
                             let _ = writeln!(self.out, "  pop {}", dest);
                         }
@@ -3829,7 +3887,11 @@ impl Codegen {
                             ..t
                         });
                     if ret_ty.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false) {
-                        self.out.push_str("  movq rax, xmm0\n");
+                        if ret_ty.as_ref().map(Self::is_f32).unwrap_or(false) {
+                            self.out.push_str("  cvtss2sd xmm0, xmm0\n  movq rax, xmm0\n");
+                        } else {
+                            self.out.push_str("  movq rax, xmm0\n");
+                        }
                     } else if let Some(sw) = ret_ty.as_ref().and_then(|t| self.class_sse_words(t)) {
                         if sw.len() == 2 {
                             match (sw[0], sw[1]) {
@@ -3906,6 +3968,20 @@ impl Codegen {
                     .iter()
                     .map(|t| t.as_ref().and_then(|t| self.class_sse_words(t)))
                     .collect();
+                // An `F32` parameter is a four-byte float at the C ABI, and the
+                // narrowing follows the callee's declaration rather than the
+                // argument's own type: `halff(3.0)` hands an `F64` expression to an
+                // `F32` parameter and still has to give it a float.
+                let sse_narrow: Vec<bool> = match self
+                    .signatures
+                    .get(name)
+                    .or_else(|| self.prelude_signatures.get(name))
+                {
+                    Some(ps) => (0..args.len())
+                        .map(|i| ps.get(i).map(|p| Self::is_f32(&p.ty)).unwrap_or(false))
+                        .collect(),
+                    None => vec![false; args.len()],
+                };
                 let mut reg_count = if ret_mem.is_some() { 1 } else { 0 };
                 let mut sse_count = 0usize;
                 let mut spilled = false;
@@ -3983,6 +4059,12 @@ impl Codegen {
                         }
                         self.out.push_str("  push qword ptr [rax+8]\n");
                         self.out.push_str("  push qword ptr [rax]\n");
+                    } else if sse_narrow[i] {
+                        // A stack `F32` is a four-byte float in an eight-byte slot.
+                        self.expr(arg);
+                        self.out.push_str(
+                            "  movq xmm15, rax\n  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n  push rax\n",
+                        );
                     } else {
                         self.expr(arg);
                         self.out.push_str("  push rax\n");
@@ -4017,6 +4099,7 @@ impl Codegen {
                 // call cannot clobber one already computed: a float lands in the next
                 // xmm register, an integer in the next integer one.
                 let mut pops: Vec<String> = Vec::new();
+                let mut nar: Vec<bool> = Vec::new();
                 let mut ir = if ret_mem.is_some() { 1 } else { 0 };
                 let mut sr = 0usize;
                 for i in 0..args.len() {
@@ -4025,6 +4108,7 @@ impl Codegen {
                     }
                     if sse_scalar[i] {
                         pops.push(format!("xmm{}", sr));
+                        nar.push(sse_narrow[i]);
                         sr += 1;
                     } else {
                         for w in 0..words[i] {
@@ -4034,17 +4118,28 @@ impl Codegen {
                                 .unwrap_or(false);
                             if is_sse {
                                 pops.push(format!("xmm{}", sr));
+                                nar.push(false);
                                 sr += 1;
                             } else {
                                 pops.push(ARG_REGS[ir].to_string());
+                                nar.push(false);
                                 ir += 1;
                             }
                         }
                     }
                 }
-                for dest in pops.iter().rev() {
+                for (k, dest) in pops.iter().enumerate().rev() {
                     if dest.starts_with("xmm") {
-                        let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                        if nar[k] {
+                            // C wants a four-byte float in the register for an `F32`.
+                            let _ = writeln!(
+                                self.out,
+                                "  pop rax\n  movq {}, rax\n  cvtsd2ss {}, {}",
+                                dest, dest, dest
+                            );
+                        } else {
+                            let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                        }
                     } else {
                         let _ = writeln!(self.out, "  pop {}", dest);
                     }
@@ -4060,8 +4155,13 @@ impl Codegen {
                     .cloned();
                 if ret_ty.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false) {
                     // A function that returns a double hands it back in xmm0; the
-                    // rest of this backend keeps a float's bits in rax.
-                    self.out.push_str("  movq rax, xmm0\n");
+                    // rest of this backend keeps a float's bits in rax. An `F32`
+                    // comes back as a four-byte float and is widened here.
+                    if ret_ty.as_ref().map(Self::is_f32).unwrap_or(false) {
+                        self.out.push_str("  cvtss2sd xmm0, xmm0\n  movq rax, xmm0\n");
+                    } else {
+                        self.out.push_str("  movq rax, xmm0\n");
+                    }
                 } else if let Some(sw) = ret_ty.as_ref().and_then(|t| self.class_sse_words(t)) {
                     // A two-word class comes back one word per register file. This
                     // backend keeps word 0 in rax and word 1 in rdx.
