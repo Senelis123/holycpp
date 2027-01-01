@@ -1006,3 +1006,47 @@ fn a_u32_minus_an_i64_is_a_64_bit_subtraction() {
     let a = asm("I64 main()\n{\n  U32 u=100;\n  I64 b=200;\n  return u - b;\n}\n");
     assert!(!a.contains("mov eax, eax"), "{}", a);
 }
+
+#[test]
+fn a_doldoc_string_is_an_address_in_a_global_table() {
+    // `U8 *imgs[N]={NULL,$IB,"<NOT>",BI=1$,"plain"};` is how the mirror writes its
+    // icon tables. The pointer slot path knew a string literal, an address and a
+    // function name, so the whole table was refused as "a value that is not a
+    // constant" and twelve files in the mirror had no assembly over it.
+    let a = asm("U8 *imgs[3]={NULL,$IB,\"<NOT>\",BI=1$,\"plain\"};\n");
+    assert!(a.contains(".globl imgs"), "{}", a);
+    // The DolDoc text is stored as its own bytes, so the first byte is the `$` that
+    // opens the command: 36.
+    assert!(a.contains(".byte 36"), "{}", a);
+}
+
+#[test]
+fn a_global_pointer_table_holds_addresses_not_numbers() {
+    // The slot is eight bytes and a number there would be a pointer to nothing, so
+    // each element must be a label. `NULL` is the one value that really is zero.
+    let a = asm("U8 *names[2]={\"ab\",NULL};\n");
+    assert!(a.contains(".globl names"), "{}", a);
+    assert!(a.contains(".quad 0"), "{}", a);
+    assert!(!a.contains("errors"), "{}", a);
+}
+
+#[test]
+fn an_indirect_call_converts_an_integer_argument_to_a_double_parameter() {
+    // `F64 (*dp)(F64,F64)=dadd; dp(7,1)` handed the 7 over in an integer register
+    // and printed 1.000000 where C prints 8.000000. The parameter list comes from
+    // the pointer's declarator, so both arguments are converted before they go into
+    // the vector registers.
+    let a = asm(
+        "F64 dadd(F64 a,F64 b)\n{\n  return a+b;\n}\nI64 main()\n{\n  F64 (*dp)(F64,F64)=dadd;\n  return (I64)dp(7,1);\n}\n",
+    );
+    assert!(a.contains("cvtsi2sd"), "{}", a);
+    assert!(a.contains("movq xmm1, rax"), "{}", a);
+}
+
+#[test]
+fn a_print_with_no_format_takes_the_values_own() {
+    // `"" x;` is a print whose format is the value's type: `%ld` for an `I64`.
+    let a = asm("I64 main()\n{\n  I64 x=3;\n  \"\" x;\n  return 0;\n}\n");
+    assert!(a.contains("printf"), "{}", a);
+    assert!(a.contains(".Lstr"), "{}", a);
+}
