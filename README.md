@@ -113,6 +113,14 @@ is a `U8`, a class argument that arrives after the integer registers are gone, a
 of nine doubles. Both agree with gcc. A check that compares against a compiler rather than a
 remembered number is the only kind that catches a wrong register.
 
+A call through a function pointer now places its arguments the same way a direct call does,
+and its result has the type its pointer names. `F64 (*p)(F64)=Twice; p(1.5)` had no type at
+all - the return type was read off the pointer only when the target was a class - so the value
+went into an integer register while a `%f` print read `xmm0`, and `"ind=%f\n", p(1.5)` printed
+6.500000 where gcc prints 3.000000. The `calls` program now carries a union passed by value and
+an indirect call with a float argument and a float return, and `wide` a class of two pointers and
+a class nested in a class whose second word is an `F64`; all of them agree with gcc.
+
 `examples/run.sh` builds, links, runs and checks all one hundred and two examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
@@ -321,7 +329,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 202 tests and all 116
+(the null-pointer fix further down took them to 359 and 2,932), all 203 tests and all 116
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
