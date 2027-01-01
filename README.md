@@ -144,6 +144,15 @@ division and modulo, a comparison chain (`(a<b)<c`), and signed `I8`/`I16`/`I32`
 to the unsigned ones. Forty programs carry all sixteen shapes - the rarest, a class field written
 through a pointer, appears in nine - and 300 of 300 agree with gcc.
 
+The generated programs were one function plus `main` with globals, which left the calling
+convention untested by random code, so the generator now writes four functions before `main`:
+`I64 fi(I64,F64)` with locals of its own, `F64 ff(F64,I64)` with a branch, `I64 rec(I64)` that
+calls itself behind a depth guard, and `I64 fc0(C0)` taking a class by value. A statement may
+call any of them, including an argument that is itself a call (`fi(fi(3,1.5),2.5)`) and a class
+built at the call (`fc0(mkC0(4,5))`). Over thirty programs the calls appear as recursion 16,
+`fi` 6, nested `fi` 6, `ff` 6, `fc0` 11 and `fc0(mkC0(..))` 11, and 300 of 300 programs agree
+with gcc.
+
 A direct call to `printf` is not the print statement and is refused: `printf("v=%f\n",d);` stops
 with "unknown name printf in the backend", because the print statement is the only place this
 backend sets `al` and places the variadic arguments. A call it cannot place correctly is a
