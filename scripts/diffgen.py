@@ -179,7 +179,8 @@ class Gen:
                              "mixed", "fall", "nestedloop", "ptrptr",
                              "ptrfield", "sizeof", "udiv", "chain",
                              "fncall", "fncall", "recursion", "recursion",
-                             "fptr", "classarray", "deepnest"])
+                             "fptr", "classarray", "deepnest", "conv",
+                             "conv"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -359,6 +360,25 @@ class Gen:
                 else:
                     self.emit("%s = fi(%s, 1.5);" % (r.choice(self.ints),
                                                      self.expr_int()))
+            elif kind == "conv" and self.floats and self.ints:
+                # An argument whose type is not the parameter's: C converts it at
+                # the call, so a double handed to an `I64` parameter arrives
+                # truncated and an integer handed to an `F64` parameter arrives as
+                # a double. A backend that places the argument by its own type
+                # reads a register nobody wrote.
+                f = r.choice(self.floats)
+                a = r.choice(self.ints)
+                pick = r.randrange(0, 3)
+                if pick == 0:
+                    self.emit("%s = (fi(%s, %d) + fi(%d, %s)) & %s;" %
+                              (a, f, r.randrange(0, 90), r.randrange(0, 90), f,
+                               MASK32))
+                elif pick == 1:
+                    self.emit("%s = ff(%d, %s);" %
+                              (r.choice(self.floats), r.randrange(0, 20), a))
+                else:
+                    self.emit("%s = (I64)ff(%s, %d) & %s;" %
+                              (a, f, r.randrange(0, 40), MASK32))
             elif kind == "recursion":
                 self.emit("%s = rec(%s & 5);" % (r.choice(self.ints),
                                                  self.expr_int()))
