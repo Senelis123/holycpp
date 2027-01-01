@@ -37,6 +37,14 @@ static void mem_release(long mark)
   used = mark;
 }
 
+static unsigned char *mem_alloc_host_zeroed(long bytes)
+{
+  unsigned char *p;
+  if (bytes < 1) return NULL;
+  p = calloc((size_t)bytes, 1);
+  return p;
+}
+
 static unsigned char *mem_alloc_host(long bytes)
 {
   if (bytes < 1) return NULL;
@@ -117,6 +125,14 @@ int main(void)
   free(big);
   printf("host_null %ld\n", mem_alloc_host(0) == NULL);
   check(big != NULL, 13);
+  big = mem_alloc_host_zeroed(64);
+  big[63] = 5;
+  zeros = 0;
+  for (i = 0; i < 63; i++) if (big[i] == 0) zeros++;
+  printf("host_zeros %ld\n", zeros);
+  printf("host_zeroed_last %d\n", big[63]);
+  free(big);
+  check(zeros == 63, 14);
   free(pool);
   return fails ? 1 : 42;
 }

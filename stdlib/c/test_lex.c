@@ -7,7 +7,7 @@
 static int fails;
 static void check(long ok, long id) { if (!ok) { fails++; printf("FAIL %ld\n", id); } }
 
-enum { TK_EOF = 0, TK_IDENT = 1, TK_NUMBER = 2, TK_STRING = 3, TK_PUNCT = 4, TK_KEYWORD = 5 };
+enum { TK_EOF = 0, TK_IDENT = 1, TK_NUMBER = 2, TK_STRING = 3, TK_PUNCT = 4, TK_KEYWORD = 5, TK_CHAR = 6 };
 
 typedef struct { long kind, line, start, len, value; } Token;
 
@@ -21,6 +21,7 @@ static const char *kind_name(long kind)
     case TK_STRING: return "string";
     case TK_PUNCT: return "punct";
     case TK_KEYWORD: return "keyword";
+    case TK_CHAR: return "char";
     default: return "eof";
   }
 }
@@ -59,6 +60,20 @@ static void lex_skip(Lexer *lx)
       continue;
     }
     break;
+  }
+}
+
+static int escape_value(int c)
+{
+  switch (c) {
+    case 'n': return 10;
+    case 't': return 9;
+    case 'r': return 13;
+    case '0': return 0;
+    case '\\': return 92;
+    case '\'': return 39;
+    case '"': return 34;
+    default: return c;
   }
 }
 
@@ -121,6 +136,7 @@ static long lex_next(Lexer *lx, Token *t)
     start = lx->at;
     lx->at++;
     while (lx->at < lx->len && lx->src[lx->at] != '"') {
+      if (lx->src[lx->at] == '\\' && lx->at + 1 < lx->len) { lx->at += 2; continue; }
       if (lx->src[lx->at] == '\n') lx->line++;
       lx->at++;
     }
@@ -130,11 +146,46 @@ static long lex_next(Lexer *lx, Token *t)
     t->len = lx->at - start;
     return 1;
   }
+  if (c == '\'') {
+    start = lx->at;
+    lx->at++;
+    value = 0;
+    if (lx->at < lx->len) {
+      if (lx->src[lx->at] == '\\' && lx->at + 1 < lx->len) {
+        value = escape_value((unsigned char)lx->src[lx->at + 1]);
+        lx->at += 2;
+      } else {
+        value = (unsigned char)lx->src[lx->at];
+        lx->at++;
+      }
+    }
+    if (lx->at < lx->len && lx->src[lx->at] == '\'') lx->at++;
+    t->kind = TK_CHAR;
+    t->start = start;
+    t->len = lx->at - start;
+    t->value = value;
+    return 1;
+  }
   t->kind = TK_PUNCT;
   t->start = lx->at;
   t->len = 1;
   lx->at++;
   return 1;
+}
+
+static long lex_unescape(char *out, long cap, const char *src, const Token *t)
+{
+  long i, n = 0, from = t->start, to = t->start + t->len;
+  if (cap < 1) return 0;
+  if (t->kind == TK_STRING && t->len >= 2) { from++; to--; }
+  i = from;
+  while (i < to && n < cap - 1) {
+    if (src[i] == '\\' && i + 1 < to) { out[n] = (char)escape_value((unsigned char)src[i + 1]); i += 2; }
+    else { out[n] = src[i]; i++; }
+    n++;
+  }
+  out[n] = 0;
+  return n;
 }
 
 static const char *lexeme(char *out, long cap, const char *src, const Token *t)
@@ -148,13 +199,17 @@ static const char *lexeme(char *out, long cap, const char *src, const Token *t)
 
 int main(void)
 {
+  const char *escapes =
+    "U8 c;\nc = 'A';\nc = '\\n';\nc = '\\\\';\nP(\"tab\\there\");\nP(\"q\\\"q\");\n";
   const char *program =
     "I64 Fib(I64 n)\n{\n  if (n < 2)\n    return n;\n  return Fib(n - 1) + Fib(n - 2);\n}\n\n"
     "U0 Main()\n{\n  I64 i;\n  i = 0;\n  while (i < 0x10) {\n    Print(Fib(i));\n    i = i + 1;\n  }\n}\n";
   Lexer lx;
   Token t;
   char text[32];
-  long n = 0, ident = 0, number = 0, string = 0, punct = 0, keyword = 0;
+  char plain[32];
+  long esc_chars = 0, esc_strings = 0;
+  long n = 0, ident = 0, number = 0, string = 0, punct = 0, keyword = 0, chars = 0;
 
   lex_init(&lx, program);
   while (lex_next(&lx, &t)) {
@@ -167,6 +222,7 @@ int main(void)
       case TK_STRING: string++; break;
       case TK_PUNCT: punct++; break;
       case TK_KEYWORD: keyword++; break;
+      case TK_CHAR: chars++; break;
       default: break;
     }
     n++;
@@ -177,7 +233,26 @@ int main(void)
   printf("string %ld\n", string);
   printf("punct %ld\n", punct);
   printf("keyword %ld\n", keyword);
-  check(n == ident + number + string + punct + keyword, 1);
+  printf("char %ld\n", chars);
+  check(n == ident + number + string + punct + keyword + chars, 1);
   check(keyword == 8, 2);
+  lex_init(&lx, escapes);
+  while (lex_next(&lx, &t)) {
+    lexeme(text, 32, escapes, &t);
+    printf("tok %ld %s %s\n", t.line, kind_name(t.kind), text);
+    if (t.kind == TK_CHAR) {
+      printf("chr %s %ld\n", text, t.value);
+      esc_chars++;
+    }
+    if (t.kind == TK_STRING) {
+      long len = lex_unescape(plain, 32, escapes, &t);
+      printf("str %ld %s\n", len, plain);
+      esc_strings++;
+    }
+  }
+  printf("esc_chars %ld\n", esc_chars);
+  printf("esc_strings %ld\n", esc_strings);
+  check(esc_chars == 3, 3);
+  check(esc_strings == 2, 4);
   return fails ? 1 : 42;
 }

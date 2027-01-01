@@ -150,4 +150,121 @@ U0 VecFree(Vec *v)
   v->cap = 0;
 }
 
+
+// ---- PVec: a growable array of pointers -------------------------------------------
+//
+// A parser does not collect I64s, it collects children: tokens, statements, expressions.
+// PVec is the same array with one word per element holding an address, so a tree node can
+// own its child list without a linked list per child.
+class PVec
+{
+  U8 **data;
+  I64 len;
+  I64 cap;
+  I64 mark;
+};
+
+U0 PVecInit(PVec *v, I64 cap)
+{
+  if (cap < 4)
+    cap = 4;
+  v->mark = MemMark();
+  v->data = (U8 **)MemAlloc(cap * sizeof(U8 *));
+  v->len = 0;
+  v->cap = 0;
+  if (v->data)
+    v->cap = cap;
+}
+
+I64 PVecReserve(PVec *v, I64 need)
+{
+  I64 cap;
+  I64 i;
+  U8 **grown;
+  if (need <= v->cap)
+    return 1;
+  cap = v->cap;
+  if (cap < 4)
+    cap = 4;
+  while (cap < need)
+    cap = cap * 2;
+  grown = (U8 **)MemAlloc(cap * sizeof(U8 *));
+  if (grown == NULL)
+    return 0;
+  for (i = 0; i < v->len; i++)
+    grown[i] = v->data[i];
+  v->data = grown;
+  v->cap = cap;
+  return 1;
+}
+
+I64 PVecPush(PVec *v, U8 *p)
+{
+  if (!PVecReserve(v, v->len + 1))
+    return -1;
+  v->data[v->len] = p;
+  v->len = v->len + 1;
+  return v->len;
+}
+
+// The pointer at `i`, or NULL when `i` is outside the array; PVecIn says which.
+U8 *PVecGet(PVec *v, I64 i)
+{
+  if (i < 0 || i >= v->len)
+    return NULL;
+  return v->data[i];
+}
+
+I64 PVecIn(PVec *v, I64 i)
+{
+  if (i < 0 || i >= v->len)
+    return 0;
+  return 1;
+}
+
+I64 PVecSet(PVec *v, I64 i, U8 *p)
+{
+  if (i < 0 || i >= v->len)
+    return 0;
+  v->data[i] = p;
+  return 1;
+}
+
+U8 *PVecPop(PVec *v)
+{
+  if (v->len < 1)
+    return NULL;
+  v->len = v->len - 1;
+  return v->data[v->len];
+}
+
+I64 PVecLen(PVec *v)
+{
+  return v->len;
+}
+
+I64 PVecCap(PVec *v)
+{
+  return v->cap;
+}
+
+U8 **PVecData(PVec *v)
+{
+  return v->data;
+}
+
+U0 PVecClear(PVec *v)
+{
+  v->len = 0;
+}
+
+// The array and every block it grew out of, back to the arena at once.
+U0 PVecFree(PVec *v)
+{
+  MemRelease(v->mark);
+  v->data = NULL;
+  v->len = 0;
+  v->cap = 0;
+}
+
 #endif

@@ -135,6 +135,20 @@ U8 *MemAllocHost(I64 bytes)
   return malloc(bytes);
 }
 
+// The host block, zeroed. malloc makes no promise about the bytes it hands back, and a
+// caller that forgets is the kind of bug that only shows up on someone else's machine.
+U8 *MemAllocHostZeroed(I64 bytes)
+{
+  U8 *p;
+  I64 i;
+  p = MemAllocHost(bytes);
+  if (p == NULL)
+    return NULL;
+  for (i = 0; i < bytes; i++)
+    p[i] = 0;
+  return p;
+}
+
 U0 MemFreeHost(U8 *p)
 {
   if (p)

@@ -18,6 +18,13 @@
 #define TK_STRING 3
 #define TK_PUNCT 4
 #define TK_KEYWORD 5
+#define TK_CHAR 6
+
+// The quote characters as numbers. A char literal for an escaped single quote is a
+// shape this compiler still reads as zero, so the scanner compares bytes instead.
+#define LEX_SQUOTE 39
+#define LEX_DQUOTE 34
+#define LEX_BACKSLASH 92
 
 class Token
 {
@@ -48,6 +55,8 @@ U8 *LexKindName(I64 kind)
     return "punct";
   if (kind == TK_KEYWORD)
     return "keyword";
+  if (kind == TK_CHAR)
+    return "char";
   return "eof";
 }
 
@@ -141,6 +150,27 @@ U0 LexSkip(Lexer *lx)
   }
 }
 
+// The byte an escape stands for. An unknown escape stands for itself, which is what C
+// does with `\q` and what keeps a stray backslash from eating the next character.
+I64 LexEscapeValue(I64 c)
+{
+  if (c == 'n')
+    return 10;
+  if (c == 't')
+    return 9;
+  if (c == 'r')
+    return 13;
+  if (c == '0')
+    return 0;
+  if (c == LEX_BACKSLASH)
+    return 92;
+  if (c == LEX_SQUOTE)
+    return 39;
+  if (c == LEX_DQUOTE)
+    return 34;
+  return c;
+}
+
 // The next token, or 0 at the end of the source. The token is a slice: `start` and `len`
 // index the lexer's own buffer.
 I64 LexNext(Lexer *lx, Token *t)
@@ -212,10 +242,14 @@ I64 LexNext(Lexer *lx, Token *t)
     t->value = value;
     return 1;
   }
-  if (c == '"') {
+  if (c == LEX_DQUOTE) {
     start = lx->at;
     lx->at = lx->at + 1;
-    while (lx->at < lx->len && lx->src[lx->at] != '"') {
+    while (lx->at < lx->len && lx->src[lx->at] != LEX_DQUOTE) {
+      if (lx->src[lx->at] == LEX_BACKSLASH && lx->at + 1 < lx->len) {
+        lx->at = lx->at + 2;
+        continue;
+      }
       if (lx->src[lx->at] == '\n')
         lx->line = lx->line + 1;
       lx->at = lx->at + 1;
@@ -225,6 +259,27 @@ I64 LexNext(Lexer *lx, Token *t)
     t->kind = TK_STRING;
     t->start = start;
     t->len = lx->at - start;
+    return 1;
+  }
+  if (c == LEX_SQUOTE) {
+    start = lx->at;
+    lx->at = lx->at + 1;
+    value = 0;
+    if (lx->at < lx->len) {
+      if (lx->src[lx->at] == LEX_BACKSLASH && lx->at + 1 < lx->len) {
+        value = LexEscapeValue(lx->src[lx->at + 1]);
+        lx->at = lx->at + 2;
+      } else {
+        value = lx->src[lx->at];
+        lx->at = lx->at + 1;
+      }
+    }
+    if (lx->at < lx->len && lx->src[lx->at] == LEX_SQUOTE)
+      lx->at = lx->at + 1;
+    t->kind = TK_CHAR;
+    t->start = start;
+    t->len = lx->at - start;
+    t->value = value;
     return 1;
   }
   t->kind = TK_PUNCT;
@@ -246,12 +301,45 @@ U8 *LexLexeme(U8 *out, I64 cap, U8 *src, Token *t)
   return out;
 }
 
-// Every token in the source, counted by kind. `counts` needs six slots.
+// The token's text with the escapes decoded and, for a string, the quotes dropped. This
+// is what a caller wants from a string token: the bytes the program meant, not the
+// source's spelling of them.
+I64 LexUnescape(U8 *out, I64 cap, U8 *src, Token *t)
+{
+  I64 i;
+  I64 n;
+  I64 from;
+  I64 to;
+  if (cap < 1)
+    return 0;
+  from = t->start;
+  to = t->start + t->len;
+  if (t->kind == TK_STRING && t->len >= 2) {
+    from = from + 1;
+    to = to - 1;
+  }
+  i = from;
+  n = 0;
+  while (i < to && n < cap - 1) {
+    if (src[i] == LEX_BACKSLASH && i + 1 < to) {
+      out[n] = (U8)LexEscapeValue(src[i + 1]);
+      i = i + 2;
+    } else {
+      out[n] = src[i];
+      i = i + 1;
+    }
+    n++;
+  }
+  out[n] = 0;
+  return n;
+}
+
+// Every token in the source, counted by kind. `counts` needs seven slots.
 U0 LexCount(Lexer *lx, I64 *counts)
 {
   Token t;
   I64 i;
-  for (i = 0; i < 6; i++)
+  for (i = 0; i < 7; i++)
     counts[i] = 0;
   while (LexNext(lx, &t))
     counts[t.kind] = counts[t.kind] + 1;

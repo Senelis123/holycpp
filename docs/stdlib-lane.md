@@ -15,14 +15,14 @@ arithmetic probe.
 
 | File | What it gives you |
 | --- | --- |
-| `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease`, `Scratch`/`ScratchBegin`/`ScratchEnd` for a region a pass throws away, and `MemAllocHost`/`MemFreeHost` for a block from the host allocator |
+| `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease`, `Scratch`/`ScratchBegin`/`ScratchEnd` for a region a pass throws away, and `MemAllocHost`, `MemAllocHostZeroed`, `MemFreeHost` for blocks from the host allocator |
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
-| `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree` |
+| `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`) |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
 | `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`), and `SMapR`, the two together: string keys, record values (`SMapRInit`, `SMapRPut`, `SMapRGet`, `SMapRHas`, `SMapRDel`, `SMapRLen`, `SMapRCap`, `SMapRSize`) |
-| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals, punctuation, `//` comments, and a line counter |
+| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals with escapes, character literals, punctuation, `//` comments, a line counter, and `LexUnescape` for the bytes a string token actually means |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
 A program uses it with one line and one flag:
@@ -69,18 +69,19 @@ expects exit code 42. A test returns 42 when every check inside it passed and 1 
 did not, so the exit code is the answer and nothing has to be read by eye.
 
 ```
-ok   test_lex (79 lines)
+ok   test_lex (112 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
 ok   test_math (39 lines)
-ok   test_mem (23 lines)
+ok   test_mem (25 lines)
+ok   test_pvec (14 lines)
 ok   test_rmap (16 lines)
 ok   test_smap (19 lines)
 ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 11 stdlib tests passed
+all 12 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -105,21 +106,22 @@ different implementation on purpose:
 Both programs print one line per answer and the lines must match:
 
 ```
-ok   test_lex agrees with gcc (79 lines)
+ok   test_lex agrees with gcc (112 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
-ok   test_mem agrees with gcc (23 lines)
+ok   test_mem agrees with gcc (25 lines)
+ok   test_pvec agrees with gcc (14 lines)
 ok   test_rmap agrees with gcc (16 lines)
 ok   test_smap agrees with gcc (19 lines)
 ok   test_smapr agrees with gcc (16 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 11 stdlib tests agree with gcc
+all 12 stdlib tests agree with gcc
 ```
 
-That is 324 lines of agreement across eleven tests. Two of the lines caught
+That is 373 lines of agreement across twelve tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -137,6 +139,18 @@ ScratchEnd(&sc);
 Everything allocated between the two calls is gone, and the rest of the arena is
 untouched. A parser that allocates a syntax tree per expression and throws it away has
 exactly this shape.
+
+One compiler bug turned up while writing the character-literal branch, and it is worth
+recording because the library works around it. A char literal holding an escaped single
+quote reads as zero:
+
+```c
+if (c == '\'')   // compiled as `c == 0`
+```
+
+`'\n'` is 10, `'\t'` is 9, `'\r'` is 13, `'\\'` is 92, `'\"'` is 34, all correct; only
+the escaped quote is wrong. The scanner compares against `LEX_SQUOTE` (39) instead, and
+the C twin compares against `'\''` the way C does, so the two still agree.
 
 ## The examples
 
@@ -163,8 +177,8 @@ wrong.
 
 ## What is not here yet
 
-- The lexer handles single-character operators only: `>=` is two puncts, and there are
-  no character literals, no escapes inside strings and no `/* */` comments. A real
+- The lexer handles single-character operators only: `>=` is two puncts, and there are no
+  `/* */` comments, no multi-character operators and no numeric suffixes (`0x10u`). A real
   TempleOS token set needs all three.
 - `RMapGet` returns a pointer into the table, which a grow invalidates. A caller that
   holds one across a put is wrong, and the file says so; a version that returns a copy

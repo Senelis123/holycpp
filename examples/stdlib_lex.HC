@@ -10,7 +10,7 @@ I64 Main()
 {
   Lexer lx;
   Token t;
-  I64 counts[6];
+  I64 counts[7];
   I64 n, numbers, sum;
   MemInit();
   program = "U0 Sort(I64 *a, I64 n)\n{\n  I64 i, j, t;\n  for (i = 1; i < n; i++) {\n    t = a[i];\n    j = i - 1;\n    while (j >= 0 && a[j] > t) {\n      a[j + 1] = a[j];\n      j = j - 1;\n    }\n    a[j + 1] = t;\n  }\n}\n";

@@ -80,6 +80,16 @@ I64 Main()
   MemFreeHost(big);
   "host_null %d\n", MemAllocHost(0) == NULL;
   Check(big != NULL, 13);
+  big = MemAllocHostZeroed(64);
+  big[63] = 5;
+  zeros = 0;
+  for (i = 0; i < 63; i++)
+    if (big[i] == 0)
+      zeros++;
+  "host_zeros %d\n", zeros;
+  "host_zeroed_last %d\n", big[63];
+  MemFreeHost(big);
+  Check(zeros == 63, 14);
   if (fails)
     return 1;
   return 42;
