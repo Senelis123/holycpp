@@ -22,7 +22,7 @@ if ! gcc -w -c "$here/abi/lib.c" -o "$tmp/lib.o" 2> "$tmp/lib.err"; then
   exit 1
 fi
 
-for name in calls wide; do
+for name in calls wide indirect; do
   if ! "$compiler" build "$here/abi/$name.HC" > "$tmp/$name.s" 2> "$tmp/$name.err"; then
     echo "FAIL $name: the compiler refused it"
     sed -n '1,3p' "$tmp/$name.err"
