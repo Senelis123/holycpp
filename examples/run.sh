@@ -211,6 +211,7 @@ check ptrdiffscale 32
 # A field of a class a call returned, and a whole class copied through a pointer.
 check bigfield 116
 check derefbig 200
+check doubleptr 42
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
