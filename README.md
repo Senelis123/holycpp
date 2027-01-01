@@ -241,6 +241,12 @@ That took `holycpp files` from 380 to 382 compiled and the project's backend ref
 2,659, measured on that commit; the include resolution that landed after it moved the ladder
 again, and the counts further down are the ones to trust.
 
+A print with no format takes the value's own: `"" x;` prints an `I64` as its decimal, a float as
+`%f`, and a `U8*` as the text it points at. That was refused as a concatenation the backend cannot
+build, which it is not - the empty literal in front is what makes the statement a print, and the
+value after it is what to print. A type this cannot name is still refused, because the wrong
+format prints a number that looks plausible and is not the value.
+
 A `sizeof` in a global initialiser was refused as "a value that is not a constant", even for a
 primitive: `I64 g = sizeof(I64);` stopped the whole file while the same expression worked inside a
 function, because the constant folder knows values and has no layouts or typedefs to measure a type
