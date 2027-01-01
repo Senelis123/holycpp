@@ -893,32 +893,25 @@ impl<'a> Parser<'a> {
                 }
                 // `I64 (*Pick())(I64)` is a function that returns a function pointer:
                 // the name carries its own parameter list, then the paren that closes
-                // the declarator, then the signature of what it returns - which this
-                // compiler does not need to name, because a function pointer is a
-                // pointer here.
+                // the declarator, then the signature of what it returns. That trailing
+                // signature is the return type's, so a call through `Pick()` converts
+                // its argument the way a call through a declared pointer does; it used
+                // to be skipped by counting parentheses, which left the returned
+                // pointer with no parameter types at all.
                 if !fp_name.is_empty() && self.at(Kind::LParen) {
                     let (params, varargs) = self.parse_params();
                     self.expect(Kind::RParen, ")");
                     if self.at(Kind::LParen) {
-                        let mut depth = 0i32;
-                        while !self.at(Kind::Eof) {
-                            match self.peek() {
-                                Kind::LParen => {
-                                    depth += 1;
-                                    self.bump();
-                                }
-                                Kind::RParen => {
-                                    depth -= 1;
-                                    self.bump();
-                                    if depth == 0 {
-                                        break;
-                                    }
-                                }
-                                _ => {
-                                    self.bump();
-                                }
-                            }
-                        }
+                        let sig_span = self.span();
+                        let (sig_params, sig_varargs) = self.parse_params();
+                        fp_ty.span = sig_span;
+                        self.fn_sigs.insert(
+                            &fp_ty,
+                            FnSig {
+                                params: sig_params.into_iter().map(|p| p.ty).collect(),
+                                varargs: sig_varargs,
+                            },
+                        );
                     }
                     let body = if self.at(Kind::LBrace) {
                         self.parse_block()
