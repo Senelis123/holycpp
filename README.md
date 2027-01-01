@@ -210,6 +210,35 @@ is gcc and 0.000000 when the caller is this backend, because four bytes of a dou
 `F32` was the right trade; across the C boundary it is not, and it is written down here rather
 than papered over.
 
+An `F32` now crosses a call as a real four-byte float, and the measurement above now agrees: a C
+`float halff(float)` returns 1.500000 to a gcc caller, and a HolyC `F32` function called from C
+returns what C returns. The narrowing follows the callee's declaration rather than the argument's
+type, because `halff(3.0)` hands an `F64` expression to an `F32` parameter and still has to pass a
+float, and a `float` return comes back in `xmm0` as a float and is widened on arrival.
+`examples/abi/lib.c` now carries `halff`, `addf`, `takef` and `f9f` - nine floats, so the ninth
+goes on the stack - and `wide.HC` defines an `F32` function its C twin calls; both ABI programs
+still agree with gcc, fourteen and sixteen lines.
+
+What is still eight bytes is an `F32` in memory: a local, a global, an array element, a class
+field. The conversion happens where a value crosses a call, so an `F32` handed to C and handed
+back is right, while a pointer to a HolyC `F32` array is not a `float *` to C. Use `F64` for
+anything whose layout C reads.
+
+Fixing that uncovered a bug that had been invisible: the return-value move was emitted before the
+`.Lret` label, so every explicit `return` jumped over it and only a function that fell off its own
+end handed its value over the C way. It stayed hidden while the move was a plain copy of bits
+already in the right register, which is the case for an `F64` return and why `Twice` worked; it
+became visible the moment an `F32` return had to convert, and gcc read the low four bytes of a
+double and printed 0.000000 for `Halve(5.0)`. The label now comes first, and the class returns
+that were being skipped with it are fixed too.
+
+One argument conversion is still missing, and it is the same kind of silent answer: an integer
+argument handed to a float parameter. `F32 takef(F32 x); takef(3)` prints 0.000000 where C prints
+9.000000, because the argument is placed by its own type - an integer in an integer register -
+and the callee reads a vector register that was never written. A float argument handed to an
+integer parameter has the mirror of it. The fix is an argument-conversion layer at the call, both
+directions, and it is the next piece of work rather than something to guess at.
+
 `__DATE__` and `__TIME__` are refused, and that is a decision rather than a gap in the
 backend. They are not builtins in TempleOS: `Kernel/KernelA.HH` defines them as
 `#define __DATE__ #exe{StreamPrint("\"%D\"",Now);}` and the same for the time, a DolDoc
