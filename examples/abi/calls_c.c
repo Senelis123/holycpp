@@ -23,6 +23,10 @@ W mkw(double v);
 double sumw(W w);
 long sumu(U u);
 double callholder(Holder h, double x);
+float halff(float x);
+float addf(float a, float b);
+float f9f(float a,float b,float c,float d,float e,float f,float g,float h,float i);
+float takef(float x);
 double Twice(double x){ return x*2.0; }
 int main(){
   printf("add3=%d takeint=%d\n", add3(1,2,3), takeint(77));
@@ -46,5 +50,7 @@ int main(){
   printf("ind=%f\n", fp(1.5));
   Holder h; h.fp=Twice; h.tag=5;
   printf("holder=%f\n", callholder(h,1.5));
+  printf("halff=%f addf=%f takef=%f\n", halff(3.0f), addf(1.5f,2.25f), takef(2.5f));
+  printf("f9f=%f\n", f9f(1.0f,2.0f,3.0f,4.0f,5.0f,6.0f,7.0f,8.0f,9.0f));
   return 0;
 }
