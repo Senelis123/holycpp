@@ -988,3 +988,12 @@ fn an_indirect_call_returns_the_type_its_pointer_names() {
     assert!(a.contains("call r11\n  movq rax, xmm0"), "{}", a);
     assert!(a.contains("mov al, 1"), "{}", a);
 }
+
+#[test]
+fn a_narrow_cast_truncates_wherever_it_stands() {
+    // `(U8)540` is 28 in an argument and in a comparison, not only in a store.
+    let a = asm("I64 main()\n{\n  U16 a=540;\n  return (U8)a;\n}\n");
+    assert!(a.contains("movzx rax, al"), "{}", a);
+    let b = asm("I64 main()\n{\n  I64 n=-200;\n  return (I8)n;\n}\n");
+    assert!(b.contains("movsx rax, al"), "{}", b);
+}
