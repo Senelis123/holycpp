@@ -247,7 +247,7 @@ tables, and the pointer path only knew a string literal, an address and a functi
 whole table was refused as "a value that is not a constant" - twelve files had no assembly over
 it. Measured: `holycpp files` goes from 350 to 371 compiled and the project's backend refusals
 from 3,099 to 3,081, measured on that commit; resolving a class name by the file that uses
-it later took the refusals to 1,132. Checked that the stored value is the text: `names[1]` prints
+it later took the refusals to 1,118. Checked that the stored value is the text: `names[1]` prints
 `$IB,"<NOT>",BI=1$` and `names[1][0]` is 36, the `$`.
 
 A print with no format takes the value's own: `"" x;` prints an `I64` as its decimal, a float as
@@ -417,9 +417,11 @@ class of more than sixteen bytes and returns something that is not that class. T
 own `Adam/Opt/Utils/Merge.HC` declares `CDirEntry MGFind(...)` and returns a pointer, and
 copying that pointer's bytes out as if they were the class would be a silent wrong answer,
 so the backend says "this function returns a class of 1536 bytes, but the value is a
-CDirEntry" and stops. Three files are refused for that, which is one of the reasons
-the compiled count below is 359 rather than the 392 a build that zeroed every global
-initialiser it cannot represent would report.
+CDirEntry" and stops. Six files are refused for that, and it stays a refusal by choice:
+TempleOS compiles the mismatch because it does not check types at the return, and this
+compiler is meant to be tidy rather than bug-for-bug compatible. The difference is
+deliberate, and it is one of the reasons the compiled count below is 381 rather than the
+387 a build that copied the pointer's bits would report.
 
 `examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
 of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
@@ -524,7 +526,7 @@ and a name - a class or a global - resolves to the definition the using file wro
 one from the same directory, then the last in the program: the same rule in the semantic
 pass and in the backend, so the two cannot disagree about an offset. Measured on the full
 mirror: the project's semantic errors fall from 1,976 to 89 and its backend refusals from
-3,081 to 1,132, and the field collisions drop from 903 to 21, all of them semantic - the
+3,081 to 1,118, and the field collisions drop from 903 to 21, all of them semantic - the
 backend now reports none. What is left of them is the collision one level down, a name that
 is an `I32` in one file and a class instance in another, and a function defined twice with
 different parameters. `holycpp files` remains the number to trust for "how much of this
@@ -542,7 +544,7 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
 the 507 files parse, 89 semantic errors are reported, and the backend refuses
-1,132 constructs. The largest single group in both is no longer the duplicate class names -
+1,118 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
@@ -552,7 +554,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
-371 compiled to assembly. The gap between 496 and 371 is where the
+381 compiled to assembly. The gap between 496 and 381 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
