@@ -146,4 +146,83 @@ I64 FmtI64Align(U8 *buf, I64 v, I64 base, I64 width, I64 left)
   return width;
 }
 
+
+// A F64 with `places` digits after the point, rounded the way printf rounds: to the nearest
+// value, and to the even digit when the value sits exactly half way (2.5 at no places is
+// "2", 3.5 is "4"). No point is written when there are no places.
+//
+// The digits come out one at a time rather than from `v * 10^places`, because that single
+// multiplication rounds: 2.675 is a double just under the half, but 2.675 * 100 rounds up to
+// exactly 267.5 and would answer 2.68 where printf answers 2.67. Taking the fraction a digit
+// at a time keeps the same information printf works from.
+I64 FmtF64(U8 *buf, F64 v, I64 places)
+{
+  F64 a;
+  F64 f;
+  U8 digits[24];
+  I64 whole;
+  I64 at;
+  I64 i;
+  I64 carry;
+  if (places > 20)
+    places = 20;
+  if (v < 0.0) {
+    buf[0] = '-';
+    at = 1;
+    a = 0.0 - v;
+  } else {
+    at = 0;
+    a = v;
+  }
+  whole = (I64)a;
+  f = a - (F64)whole;
+  i = 0;
+  while (i < places) {
+    f = f * 10.0;
+    digits[i] = (U8)('0' + (I64)f);
+    f = f - (F64)(I64)f;
+    i = i + 1;
+  }
+  // What is left of the fraction decides the last digit written.
+  carry = 0;
+  if (f > 0.5) {
+    carry = 1;
+  } else if (f == 0.5) {
+    if (places > 0) {
+      if ((digits[places - 1] - '0') % 2 != 0)
+        carry = 1;
+    } else if (whole % 2 != 0) {
+      carry = 1;
+    }
+  }
+  // Rounding up carries through the nines, and past the point into the whole part.
+  if (carry) {
+    i = places - 1;
+    while (i >= 0) {
+      if (digits[i] != '9') {
+        digits[i] = digits[i] + 1;
+        carry = 0;
+        break;
+      }
+      digits[i] = '0';
+      i = i - 1;
+    }
+    if (carry)
+      whole = whole + 1;
+  }
+  at = at + FmtReverse(buf + at, (U64)whole, 10, 1);
+  if (places > 0) {
+    buf[at] = '.';
+    at = at + 1;
+    i = 0;
+    while (i < places) {
+      buf[at] = digits[i];
+      at = at + 1;
+      i = i + 1;
+    }
+  }
+  buf[at] = 0;
+  return at;
+}
+
 #endif

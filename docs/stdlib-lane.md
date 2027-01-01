@@ -18,7 +18,7 @@ arithmetic probe.
 | `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease`, `Scratch`/`ScratchBegin`/`ScratchEnd` for a region a pass throws away, and `MemAllocHost`, `MemAllocHostZeroed`, `MemFreeHost` for blocks from the host allocator |
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
-| `stdlib/fmt.HC` | integers written into a buffer the caller owns, in any base from 2 to 36: `FmtU64`, `FmtI64`, `FmtI64Pad` (zeros, with the sign in front of them), `FmtI64Align` (spaces, either side), and `FmtDigits`, `FmtMagnitude`, `FmtDigitsIn`, `FmtReverse` underneath them |
+| `stdlib/fmt.HC` | numbers written into a buffer the caller owns: `FmtU64`, `FmtI64`, `FmtI64Pad` (zeros, with the sign in front of them) and `FmtI64Align` (spaces, either side) in any base from 2 to 36, `FmtF64` for a float with a fixed number of places rounded the way printf rounds, and `FmtDigits`, `FmtMagnitude`, `FmtDigitsIn`, `FmtReverse` underneath them |
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`), and `RVec`, the same array holding records inline (`RVecInit`, `RVecReserve`, `RVecPush`, `RVecGet`, `RVecSet`, `RVecIn`, `RVecLen`, `RVecCap`, `RVecSize`, `RVecClear`, `RVecFree`) |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
@@ -40,14 +40,33 @@ holycpp build app.HC --include ../stdlib > app.s
 Every file is guarded with `#ifndef`, so including `std.HC` and one module underneath it
 is not a double definition. The tests and examples use a relative include instead
 (`#include "../stdlib/std.HC"`), which needs no flag.
-`fmt.HC` is the newest file and the smallest: it writes an integer into a buffer the caller
-already has, in any base from 2 to 36, with zeros or spaces in front of it. The smallest I64
-has no positive counterpart, so the magnitude is taken in `U64` (`FmtMagnitude`), and the
-sign is written before the padding, which is what makes `FmtI64Pad(-42, 10, 5)` answer
-`-0042` and not `00-42`. `tests/test_fmt.HC` checks nineteen answers against numbers worked
-out by hand, and `c/test_fmt.c` prints the same nineteen lines with `printf` - `%llx`, `%llo`,
-`%05lld`, `%5lld`, `%-5lld` and glibc's `%b` for binary, with base 36 written out in the twin
-because no `printf` spells it.
+`fmt.HC` is the newest file and the smallest: it writes a number into a buffer the caller
+already has, with zeros or spaces in front of it and, for a float, a fixed number of places.
+The smallest I64 has no positive counterpart, so the magnitude is taken in `U64`
+(`FmtMagnitude`), and the sign is written before the padding, which is what makes
+`FmtI64Pad(-42, 10, 5)` answer `-0042` and not `00-42`. `tests/test_fmt.HC` checks nineteen
+integer answers against numbers worked out by hand, and `c/test_fmt.c` prints the same
+nineteen lines with `printf` - `%llx`, `%llo`, `%05lld`, `%5lld`, `%-5lld` and glibc's `%b`
+for binary, with base 36 written out in the twin because no `printf` spells it.
+
+`FmtF64` rounds the way printf rounds: to the nearest value, and to the even digit on an
+exact half, so 2.5 at no places is `2` and 3.5 is `4`. Its digits come out one at a time
+rather than from `v * 10^places`, because that single multiplication rounds: 2.675 is a
+double just under the half, but `2.675 * 100` rounds up to exactly 267.5 and would answer
+2.68 where printf answers 2.67. `tests/test_fmtfloat.HC` holds fifteen of those cases, and
+`fmt_sweep.py` widens it: it writes the same 1,080 values through `FmtF64` and through
+`"%.*f"` and diffs the lines.
+
+```
+1078 of 1080 cases agree with printf
+differs: 0.05 at 1 places: printf 0.1, FmtF64 0.0
+differs: 0.15 at 1 places: printf 0.1, FmtF64 0.2
+```
+
+The two that differ are the same shape: a decimal that is not a double, a hair away from an
+exact half, where the multiply lands on the half and loses the difference. printf converts
+the double exactly and answers from that; this writer works in doubles and answers from what
+the double looks like. The script names them every run rather than hiding them.
 
 ## The heap, and why there is one
 
@@ -80,6 +99,7 @@ did not, so the exit code is the answer and nothing has to be read by eye.
 
 ```
 ok   test_fmt (19 lines)
+ok   test_fmtfloat (15 lines)
 ok   test_lex (171 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
@@ -95,7 +115,7 @@ ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 16 stdlib tests passed
+all 17 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -121,6 +141,7 @@ Both programs print one line per answer and the lines must match:
 
 ```
 ok   test_fmt agrees with gcc (19 lines)
+ok   test_fmtfloat agrees with gcc (15 lines)
 ok   test_lex agrees with gcc (171 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
@@ -136,10 +157,10 @@ ok   test_smapr agrees with gcc (16 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 14 stdlib tests agree with gcc
+all 15 stdlib tests agree with gcc
 ```
 
-That is 464 lines of agreement across fourteen twins. Two of the lines caught
+That is 479 lines of agreement across fifteen twins. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -316,8 +337,10 @@ wrong.
   is the safe shape.
 - Strings are `U8*` and nothing owns them. A `Str` with a length and an arena-backed
   buffer is the next file, and it is the one a parser will want.
-- No file I/O, and no float formatting: `fmt.HC` writes integers in any base and `str.HC`
-  writes base ten, but a number with a decimal point has no writer yet.
+- No file I/O. `fmt.HC` writes integers in any base and floats to a fixed number of places,
+  but a float written from its exact decimal expansion (the way printf does it, and the
+  reason the sweep above has two lines that differ) is not here yet; that needs the 17
+  significant digits of a double and a rounding step on the digit string.
 - `MemAllocHost` and `MemFreeHost` forward to the C ABI's `malloc` and `free` for a block
   that outgrows the pool, and `test_mem` proves it with a 1 MiB block written at its last
   byte. There is no `MemAllocHostZeroed`, and no size accounting on host blocks.

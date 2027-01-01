@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Write the same numbers with the stdlib's float writer and with printf, and diff the lines.
+
+FmtF64 claims printf's rounding rule, and a claim like that is worth more as a number than
+as a sentence: this builds one program that formats a few hundred values with FmtF64 and one
+that formats the same values with "%.*f", runs both and counts the lines that differ.
+
+    ./fmt_sweep.py
+    ./fmt_sweep.py --values 500 --places 0,2,6
+
+The values are a fixed pseudo-random set plus the decimal halves that catch a rounding rule
+out (0.5, 2.5, 3.5, 0.05, 0.15, 2.675, 1.005), so a run of the script answers the same thing
+every time. Needs gcc and a built compiler, the same as run.sh.
+"""
+import argparse
+import os
+import random
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+COMPILER = os.environ.get("COMPILER", os.path.join(HERE, "..", "compiler", "target", "release", "holycpp"))
+
+# Values whose double sits a hair away from an exact decimal half, which is where a writer
+# that rounds from the double and printf, which converts exactly, can disagree.
+HARD = [0.5, 1.5, 2.5, 3.5, -2.5, -3.5, 0.05, 0.15, 0.25, 2.675, 1.005, 9.995,
+        0.999999, 99.9999, -0.0001, 1e-7]
+
+
+def program(values, places, holy):
+    lines = ['#include "std.HC"', 'U8 b[64];', 'I64 Main()', '{', '  MemInit();'] if holy else \
+            ['#include <stdio.h>', 'static char b[64];', 'int main(void)', '{']
+    for v in values:
+        for p in places:
+            if holy:
+                lines.append('  FmtF64(b, %r, %d);' % (v, p))
+                lines.append('  "%s\\n", b;')
+            else:
+                lines.append('  snprintf(b, sizeof b, "%%.%df", %r);' % (p, v))
+                lines.append('  printf("%s\\n", b);')
+    lines += ['  return 0;', '}']
+    return "\n".join(lines) + "\n"
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--values", type=int, default=200)
+    ap.add_argument("--places", default="0,1,2,3,4")
+    args = ap.parse_args(argv[1:])
+    places = [int(p) for p in args.places.split(",")]
+    if not os.path.exists(COMPILER):
+        raise SystemExit("no compiler at %s - build it first, or set COMPILER" % COMPILER)
+    rng = random.Random(7)
+    values = [round(rng.uniform(-1000, 1000), 6) for _ in range(args.values)] + HARD
+    cases = len(values) * len(places)
+    with tempfile.TemporaryDirectory(prefix="holycpp-fmt-") as work:
+        src = os.path.join(work, "sweep.HC")
+        cs = os.path.join(work, "sweep.c")
+        with open(src, "w") as f:
+            f.write(program(values, places, True))
+        with open(cs, "w") as f:
+            f.write(program(values, places, False))
+        asm = os.path.join(work, "sweep.s")
+        with open(asm, "w") as f:
+            run = subprocess.run([COMPILER, "build", src, "--include", HERE],
+                                 stdout=f, stderr=subprocess.PIPE, text=True)
+        if run.returncode != 0:
+            print("the compiler refused the sweep: %s" % run.stderr.strip().splitlines()[:2])
+            return 1
+        holy = os.path.join(work, "holy")
+        twin = os.path.join(work, "twin")
+        for cmd in (["gcc", "-no-pie", "-o", holy, asm], ["gcc", "-w", "-o", twin, cs]):
+            run = subprocess.run(cmd, capture_output=True, text=True)
+            if run.returncode != 0:
+                print("gcc refused: %s" % run.stderr.strip().splitlines()[:2])
+                return 1
+        want = subprocess.run([twin], capture_output=True, text=True).stdout.splitlines()
+        got = subprocess.run([holy], capture_output=True, text=True).stdout.splitlines()
+    bad = [(i, w, g) for i, (w, g) in enumerate(zip(want, got)) if w != g]
+    for i, w, g in bad[:10]:
+        value = values[i // len(places)]
+        place = places[i % len(places)]
+        print("differs: %r at %d places: printf %s, FmtF64 %s" % (value, place, w, g))
+    print("%d of %d cases agree with printf" % (cases - len(bad), cases))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
