@@ -2600,7 +2600,30 @@ impl Codegen {
                     (false, true) => self
                         .out
                         .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n"),
-                    _ => {}
+                    _ => {
+                        // A cast to a narrow integer truncates: `(U8)540` is 28.
+                        // Before this the cast only converted between a float and
+                        // an integer, so a narrow cast did nothing at all outside a
+                        // store - and a store truncated it only by luck. `(U8)a` in
+                        // an argument, in a sum or in a comparison kept all of `a`:
+                        // a differential run against gcc answered 359 where 341 was
+                        // right, because a value that should have wrapped to 28
+                        // stayed 540 and turned a `>` the other way.
+                        let size = self.size_of_ty(ty);
+                        let unsigned = matches!(
+                            ty.base.as_str(),
+                            "U8" | "U16" | "U32" | "U64" | "Bool"
+                        );
+                        match (size, unsigned) {
+                            (1, true) => self.out.push_str("  movzx rax, al\n"),
+                            (1, false) => self.out.push_str("  movsx rax, al\n"),
+                            (2, true) => self.out.push_str("  movzx rax, ax\n"),
+                            (2, false) => self.out.push_str("  movsx rax, ax\n"),
+                            (4, true) => self.out.push_str("  mov eax, eax\n"),
+                            (4, false) => self.out.push_str("  movsxd rax, eax\n"),
+                            _ => {}
+                        }
+                    }
                 }
             }
             // `CDirEntry.start` is a constant offset, not a load.
