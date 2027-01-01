@@ -47,6 +47,14 @@ pub struct Codegen {
     globals: std::collections::HashMap<String, Type>,
     /// Return types of the file's functions, so a call's result has a type.
     returns: std::collections::HashMap<String, Type>,
+    /// The prelude's version of each function's parameters. A default written in
+    /// another file has that file's macros expanded in it, so it is the copy to use
+    /// when this file's own prototype still names a macro it never defined.
+    prelude_signatures: std::collections::HashMap<String, Vec<crate::ast::Param>>,
+    /// Every function's parameters, so an argument the caller left out - HolyC
+    /// writes `FileFind("~/x",,FUF_JUST_DIRS)` - can be given the default the
+    /// declaration carries instead of a zero.
+    signatures: std::collections::HashMap<String, Vec<crate::ast::Param>>,
     /// The type behind each `typedef` name. `sizeof(MyInt)` and a variable of a
     /// typedef'd class need the type the name stands for, and without it the
     /// backend refused the size and read a class as eight bytes.
@@ -110,6 +118,8 @@ impl Codegen {
             types: std::collections::HashMap::new(),
             globals: std::collections::HashMap::new(),
             returns: std::collections::HashMap::new(),
+            prelude_signatures: std::collections::HashMap::new(),
+            signatures: std::collections::HashMap::new(),
             typedefs: std::collections::HashMap::new(),
             constants: std::collections::HashMap::new(),
             strings: Vec::new(),
@@ -503,11 +513,69 @@ impl Codegen {
                 _ => {}
             }
         }
+        self.collect_prelude_signatures(prelude);
+        self.collect_signatures(prelude);
+        self.collect_signatures(program);
         self.collect_typedefs(prelude);
         self.collect_typedefs(program);
         self.collect_constants(prelude);
         self.collect_constants(program);
         self.emit(program)
+    }
+
+    /// Record every function's parameters, so an omitted argument can take the
+    /// default the declaration gives it.
+    fn collect_signatures(&mut self, program: &Program) {
+        for item in &program.items {
+            if let Item::Function(f) = item {
+                self.signatures.insert(f.name.clone(), f.params.clone());
+            }
+        }
+    }
+
+    fn collect_prelude_signatures(&mut self, program: &Program) {
+        for item in &program.items {
+            if let Item::Function(f) = item {
+                self.prelude_signatures
+                    .insert(f.name.clone(), f.params.clone());
+            }
+        }
+    }
+
+    /// Whether a default expression can be pasted at a call site as it stands: every
+    /// name in it has to be something this compilation resolves there. A default that
+    /// still names a macro from the file that wrote it cannot be used in another file
+    /// - pasting it left `I64_MAX` and `pi` unresolved in 500 places.
+    fn default_usable(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::Str(_)
+            | Expr::Char(_)
+            | Expr::Bool(_)
+            | Expr::Null
+            | Expr::Missing
+            | Expr::DolDoc(_) => true,
+            // An enum constant is a number this compilation knows.
+            Expr::Ident(name) => self.constants.contains_key(name),
+            Expr::Unary { expr, .. } => self.default_usable(expr),
+            Expr::Binary { lhs, rhs, .. } => self.default_usable(lhs) && self.default_usable(rhs),
+            Expr::Cast { expr, .. } => self.default_usable(expr),
+            Expr::Ternary {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.default_usable(cond)
+                    && self.default_usable(then)
+                    && self.default_usable(otherwise)
+            }
+            Expr::Call { callee, args } => {
+                let known = matches!(&**callee, Expr::Ident(name) if name == "sizeof" || name == "offset");
+                known && args.iter().all(|a| self.default_usable(a))
+            }
+            _ => false,
+        }
     }
 
     /// Record what each `typedef` name stands for.
@@ -3183,6 +3251,35 @@ impl Codegen {
                 }
             }
             Expr::Call { callee, args } => {
+                // `FileFind("~/x",,FUF_JUST_DIRS)` leaves an argument out on
+                // purpose, and the declaration says what it is. Filling only these
+                // holes keeps the call's arity - and so the ABI - exactly as the
+                // source wrote it; a trailing argument left out is a different
+                // question, measured in the README and not done here.
+                let mut filled: Vec<Expr> = args.clone();
+                if let Expr::Ident(name) = &**callee {
+                    if let Some(params) = self.signatures.get(name).cloned() {
+                        for (index, arg) in args.iter().enumerate() {
+                            if !matches!(arg, Expr::Missing) {
+                                continue;
+                            }
+                            let own = params.get(index).and_then(|p| p.default.clone());
+                            let from_prelude = self
+                                .prelude_signatures
+                                .get(name)
+                                .and_then(|p| p.get(index))
+                                .and_then(|p| p.default.clone());
+                            let chosen = match own {
+                                Some(value) if self.default_usable(&value) => Some(value),
+                                _ => from_prelude.filter(|value| self.default_usable(value)),
+                            };
+                            if let Some(value) = chosen {
+                                filled[index] = value;
+                            }
+                        }
+                    }
+                }
+                let args = &filled;
                 // `ToI64(x)`, `ToF64(x)` and the rest are HolyC's casts written as
                 // calls. They are the compiler's own, not functions the program
                 // declares, so they are folded here instead of being emitted as a call
