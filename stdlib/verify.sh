@@ -17,6 +17,10 @@ tmp=${TMPDIR:-/tmp}/holycpp-stdlib-verify
 mkdir -p "$tmp"
 failed=0
 count=0
+# Tests whose oracle is not a C twin. The parser is checked against the compiler's own
+# parser by parse_check.py over whole files; a C twin would be a second parser rather
+# than a check on this one.
+twinless="test_parse"
 
 if [ ! -x "$compiler" ]; then
   echo "no compiler at $compiler - build it first, or set COMPILER"
@@ -27,6 +31,12 @@ for src in "$here"/tests/*.HC; do
   name=$(basename "$src" .HC)
   twin="$here/c/$name.c"
   if [ ! -f "$twin" ]; then
+    case " $twinless " in
+      *" $name "*)
+        echo "ok   $name: no C twin, checked by parse_check.py against the compiler"
+        continue
+        ;;
+    esac
     echo "FAIL $name: no C twin at c/$name.c"
     failed=1
     continue

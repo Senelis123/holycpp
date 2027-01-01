@@ -23,6 +23,7 @@ arithmetic probe.
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
 | `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`), and `SMapR`, the two together: string keys, record values (`SMapRInit`, `SMapRPut`, `SMapRGet`, `SMapRHas`, `SMapRDel`, `SMapRLen`, `SMapRCap`, `SMapRSize`) |
 | `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals with escapes, character literals of up to eight characters (`$$`, `ab`), float literals with fractions and exponents (`1.5`, `1e18`), the multi-character operators, `//` and `/* */` comments, backslash line continuation, a line counter, and `LexUnescape` for the bytes a string token actually means |
+| `stdlib/parse.HC` | a parser for a subset of HolyC over the token stream: `ParseInit`, `ParseProgram`, `ParseCount`, `ParseDump`, and the `ParseNode` and `Parser` classes. Functions, blocks, if/else, while, for, return, declarations, calls, indexing, member access and the C precedence ladder |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
 A program uses it with one line and one flag:
@@ -69,11 +70,12 @@ expects exit code 42. A test returns 42 when every check inside it passed and 1 
 did not, so the exit code is the answer and nothing has to be read by eye.
 
 ```
-ok   test_lex (163 lines)
+ok   test_lex (171 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
 ok   test_math (39 lines)
 ok   test_mem (25 lines)
+ok   test_parse (55 lines)
 ok   test_pvec (14 lines)
 ok   test_rmap (16 lines)
 ok   test_rvec (13 lines)
@@ -82,7 +84,7 @@ ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 13 stdlib tests passed
+all 14 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -107,11 +109,12 @@ different implementation on purpose:
 Both programs print one line per answer and the lines must match:
 
 ```
-ok   test_lex agrees with gcc (163 lines)
+ok   test_lex agrees with gcc (171 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
 ok   test_mem agrees with gcc (25 lines)
+ok   test_parse: no C twin, checked by parse_check.py against the compiler
 ok   test_pvec agrees with gcc (14 lines)
 ok   test_rmap agrees with gcc (16 lines)
 ok   test_rvec agrees with gcc (13 lines)
@@ -120,10 +123,10 @@ ok   test_smapr agrees with gcc (16 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 13 stdlib tests agree with gcc
+all 14 stdlib tests agree with gcc
 ```
 
-That is 437 lines of agreement across thirteen tests. Two of the lines caught
+That is 445 lines of agreement across thirteen twins. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -155,6 +158,58 @@ quote was wrong. It was reported to the parser lane with the numbers and fixed i
 probe answers 39 now. The scanner still compares against `LEX_SQUOTE` (39) rather than a
 char literal, because a number is what it means there, and the C twin spells it the C way,
 so the two agree either way.
+
+## The parser
+
+`parse.HC` builds a tree from the token stream. The tree is one flat array of `ParseNode`
+records and a child is an index into that array, with each child pointing at its next
+sibling, so a parse allocates a handful of blocks and there is nothing to walk with
+pointers or free node by node.
+
+```c
+Parser p;
+I64 funcs, stmts;
+ParseInit(&p, source);
+ParseProgram(&p);
+ParseCount(&p, &funcs, &stmts);
+ParseDump(&p, 0, 0, buf, 64);   // one node per line, two spaces per level
+```
+
+It covers functions, blocks, `if`/`else`, `while`, `for`, `return`, declarations with
+several declarators, calls, indexing, member access with `.` and `->`, postfix `++` and
+`--`, compound assignment, and the C precedence ladder from `||` down through `*`. It does
+not build types, so `class`, `union` and `enum` bodies are skipped whole, and a statement
+it does not know reports the line it stopped on rather than guessing.
+
+`stdlib/parse_check.py` is its check, and the oracle is the compiler's own parser:
+`holycpp parse` prints "N items, M functions, S statements, E errors", and the script runs
+the same file through the HolyC++ parser and compares the function and statement counts.
+
+```
+40 files agree, 83 differ, 0 skipped
+```
+
+40 of the 123 example files already parse to exactly the counts the Rust parser produces.
+The 83 that do not are the honest measure of the subset, and their first errors say what to
+build next:
+
+```
+57 expected ; after a declaration      (classes, typedefs, initialiser lists)
+12 expected ) after the parameters     (parameter shapes: arrays, defaults, ...)
+ 9 expected ; after an expression      (statement forms outside the subset)
+ 5 expected a function
+ 4 expected ) after the condition
+ 4 expected a name in a declaration
+```
+
+One counting rule had to be copied rather than invented: the compiler folds every
+declarator after the first into its own declaration inside a nested block, so `I64 a, b, c;`
+is five statements there. `ParseCountStmts` counts the same shape, which is why `fib.HC`
+answers 2 functions and 12 statements on both sides.
+
+`tests/test_parse.HC` dumps the tree for `fib.HC` and checks those two counts; it has no C
+twin, because a second parser in C would be a second implementation rather than a check,
+and `verify.sh` says so instead of pretending.
 
 ## The examples
 

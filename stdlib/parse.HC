@@ -1,0 +1,909 @@
+// parse.HC - a parser for a subset of HolyC, over the token stream from lex.HC.
+//
+// The tree is a flat array of nodes and every child is an index into that array, so the
+// whole parse is one block of records with no pointers to walk and nothing to free
+// individually. A node carries what it needs: a kind, an operator byte, the name or
+// number it names, and the index of its first child, with each child pointing at its
+// next sibling.
+//
+// This is not the compiler's parser. It covers the statements and expressions the
+// examples are written in: functions, blocks, if/else, while, for, return, declarations,
+// calls, indexing, member access and the C operator precedence ladder. A file outside
+// that subset reports the line it stopped on instead of a tree, and `parse_check.py`
+// counts what the two parsers agree about.
+#ifndef HC_PARSE_HC
+#define HC_PARSE_HC
+#include "lex.HC"
+#include "vec.HC"
+
+#define ND_PROGRAM 1
+#define ND_FUNC 2
+#define ND_BLOCK 3
+#define ND_IF 4
+#define ND_WHILE 5
+#define ND_FOR 6
+#define ND_RETURN 7
+#define ND_DECL 8
+#define ND_EXPR 9
+#define ND_ASSIGN 10
+#define ND_BINARY 11
+#define ND_UNARY 12
+#define ND_CALL 13
+#define ND_INDEX 14
+#define ND_MEMBER 15
+#define ND_IDENT 16
+#define ND_NUMBER 17
+#define ND_FLOAT 18
+#define ND_STRING 19
+#define ND_CHAR 20
+#define ND_EMPTY 21
+
+class ParseNode
+{
+  I64 kind;
+  I64 op;
+  I64 child;
+  I64 last;
+  I64 next;
+  I64 a;
+  I64 b;
+};
+
+class Parser
+{
+  Lexer lx;
+  Token tok;
+  I64 errors;
+  I64 error_line;
+  RVec nodes;
+  U8 *src;
+};
+
+U8 *NodeKindName(I64 kind)
+{
+  if (kind == ND_PROGRAM)
+    return "program";
+  if (kind == ND_FUNC)
+    return "func";
+  if (kind == ND_BLOCK)
+    return "block";
+  if (kind == ND_IF)
+    return "if";
+  if (kind == ND_WHILE)
+    return "while";
+  if (kind == ND_FOR)
+    return "for";
+  if (kind == ND_RETURN)
+    return "return";
+  if (kind == ND_DECL)
+    return "decl";
+  if (kind == ND_EXPR)
+    return "expr";
+  if (kind == ND_ASSIGN)
+    return "assign";
+  if (kind == ND_BINARY)
+    return "binary";
+  if (kind == ND_UNARY)
+    return "unary";
+  if (kind == ND_CALL)
+    return "call";
+  if (kind == ND_INDEX)
+    return "index";
+  if (kind == ND_MEMBER)
+    return "member";
+  if (kind == ND_IDENT)
+    return "ident";
+  if (kind == ND_NUMBER)
+    return "number";
+  if (kind == ND_FLOAT)
+    return "float";
+  if (kind == ND_STRING)
+    return "string";
+  if (kind == ND_CHAR)
+    return "char";
+  if (kind == ND_EMPTY)
+    return "empty";
+  return "?";
+}
+
+// A type name: the built-in spellings plus any identifier followed by another, which is
+// how `CDoc *doc` and `U8 *src` start. The parser does not resolve types; it only needs
+// to know where one ends.
+I64 ParseIsTypeWord(U8 *text)
+{
+  if (StrCmp(text, "I64") == 0 || StrCmp(text, "U8") == 0 || StrCmp(text, "U0") == 0)
+    return 1;
+  if (StrCmp(text, "I32") == 0 || StrCmp(text, "U32") == 0 || StrCmp(text, "I16") == 0)
+    return 1;
+  if (StrCmp(text, "U16") == 0 || StrCmp(text, "I8") == 0 || StrCmp(text, "F64") == 0)
+    return 1;
+  if (StrCmp(text, "F32") == 0 || StrCmp(text, "Bool") == 0 || StrCmp(text, "U64") == 0)
+    return 1;
+  return 0;
+}
+
+U0 ParseInit(Parser *p, U8 *src)
+{
+  LexInit(&p->lx, src);
+  p->src = src;
+  p->errors = 0;
+  p->error_line = 0;
+  RVecInit(&p->nodes, 64, sizeof(ParseNode));
+  LexNext(&p->lx, &p->tok);
+}
+
+U8 *ParseText(Parser *p, Token *t, U8 *buf, I64 cap)
+{
+  return LexLexeme(buf, cap, p->src, t);
+}
+
+U0 ParseNext(Parser *p)
+{
+  LexNext(&p->lx, &p->tok);
+}
+
+I64 ParseNew(Parser *p, I64 kind, I64 op, I64 a, I64 b)
+{
+  ParseNode n;
+  n.kind = kind;
+  n.op = op;
+  n.child = -1;
+  n.last = -1;
+  n.next = -1;
+  n.a = a;
+  n.b = b;
+  RVecPush(&p->nodes, (U8 *)&n);
+  return RVecLen(&p->nodes) - 1;
+}
+
+U0 ParseAddChild(Parser *p, I64 parent, I64 child)
+{
+  ParseNode *pn;
+  ParseNode *cn;
+  if (parent < 0 || child < 0)
+    return;
+  pn = (ParseNode *)RVecGet(&p->nodes, parent);
+  cn = (ParseNode *)RVecGet(&p->nodes, child);
+  cn->next = -1;
+  if (pn->child < 0) {
+    pn->child = child;
+  } else {
+    ((ParseNode *)RVecGet(&p->nodes, pn->last))->next = child;
+  }
+  pn->last = child;
+}
+
+U0 ParseError(Parser *p, U8 *what)
+{
+  if (p->errors == 0) {
+    p->error_line = p->tok.line;
+    "parse error at line %d: %s\n", p->tok.line, what;
+  }
+  p->errors = p->errors + 1;
+}
+
+I64 ParseAtKind(Parser *p, I64 kind)
+{
+  if (p->tok.kind == kind)
+    return 1;
+  return 0;
+}
+
+// A one-character operator. `+` is not `++` and `<` is not `<=`, so the length is part
+// of the test: a level of the precedence ladder that accepted the first character of a
+// longer operator would read `i++` as `i + (+...)`.
+I64 ParseAtOp(Parser *p, I64 ch)
+{
+  if (p->tok.kind != TK_PUNCT || p->tok.len != 1)
+    return 0;
+  if (p->src[p->tok.start] != ch)
+    return 0;
+  return 1;
+}
+
+I64 ParseAtOp2(Parser *p, I64 a, I64 b)
+{
+  if (p->tok.kind != TK_PUNCT || p->tok.len != 2)
+    return 0;
+  if (p->src[p->tok.start] != a || p->src[p->tok.start + 1] != b)
+    return 0;
+  return 1;
+}
+
+I64 ParseEatOp(Parser *p, I64 ch)
+{
+  if (!ParseAtOp(p, ch))
+    return 0;
+  ParseNext(p);
+  return 1;
+}
+
+I64 ParseExpectOp(Parser *p, I64 ch, U8 *what)
+{
+  if (ParseEatOp(p, ch))
+    return 1;
+  ParseError(p, what);
+  return 0;
+}
+
+// ---- expressions -----------------------------------------------------------------
+
+I64 ParseExpr(Parser *p);
+
+I64 ParsePrimary(Parser *p)
+{
+  I64 index;
+  U8 text[64];
+  if (p->tok.kind == TK_NUMBER) {
+    index = ParseNew(p, ND_NUMBER, 0, p->tok.start, p->tok.len);
+    ((ParseNode *)RVecGet(&p->nodes, index))->a = p->tok.value;
+    ParseNext(p);
+    return index;
+  }
+  if (p->tok.kind == TK_FLOAT) {
+    index = ParseNew(p, ND_FLOAT, 0, p->tok.start, p->tok.len);
+    ParseNext(p);
+    return index;
+  }
+  if (p->tok.kind == TK_STRING) {
+    index = ParseNew(p, ND_STRING, 0, p->tok.start, p->tok.len);
+    ParseNext(p);
+    return index;
+  }
+  if (p->tok.kind == TK_CHAR) {
+    index = ParseNew(p, ND_CHAR, 0, p->tok.start, p->tok.len);
+    ((ParseNode *)RVecGet(&p->nodes, index))->a = p->tok.value;
+    ParseNext(p);
+    return index;
+  }
+  if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD) {
+    index = ParseNew(p, ND_IDENT, 0, p->tok.start, p->tok.len);
+    ParseNext(p);
+    return index;
+  }
+  if (ParseEatOp(p, '(')) {
+    index = ParseExpr(p);
+    ParseExpectOp(p, ')', "expected )");
+    return index;
+  }
+  ParseError(p, "expected an expression");
+  ParseNext(p);
+  return ParseNew(p, ND_EMPTY, 0, 0, 0);
+}
+
+I64 ParseArgs(Parser *p, I64 call)
+{
+  if (ParseAtOp(p, ')')) {
+    ParseNext(p);
+    return call;
+  }
+  while (1) {
+    ParseAddChild(p, call, ParseExpr(p));
+    if (!ParseEatOp(p, ','))
+      break;
+  }
+  ParseExpectOp(p, ')', "expected ) after arguments");
+  return call;
+}
+
+I64 ParsePostfix(Parser *p)
+{
+  I64 index;
+  I64 node;
+  I64 op;
+  index = ParsePrimary(p);
+  while (1) {
+    if (ParseAtOp(p, '(')) {
+      ParseNext(p);
+      node = ParseNew(p, ND_CALL, 0, 0, 0);
+      ParseAddChild(p, node, index);
+      ParseArgs(p, node);
+      index = node;
+      continue;
+    }
+    if (ParseAtOp(p, '[')) {
+      ParseNext(p);
+      node = ParseNew(p, ND_INDEX, 0, 0, 0);
+      ParseAddChild(p, node, index);
+      ParseAddChild(p, node, ParseExpr(p));
+      ParseExpectOp(p, ']', "expected ]");
+      index = node;
+      continue;
+    }
+    if (ParseAtOp2(p, '+', '+') || ParseAtOp2(p, '-', '-')) {
+      node = ParseNew(p, ND_UNARY, p->src[p->tok.start], 0, 0);
+      ParseAddChild(p, node, index);
+      ParseNext(p);
+      index = node;
+      continue;
+    }
+    if (ParseAtOp2(p, '-', '>') || ParseAtOp(p, '.')) {
+      op = p->src[p->tok.start];
+      ParseNext(p);
+      node = ParseNew(p, ND_MEMBER, op, 0, 0);
+      ParseAddChild(p, node, index);
+      if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD) {
+        ParseAddChild(p, node, ParseNew(p, ND_IDENT, 0, p->tok.start, p->tok.len));
+        ParseNext(p);
+      } else {
+        ParseError(p, "expected a field name");
+      }
+      index = node;
+      continue;
+    }
+    break;
+  }
+  return index;
+}
+
+I64 ParseUnary(Parser *p)
+{
+  I64 index;
+  if (ParseAtOp(p, '-') || ParseAtOp(p, '!') || ParseAtOp(p, '*') || ParseAtOp(p, '&') || ParseAtOp(p, '~')) {
+    index = ParseNew(p, ND_UNARY, p->src[p->tok.start], 0, 0);
+    ParseNext(p);
+    ParseAddChild(p, index, ParseUnary(p));
+    return index;
+  }
+  return ParsePostfix(p);
+}
+
+I64 ParseMul(Parser *p)
+{
+  I64 index;
+  I64 right;
+  I64 op;
+  I64 node;
+  index = ParseUnary(p);
+  while (ParseAtOp(p, '*') || ParseAtOp(p, '/') || ParseAtOp(p, '%')) {
+    op = p->src[p->tok.start];
+    ParseNext(p);
+    right = ParseUnary(p);
+    node = ParseNew(p, ND_BINARY, op, 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, right);
+    index = node;
+  }
+  return index;
+}
+
+I64 ParseAdd(Parser *p)
+{
+  I64 index;
+  I64 right;
+  I64 op;
+  I64 node;
+  index = ParseMul(p);
+  while (ParseAtOp(p, '+') || ParseAtOp(p, '-')) {
+    op = p->src[p->tok.start];
+    ParseNext(p);
+    right = ParseMul(p);
+    node = ParseNew(p, ND_BINARY, op, 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, right);
+    index = node;
+  }
+  return index;
+}
+
+I64 ParseRel(Parser *p)
+{
+  I64 index;
+  I64 right;
+  I64 op;
+  I64 node;
+  index = ParseAdd(p);
+  while (ParseAtOp(p, '<') || ParseAtOp(p, '>')) {
+    op = p->src[p->tok.start];
+    ParseNext(p);
+    right = ParseAdd(p);
+    node = ParseNew(p, ND_BINARY, op, 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, right);
+    index = node;
+  }
+  return index;
+}
+
+I64 ParseEq(Parser *p)
+{
+  I64 index;
+  I64 right;
+  I64 op;
+  I64 node;
+  index = ParseRel(p);
+  while (ParseAtOp2(p, '=', '=') || ParseAtOp2(p, '!', '=')) {
+    op = p->src[p->tok.start];
+    ParseNext(p);
+    right = ParseRel(p);
+    node = ParseNew(p, ND_BINARY, op, 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, right);
+    index = node;
+  }
+  return index;
+}
+
+I64 ParseAnd(Parser *p)
+{
+  I64 index;
+  I64 right;
+  I64 op;
+  I64 node;
+  index = ParseEq(p);
+  while (ParseAtOp2(p, '&', '&')) {
+    ParseNext(p);
+    right = ParseEq(p);
+    node = ParseNew(p, ND_BINARY, '&', 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, right);
+    index = node;
+  }
+  return index;
+}
+
+I64 ParseOr(Parser *p)
+{
+  I64 index;
+  I64 right;
+  I64 op;
+  I64 node;
+  index = ParseAnd(p);
+  while (ParseAtOp2(p, '|', '|')) {
+    ParseNext(p);
+    right = ParseAnd(p);
+    node = ParseNew(p, ND_BINARY, '|', 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, right);
+    index = node;
+  }
+  return index;
+}
+
+I64 ParseAssign(Parser *p)
+{
+  I64 index;
+  I64 right;
+  I64 op;
+  I64 node;
+  index = ParseOr(p);
+  if (ParseAtOp(p, '=')) {
+    ParseNext(p);
+    right = ParseAssign(p);
+    node = ParseNew(p, ND_ASSIGN, '=', 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, right);
+    return node;
+  }
+  // `+=`, `-=` and the rest are assignments too, and the right side is an expression.
+  if (p->tok.kind == TK_PUNCT && p->tok.len == 2 && p->src[p->tok.start + 1] == '=') {
+    op = p->src[p->tok.start];
+    ParseNext(p);
+    right = ParseAssign(p);
+    node = ParseNew(p, ND_ASSIGN, op, 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, right);
+    index = node;
+  }
+  return index;
+}
+
+I64 ParseExpr(Parser *p)
+{
+  return ParseAssign(p);
+}
+
+// ---- statements ------------------------------------------------------------------
+
+I64 ParseStmt(Parser *p);
+
+I64 ParseBlock(Parser *p)
+{
+  I64 block;
+  block = ParseNew(p, ND_BLOCK, 0, 0, 0);
+  if (!ParseExpectOp(p, '{', "expected {"))
+    return block;
+  while (!ParseAtKind(p, TK_EOF) && !ParseAtOp(p, '}')) {
+    if (ParseEatOp(p, ';'))
+      continue;
+    ParseAddChild(p, block, ParseStmt(p));
+    if (p->errors)
+      break;
+  }
+  ParseExpectOp(p, '}', "expected }");
+  return block;
+}
+
+// `type [*] name [= expr] {, [*] name [= expr]}` as one declaration statement. A
+// parameter list asks for the same shape without the trailing semicolon.
+I64 ParseDeclIn(Parser *p, I64 need_semi)
+{
+  I64 decl;
+  I64 type_start;
+  I64 type_len;
+  if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD) {
+    ParseError(p, "expected a type");
+    return ParseNew(p, ND_EMPTY, 0, 0, 0);
+  }
+  type_start = p->tok.start;
+  type_len = p->tok.len;
+  ParseNext(p);
+  decl = ParseNew(p, ND_DECL, 0, type_start, type_len);
+  while (1) {
+    while (ParseAtOp(p, '*'))
+      ParseNext(p);
+    if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD) {
+      ParseError(p, "expected a name in a declaration");
+      break;
+    }
+    ParseAddChild(p, decl, ParseNew(p, ND_IDENT, 0, p->tok.start, p->tok.len));
+    ParseNext(p);
+    if (ParseEatOp(p, '[')) {
+      while (!ParseAtOp(p, ']') && !ParseAtKind(p, TK_EOF))
+        ParseNext(p);
+      ParseEatOp(p, ']');
+    }
+    if (ParseEatOp(p, '='))
+      ParseAddChild(p, decl, ParseExpr(p));
+    if (!ParseEatOp(p, ','))
+      break;
+  }
+  if (need_semi)
+    ParseExpectOp(p, ';', "expected ; after a declaration");
+  return decl;
+}
+
+// A declaration starts with a type word followed by a name, a star or a name and a `=`.
+// The parser reads one token at a time, so this looks ahead by saving the lexer and
+// putting it back.
+I64 ParseLooksLikeDecl(Parser *p)
+{
+  Lexer save_lx;
+  Token save_tok;
+  I64 is_decl;
+  if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD)
+    return 0;
+  save_lx = p->lx;
+  save_tok = p->tok;
+  ParseNext(p);
+  is_decl = 0;
+  if (ParseAtOp(p, '*')) {
+    is_decl = 1;
+  } else if (p->tok.kind == TK_IDENT) {
+    is_decl = 1;
+    // `I64 Fib(...)` is a function, not a declaration of a variable named Fib.
+    ParseNext(p);
+    if (ParseAtOp(p, '('))
+      is_decl = 0;
+  }
+  p->lx = save_lx;
+  p->tok = save_tok;
+  return is_decl;
+}
+
+// `class`, `union` and `enum` bodies are skipped whole: the parser does not build types,
+// it only needs to get past them, and the compiler counts a class at the top of a file as
+// an item rather than a statement.
+U0 ParseSkipBody(Parser *p)
+{
+  I64 depth;
+  if (!ParseEatOp(p, '{'))
+    return;
+  depth = 1;
+  while (!ParseAtKind(p, TK_EOF) && depth > 0) {
+    if (ParseAtOp(p, '{'))
+      depth = depth + 1;
+    else if (ParseAtOp(p, '}'))
+      depth = depth - 1;
+    ParseNext(p);
+  }
+}
+
+I64 ParseStmtCanStartExpr(Parser *p)
+{
+  if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD)
+    return 1;
+  if (p->tok.kind == TK_STRING || p->tok.kind == TK_NUMBER || p->tok.kind == TK_FLOAT || p->tok.kind == TK_CHAR)
+    return 1;
+  if (ParseAtOp(p, '(') || ParseAtOp(p, '-') || ParseAtOp(p, '!') || ParseAtOp(p, '*') || ParseAtOp(p, '&') || ParseAtOp(p, '~'))
+    return 1;
+  return 0;
+}
+
+I64 ParseStmt(Parser *p)
+{
+  I64 stmt;
+  if (ParseAtOp(p, '{'))
+    return ParseBlock(p);
+  if (p->tok.kind == TK_KEYWORD) {
+    U8 word[32];
+    ParseText(p, &p->tok, word, 32);
+    if (StrCmp(word, "if") == 0) {
+      stmt = ParseNew(p, ND_IF, 0, 0, 0);
+      ParseNext(p);
+      ParseExpectOp(p, '(', "expected ( after if");
+      ParseAddChild(p, stmt, ParseExpr(p));
+      ParseExpectOp(p, ')', "expected ) after the condition");
+      ParseAddChild(p, stmt, ParseStmt(p));
+      if (p->tok.kind == TK_KEYWORD) {
+        ParseText(p, &p->tok, word, 32);
+        if (StrCmp(word, "else") == 0) {
+          ParseNext(p);
+          ParseAddChild(p, stmt, ParseStmt(p));
+        }
+      }
+      return stmt;
+    }
+    if (StrCmp(word, "while") == 0) {
+      stmt = ParseNew(p, ND_WHILE, 0, 0, 0);
+      ParseNext(p);
+      ParseExpectOp(p, '(', "expected ( after while");
+      ParseAddChild(p, stmt, ParseExpr(p));
+      ParseExpectOp(p, ')', "expected ) after the condition");
+      ParseAddChild(p, stmt, ParseStmt(p));
+      return stmt;
+    }
+    if (StrCmp(word, "for") == 0) {
+      stmt = ParseNew(p, ND_FOR, 0, 0, 0);
+      ParseNext(p);
+      ParseExpectOp(p, '(', "expected ( after for");
+      if (ParseAtOp(p, ';')) {
+        ParseAddChild(p, stmt, ParseNew(p, ND_EMPTY, 0, 0, 0));
+        ParseNext(p);
+      } else {
+        ParseAddChild(p, stmt, ParseExpr(p));
+        while (ParseEatOp(p, ','))
+          ParseAddChild(p, stmt, ParseExpr(p));
+        ParseExpectOp(p, ';', "expected ; in a for");
+      }
+      if (ParseAtOp(p, ';')) {
+        ParseAddChild(p, stmt, ParseNew(p, ND_EMPTY, 0, 0, 0));
+        ParseNext(p);
+      } else {
+        ParseAddChild(p, stmt, ParseExpr(p));
+        ParseExpectOp(p, ';', "expected ; in a for");
+      }
+      if (ParseAtOp(p, ')')) {
+        ParseAddChild(p, stmt, ParseNew(p, ND_EMPTY, 0, 0, 0));
+      } else {
+        ParseAddChild(p, stmt, ParseExpr(p));
+      }
+      ParseExpectOp(p, ')', "expected ) after the for header");
+      ParseAddChild(p, stmt, ParseStmt(p));
+      return stmt;
+    }
+    if (StrCmp(word, "return") == 0) {
+      stmt = ParseNew(p, ND_RETURN, 0, 0, 0);
+      ParseNext(p);
+      if (!ParseAtOp(p, ';'))
+        ParseAddChild(p, stmt, ParseExpr(p));
+      ParseExpectOp(p, ';', "expected ; after return");
+      return stmt;
+    }
+    if (ParseIsTypeWord(word)) {
+      stmt = ParseDeclIn(p, 1);
+      return stmt;
+    }
+  }
+  if (p->tok.kind == TK_KEYWORD) {
+    U8 word[32];
+    ParseText(p, &p->tok, word, 32);
+    if (StrCmp(word, "class") == 0 || StrCmp(word, "union") == 0 || StrCmp(word, "enum") == 0) {
+      stmt = ParseNew(p, ND_DECL, 0, p->tok.start, p->tok.len);
+      ParseNext(p);
+      while (!ParseAtOp(p, '{') && !ParseAtOp(p, ';') && !ParseAtKind(p, TK_EOF))
+        ParseNext(p);
+      ParseSkipBody(p);
+      ParseEatOp(p, ';');
+      return stmt;
+    }
+  }
+  if (ParseLooksLikeDecl(p)) {
+    stmt = ParseDeclIn(p, 1);
+    return stmt;
+  }
+  if (ParseStmtCanStartExpr(p)) {
+    // `Foo(bar);` is an expression statement; `Foo bar;` was a declaration and was
+    // answered above by the lookahead.
+    stmt = ParseNew(p, ND_EXPR, 0, 0, 0);
+    ParseAddChild(p, stmt, ParseExpr(p));
+    while (ParseEatOp(p, ','))
+      ParseAddChild(p, stmt, ParseExpr(p));
+    ParseExpectOp(p, ';', "expected ; after an expression");
+    return stmt;
+  }
+  if (ParseEatOp(p, ';'))
+    return ParseNew(p, ND_EMPTY, 0, 0, 0);
+  ParseError(p, "expected a statement");
+  ParseNext(p);
+  return ParseNew(p, ND_EMPTY, 0, 0, 0);
+}
+
+// ---- top level -------------------------------------------------------------------
+
+// `type name(params) { ... }`, the only item this parser builds. A global declaration is
+// read as a declaration statement, which is what the compiler's counter does with it too.
+I64 ParseFunction(Parser *p)
+{
+  I64 func;
+  I64 type_start;
+  I64 type_len;
+  U8 word[64];
+  type_start = p->tok.start;
+  type_len = p->tok.len;
+  ParseNext(p);
+  if (ParseAtOp(p, '*'))
+    ParseNext(p);
+  func = ParseNew(p, ND_FUNC, 0, type_start, type_len);
+  if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD) {
+    ParseError(p, "expected a function name");
+    return func;
+  }
+  ParseAddChild(p, func, ParseNew(p, ND_IDENT, 0, p->tok.start, p->tok.len));
+  ParseNext(p);
+  if (ParseExpectOp(p, '(', "expected ( after the function name")) {
+    while (!ParseAtOp(p, ')') && !ParseAtKind(p, TK_EOF)) {
+      ParseAddChild(p, func, ParseDeclIn(p, 0));
+      if (!ParseEatOp(p, ','))
+        break;
+    }
+    ParseExpectOp(p, ')', "expected ) after the parameters");
+  }
+  if (ParseAtOp(p, '{'))
+    ParseAddChild(p, func, ParseBlock(p));
+  else
+    ParseExpectOp(p, ';', "expected a body");
+  return func;
+}
+
+I64 ParseProgram(Parser *p)
+{
+  I64 program;
+  program = ParseNew(p, ND_PROGRAM, 0, 0, 0);
+  while (!ParseAtKind(p, TK_EOF) && p->errors == 0) {
+    if (ParseEatOp(p, ';'))
+      continue;
+    if (p->tok.kind == TK_KEYWORD) {
+      U8 word[32];
+      ParseText(p, &p->tok, word, 32);
+      if (StrCmp(word, "class") == 0 || StrCmp(word, "union") == 0 || StrCmp(word, "enum") == 0) {
+        ParseNext(p);
+        while (!ParseAtOp(p, '{') && !ParseAtOp(p, ';') && !ParseAtKind(p, TK_EOF))
+          ParseNext(p);
+        ParseSkipBody(p);
+        ParseEatOp(p, ';');
+        continue;
+      }
+    }
+    if (ParseLooksLikeDecl(p))
+      ParseAddChild(p, program, ParseDeclIn(p, 1));
+    else if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD)
+      ParseAddChild(p, program, ParseFunction(p));
+    else {
+      ParseError(p, "expected a function");
+      break;
+    }
+  }
+  return program;
+}
+
+I64 ParseCountChildren(Parser *p, I64 index)
+{
+  ParseNode *n;
+  I64 count;
+  I64 child;
+  n = (ParseNode *)RVecGet(&p->nodes, index);
+  count = 0;
+  child = n->child;
+  while (child >= 0) {
+    count = count + 1;
+    child = ((ParseNode *)RVecGet(&p->nodes, child))->next;
+  }
+  return count;
+}
+
+// Statements, counted the way the compiler's own counter counts them: a block is one
+// statement plus the statements inside it, an if is one plus its arms, and so on.
+I64 ParseCountStmts(Parser *p, I64 index)
+{
+  ParseNode *n;
+  I64 count;
+  I64 child;
+  n = (ParseNode *)RVecGet(&p->nodes, index);
+  if (n->kind == ND_BLOCK || n->kind == ND_IF || n->kind == ND_WHILE || n->kind == ND_FOR) {
+    count = 1;
+    child = n->child;
+    while (child >= 0) {
+      count = count + ParseCountStmts(p, child);
+      child = ((ParseNode *)RVecGet(&p->nodes, child))->next;
+    }
+    return count;
+  }
+  if (n->kind == ND_DECL) {
+    // The compiler folds every declarator after the first into a declaration of its own
+    // inside a nested block, so `I64 a, b, c;` is five statements there: three
+    // declarations and two blocks. This counts the same shape.
+    if (ParseCountChildren(p, index) < 1)
+      return 1;
+    return 1 + 2 * (ParseCountChildren(p, index) - 1);
+  }
+  if (n->kind == ND_RETURN || n->kind == ND_EXPR || n->kind == ND_EMPTY)
+    return 1;
+  return 0;
+}
+
+I64 ParseCountFuncs(Parser *p, I64 index)
+{
+  ParseNode *n;
+  I64 count;
+  I64 child;
+  n = (ParseNode *)RVecGet(&p->nodes, index);
+  count = 0;
+  child = n->child;
+  while (child >= 0) {
+    if (((ParseNode *)RVecGet(&p->nodes, child))->kind == ND_FUNC)
+      count = count + 1;
+    child = ((ParseNode *)RVecGet(&p->nodes, child))->next;
+  }
+  return count;
+}
+
+// The function count and the statement count of a whole file, in the shape
+// `holycpp parse` prints them, so the two can be compared.
+I64 ParseCount(Parser *p, I64 *funcs, I64 *stmts)
+{
+  ParseNode *n;
+  I64 child;
+  I64 inner;
+  *funcs = 0;
+  *stmts = 0;
+  n = (ParseNode *)RVecGet(&p->nodes, 0);
+  child = n->child;
+  while (child >= 0) {
+    if (((ParseNode *)RVecGet(&p->nodes, child))->kind == ND_FUNC) {
+      *funcs = *funcs + 1;
+      inner = ((ParseNode *)RVecGet(&p->nodes, child))->child;
+      while (inner >= 0) {
+        if (((ParseNode *)RVecGet(&p->nodes, inner))->kind == ND_BLOCK)
+          *stmts = *stmts + ParseCountStmts(p, inner);
+        inner = ((ParseNode *)RVecGet(&p->nodes, inner))->next;
+      }
+    }
+    child = ((ParseNode *)RVecGet(&p->nodes, child))->next;
+  }
+  return 1;
+}
+
+// A node and its subtree, printed with two spaces per level, for a test to compare.
+U0 ParseDump(Parser *p, I64 index, I64 depth, U8 *buf, I64 cap)
+{
+  ParseNode *n;
+  I64 child;
+  I64 i;
+  n = (ParseNode *)RVecGet(&p->nodes, index);
+  for (i = 0; i < depth; i++)
+    "%s", "  ";
+  if (n->kind == ND_IDENT || n->kind == ND_STRING) {
+    Token t;
+    t.kind = n->kind;
+    t.line = 0;
+    t.start = n->a;
+    t.len = n->b;
+    t.value = 0;
+    LexLexeme(buf, cap, p->src, &t);
+    "%s %s\n", NodeKindName(n->kind), buf;
+  } else if (n->kind == ND_NUMBER || n->kind == ND_CHAR) {
+    "%s %d\n", NodeKindName(n->kind), n->a;
+  } else if (n->kind == ND_BINARY || n->kind == ND_UNARY || n->kind == ND_ASSIGN) {
+    "%s %d\n", NodeKindName(n->kind), n->op;
+  } else {
+    "%s\n", NodeKindName(n->kind);
+  }
+  child = n->child;
+  while (child >= 0) {
+    ParseDump(p, child, depth + 1, buf, cap);
+    child = ((ParseNode *)RVecGet(&p->nodes, child))->next;
+  }
+}
+
+#endif
