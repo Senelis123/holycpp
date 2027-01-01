@@ -232,6 +232,14 @@ arguments (`Sum(1, Sum(2,3), 4)`) answers 10 because each call site gets its own
 files` from 368 to 386 compiled and the project's backend refusals from 2,911 to 2,676 - more than
 the 370 a zero binding predicted, because a zero `argv` cannot be indexed.
 
+HolyC's runtime-format print is now a print: `"" msg,dft;` puts the empty literal in front to make
+the statement a print and hands the value after it over as the format, which is how the corpus writes
+`U8 *msg="..."; "" msg,x;`. The parser gives `Concat([Str(""), Ident("msg")])`; the format is taken
+from the value when the literals around it are empty, and a non-empty literal joined with a value is
+still refused, because that is a real concatenation and the backend would have to build a string.
+That took `holycpp files` from 380 to 382 compiled and the project's backend refusals from 2,671 to
+2,659.
+
 A `sizeof` in a global initialiser was refused as "a value that is not a constant", even for a
 primitive: `I64 g = sizeof(I64);` stopped the whole file while the same expression worked inside a
 function, because the constant folder knows values and has no layouts or typedefs to measure a type
