@@ -216,7 +216,7 @@ here.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-345 compiled to assembly with no refusal at all. The gap between 507 and 345 is where the
+359 compiled to assembly with no refusal at all. The gap between 507 and 359 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
@@ -260,8 +260,9 @@ written and again where its body is - so every declaration of the name is a cand
 the default comes from the first one whose expression this compilation can paste. On the
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
-compiled count stays 345, the project's refusals stay 2,950, all 187 tests and all 108
-examples pass, 345 files still assemble with 0 refused, and the probe sweep stays at 565
+compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
+(the null-pointer fix further down took them to 359 and 2,932), all 187 tests and all 109
+examples pass, 359 files still assemble with 0 refused, and the probe sweep stays at 565
 pass. What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
 cannot see. A name the mirror declares twice with different parameter lists is left alone,
@@ -311,6 +312,15 @@ holding sprites next to plain nulls:
 The compiled count stayed at
 340 then, because those files refuse other constructs too; the project's backend refusals
 fell from 2,966 to 2,963.
+
+A global pointer initialised to `NULL` is data now. `CMathODE *ode=NULL;` is the first line
+of thirteen files in the mirror, and every one of them was refused over it: the slot path
+took a string literal, `&global` or a function's name, and `NULL` fell through to the
+constant folder, which has no value for it. A null pointer is zero, and writing that zero is
+not the silent wrong answer the path exists to avoid. Measured: the compiled count goes from
+345 to 359, the project's backend refusals from 2,950 to 2,932, the assembled files from 345
+to 359 with none refused, and the tests, the examples and the probe sweep are unchanged.
+`examples/globalnull.HC`, gcc-verified at 42.
 
 Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
 as a value was taken as its own address, so `*pg` returned the pointer instead of what it
@@ -597,7 +607,7 @@ accepts that and hands over the address of a temporary, which is not the bit ind
 meant, so this compiler refuses it and says "the address of a constant is not an address"
 rather than reproducing the slip.
 
-Every one of those 345 files also assembles: `examples/assemble.sh` writes each file's
+Every one of those 359 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 The script reads the compiler's summary from a file rather than through a pipe: `head -1`
 closed the pipe while the compiler was still writing, and the run ended in a broken-pipe
