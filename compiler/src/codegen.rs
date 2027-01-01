@@ -4195,9 +4195,61 @@ impl Codegen {
                     // integer registers are doing.
                     let arg_ty: Vec<Option<Type>> =
                         args.iter().map(|a| self.expr_type(a)).collect();
-                    let sse_scalar: Vec<bool> = arg_ty
-                        .iter()
-                        .map(|t| t.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false))
+                    // The C ABI converts an argument to the parameter's type at the
+                    // call, and a function pointer carries the list that says what
+                    // those types are: `F64 (*dp)(F64,F64)=dadd; dp(7,1.25)` handed the
+                    // 7 over in an integer register and printed 1.250000 where C prints
+                    // 8.250000. The list comes from the pointer's declarator, the same
+                    // `FnSigs` entry the `...` pointer path reads.
+                    let pty: Vec<Option<Type>> = match self
+                        .expr_type(callee)
+                        .and_then(|t| self.fn_sigs.get(&t).cloned())
+                    {
+                        Some(sig) => (0..args.len()).map(|i| sig.params.get(i).cloned()).collect(),
+                        None => vec![None; args.len()],
+                    };
+                    let conv: Vec<ArgConv> = (0..args.len())
+                        .map(|i| {
+                            if mem[i].is_some() || words[i] != 1 {
+                                return ArgConv::None;
+                            }
+                            let p = match &pty[i] {
+                                Some(p) => p,
+                                None => return ArgConv::None,
+                            };
+                            let af = arg_ty[i]
+                                .as_ref()
+                                .map(|t| self.is_sse_scalar(t))
+                                .unwrap_or(false);
+                            if Self::ty_is_float(p) {
+                                if af {
+                                    if Self::is_f32(p) {
+                                        ArgConv::Narrow
+                                    } else {
+                                        ArgConv::None
+                                    }
+                                } else {
+                                    ArgConv::IntToFloat(
+                                        Self::is_f32(p),
+                                        arg_ty[i].as_ref().map(Self::is_u64).unwrap_or(false),
+                                    )
+                                }
+                            } else if Self::is_int_scalar(p) && af {
+                                ArgConv::FloatToInt
+                            } else {
+                                ArgConv::None
+                            }
+                        })
+                        .collect();
+                    let sse_scalar: Vec<bool> = (0..args.len())
+                        .map(|i| match conv[i] {
+                            ArgConv::IntToFloat(..) => true,
+                            ArgConv::FloatToInt => false,
+                            _ => arg_ty[i]
+                                .as_ref()
+                                .map(|t| self.is_sse_scalar(t))
+                                .unwrap_or(false),
+                        })
                         .collect();
                     let class_words: Vec<Option<Vec<bool>>> = arg_ty
                         .iter()
@@ -4279,6 +4331,27 @@ impl Codegen {
                             }
                             self.out.push_str("  push qword ptr [rax+8]\n");
                             self.out.push_str("  push qword ptr [rax]\n");
+                        } else if conv[i] != ArgConv::None {
+                            self.expr(arg);
+                            match conv[i] {
+                                ArgConv::Narrow => self.out.push_str(
+                                    "  movq xmm15, rax\n  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n  push rax\n",
+                                ),
+                                ArgConv::IntToFloat(narrow, unsigned64) => {
+                                    self.int_to_double_in("xmm15", unsigned64);
+                                    if narrow {
+                                        self.out
+                                            .push_str("  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n");
+                                    } else {
+                                        self.out.push_str("  movq rax, xmm15\n");
+                                    }
+                                    self.out.push_str("  push rax\n");
+                                }
+                                ArgConv::FloatToInt => self.out.push_str(
+                                    "  movq xmm15, rax\n  cvttsd2si rax, xmm15\n  push rax\n",
+                                ),
+                                ArgConv::None => {}
+                            }
                         } else if sse_narrow[i] {
                             self.expr(arg);
                             self.out.push_str(
@@ -4312,7 +4385,7 @@ impl Codegen {
                         }
                     }
                     let mut pops: Vec<String> = Vec::new();
-                    let mut nar: Vec<bool> = Vec::new();
+                    let mut pconv: Vec<ArgConv> = Vec::new();
                     let mut ir = if ret_mem.is_some() { 1 } else { 0 };
                     let mut sr = 0usize;
                     for i in 0..args.len() {
@@ -4321,7 +4394,7 @@ impl Codegen {
                         }
                         if sse_scalar[i] {
                             pops.push(format!("xmm{}", sr));
-                            nar.push(sse_narrow[i]);
+                            pconv.push(conv[i]);
                             sr += 1;
                         } else {
                             for w in 0..words[i] {
@@ -4331,11 +4404,11 @@ impl Codegen {
                                     .unwrap_or(false);
                                 if is_sse {
                                     pops.push(format!("xmm{}", sr));
-                                    nar.push(false);
+                                    pconv.push(ArgConv::None);
                                     sr += 1;
                                 } else {
                                     pops.push(INDIRECT_REGS[ir].to_string());
-                                    nar.push(false);
+                                    pconv.push(if w == 0 { conv[i] } else { ArgConv::None });
                                     ir += 1;
                                 }
                             }
@@ -4343,18 +4416,42 @@ impl Codegen {
                     }
                     for (k, dest) in pops.iter().enumerate().rev() {
                         if dest.starts_with("xmm") {
-                            if nar[k] {
-                                // C wants a four-byte float in the register for an `F32`.
-                                let _ = writeln!(
-                                    self.out,
-                                    "  pop rax\n  movq {}, rax\n  cvtsd2ss {}, {}",
-                                    dest, dest, dest
-                                );
-                            } else {
-                                let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                            match pconv[k] {
+                                ArgConv::None => {
+                                    let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                                }
+                                ArgConv::Narrow => {
+                                    // C wants a four-byte float in the register for an `F32`.
+                                    let _ = writeln!(
+                                        self.out,
+                                        "  pop rax\n  movq {}, rax\n  cvtsd2ss {}, {}",
+                                        dest, dest, dest
+                                    );
+                                }
+                                ArgConv::IntToFloat(narrow, unsigned64) => {
+                                    self.out.push_str("  pop rax\n");
+                                    self.int_to_double_in(dest, unsigned64);
+                                    if narrow {
+                                        let _ = writeln!(self.out, "  cvtsd2ss {}, {}", dest, dest);
+                                    }
+                                }
+                                ArgConv::FloatToInt => {
+                                    let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                                }
                             }
                         } else {
-                            let _ = writeln!(self.out, "  pop {}", dest);
+                            match pconv[k] {
+                                ArgConv::FloatToInt => {
+                                    let _ = writeln!(
+                                        self.out,
+                                        "  pop rax\n  movq xmm15, rax\n  cvttsd2si {}, xmm15",
+                                        dest
+                                    );
+                                }
+                                _ => {
+                                    let _ = writeln!(self.out, "  pop {}", dest);
+                                }
+                            }
                         }
                     }
                     if ret_mem.is_some() {
