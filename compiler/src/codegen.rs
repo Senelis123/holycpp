@@ -53,6 +53,9 @@ pub struct ClassLayout {
     /// The item's position in the program, so a use site can be matched to the
     /// definition that was in scope when it was written.
     pub item: usize,
+    /// The file the definition came from. A tree defines the same class name in
+    /// several files - `MyMass` is seven - and each file means its own.
+    pub file: String,
 }
 
 pub struct Codegen {
@@ -85,6 +88,10 @@ pub struct Codegen {
     /// declarator's type: a call through a pointer has nowhere else to find its
     /// parameter types, so a `...` pointer could not build its array.
     fn_sigs: crate::ast::FnSigs,
+    /// The file the function being emitted came from. A class name defined in several
+    /// files resolves to the definition this file wrote, the same rule the semantic
+    /// pass applies.
+    current_file: String,
     /// The function that runs the file's top-level statements before it starts, when
     /// there are any and this program has an entry point. HolyC runs top-level code
     /// when the file is loaded; a standalone program's closest moment is the start of
@@ -173,6 +180,7 @@ impl Codegen {
             stack_extra: 0,
             vararg_fns: std::collections::HashSet::new(),
             fn_sigs: crate::ast::FnSigs::default(),
+            current_file: String::new(),
             call_toplevel_in: None,
             array_slots: 0,
             returns: std::collections::HashMap::new(),
@@ -795,7 +803,28 @@ impl Codegen {
     /// written, which is what a single-namespace compilation does. When the use site
     /// can name its own file, this is where that choice will be made.
     fn fields_of(&self, name: &str) -> Option<&Vec<(String, i64, Type)>> {
-        self.layouts.get(name).and_then(|v| v.last()).map(|l| &l.fields)
+        let variants = self.layouts.get(name)?;
+        // The definition the using file wrote wins, then one from the same
+        // directory, then the last in the program - the same rule the semantic pass
+        // applies, so the two cannot disagree about a field's offset.
+        let dir = |path: &str| match path.rfind('/') {
+            Some(at) => path[..at].to_string(),
+            None => String::new(),
+        };
+        let using = self.current_file.as_str();
+        let chosen = variants
+            .iter()
+            .rev()
+            .find(|v| !using.is_empty() && v.file == using)
+            .or_else(|| {
+                let here = dir(using);
+                variants
+                    .iter()
+                    .rev()
+                    .find(|v| !here.is_empty() && dir(&v.file) == here)
+            })
+            .or_else(|| variants.last());
+        chosen.map(|l| &l.fields)
     }
 
     fn lay_out_classes(&mut self, program: &Program) {
@@ -1505,7 +1534,7 @@ impl Codegen {
             self.layouts
                 .entry(class.name.clone())
                 .or_default()
-                .push(ClassLayout { fields, item: index });
+                .push(ClassLayout { fields, item: index, file: class.file.clone() });
             self.parents
                 .insert(class.name.clone(), class.parent.clone());
         }
@@ -2160,6 +2189,7 @@ impl Codegen {
         self.user_labels.clear();
         self.pending_labels.clear();
         self.current = f.name.clone();
+        self.current_file = f.file.clone();
         self.breaks.clear();
         self.continues.clear();
         self.hidden_ret = None;
