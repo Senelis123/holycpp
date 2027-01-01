@@ -61,6 +61,12 @@ pub struct Codegen {
     /// type to read a field from, which was the backend's largest refusal.
     globals: std::collections::HashMap<String, Type>,
     /// Return types of the file's functions, so a call's result has a type.
+    /// Eight-byte pushes the generated code is holding on the stack while an
+    /// expression is evaluated - an assignment's destination address, and the
+    /// arguments of a variadic call. A `call` needs rsp 16-byte aligned, so the
+    /// padding a call emits has to count these: a call whose result is assigned
+    /// left rsp 8 off and glibc's `malloc` faulted inside an aligned move.
+    stack_extra: usize,
     returns: std::collections::HashMap<String, Type>,
     /// The prelude's version of each function's parameters. A default written in
     /// another file has that file's macros expanded in it, so it is the copy to use
@@ -134,6 +140,7 @@ impl Codegen {
             current: String::new(),
             types: std::collections::HashMap::new(),
             globals: std::collections::HashMap::new(),
+            stack_extra: 0,
             returns: std::collections::HashMap::new(),
             prelude_signatures: std::collections::HashMap::new(),
             signature_conflict: std::collections::HashSet::new(),
@@ -2722,7 +2729,7 @@ impl Codegen {
             }
         }
         let on_stack: Vec<usize> = (0..list.len()).filter(|i| dest[*i].is_none()).collect();
-        let pad = on_stack.len() % 2;
+        let pad = (on_stack.len() + self.stack_extra) % 2;
         if pad == 1 {
             // Keep rsp 16-byte aligned at the call: printf reads a double with a
             // 16-byte-aligned move and faults otherwise.
@@ -3502,6 +3509,7 @@ impl Codegen {
                     return;
                 }
                 self.out.push_str("  push rax\n");
+                self.stack_extra += 1;
                 let rhs_mem = self.expr_type(rhs).and_then(|t| self.memory_class(&t));
                 let lhs_mem = lhs_type.as_ref().and_then(|t| self.memory_class(t));
                 if std::env::var("HOLYC_DEBUG_MEMASSIGN").is_ok() && rhs_mem.is_some() {
@@ -3533,6 +3541,7 @@ impl Codegen {
                         self.out.push_str("  mov rcx, [rsp]\n");
                         self.copy_mem(("rcx", 0), ("rax", 0), size);
                         self.out.push_str("  add rsp, 8\n");
+                        self.stack_extra -= 1;
                         return;
                     }
                     self.error(
@@ -3564,6 +3573,7 @@ impl Codegen {
                     self.out.push_str(
                         "  mov rcx, [rsp]\n  mov [rcx], rax\n  mov [rcx+8], rdx\n  add rsp, 8\n",
                     );
+                    self.stack_extra -= 1;
                     return;
                 }
                 self.expr(rhs);
@@ -3681,6 +3691,7 @@ impl Codegen {
                     }
                 }
                 self.out.push_str("  pop rcx\n");
+                self.stack_extra -= 1;
                 if size == 1 {
                     self.out.push_str("  mov byte ptr [rcx], al\n");
                 } else if size == 2 {
@@ -3912,7 +3923,7 @@ impl Codegen {
                     let slot = self.mem_temp(8);
                     self.expr(callee);
                     let _ = writeln!(self.out, "  mov [rbp{}], rax", slot);
-                    let pad = stack_words % 2;
+                    let pad = (stack_words + self.stack_extra) % 2;
                     if pad == 1 {
                         self.out.push_str("  sub rsp, 8\n");
                     }
@@ -4045,7 +4056,11 @@ impl Codegen {
                             }
                         }
                     }
-                    if stack_words > 0 {
+                    // The pad is released too, and it has to be: with a
+                    // destination address already on the stack, `pad` can be one
+                    // while no argument went there, and leaving it behind made the
+                    // assignment pop the padding instead of its own address.
+                    if stack_words > 0 || pad == 1 {
                         let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
                     }
                     return;
@@ -4199,7 +4214,7 @@ impl Codegen {
                         }
                     }
                 }
-                let pad = stack_words % 2;
+                let pad = (stack_words + self.stack_extra) % 2;
                 if pad == 1 {
                     // Keep rsp 16-byte aligned at the call.
                     self.out.push_str("  sub rsp, 8\n");
@@ -4383,7 +4398,10 @@ impl Codegen {
                         }
                     }
                 }
-                if stack_words > 0 {
+                // The pad is released too, for the same reason: `pad` can be one
+                // with no stack argument, and the assignment below pops its own
+                // address off this stack.
+                if stack_words > 0 || pad == 1 {
                     let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
                 }
                 if let Some(off) = ret_slot {
