@@ -221,6 +221,9 @@ check intsem 92
 # A narrow cast truncates in an argument, in a sum and in a comparison, not only
 # in a store: `(U8)540` is 28, `(U16)0x12345` is 0x2345, `(I8)-200` is 56.
 check castnarrow 63
+# The usual arithmetic conversions: `U32 u; I64 b; u-b` is a 64-bit signed
+# subtraction, and a `U8` minus a `U16` is an int, not an unsigned 16-bit value.
+check mixedwidth 63
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
