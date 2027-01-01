@@ -267,4 +267,127 @@ U0 PVecFree(PVec *v)
   v->cap = 0;
 }
 
+
+// ---- RVec: a growable array of records --------------------------------------------
+//
+// The array a parser keeps its nodes in: elements are stored inline, `esize` bytes each,
+// so a node list is one block instead of one allocation per node. A push copies the
+// caller's record in, and Get hands back a pointer into the array, which a grow
+// invalidates.
+class RVec
+{
+  U8 *data;
+  I64 len;
+  I64 cap;
+  I64 esize;
+  I64 mark;
+};
+
+I64 RVecInit(RVec *v, I64 cap, I64 esize)
+{
+  if (cap < 4)
+    cap = 4;
+  v->mark = MemMark();
+  v->data = MemAlloc(cap * esize);
+  v->len = 0;
+  v->cap = 0;
+  v->esize = esize;
+  if (esize < 1 || v->data == NULL)
+    return 0;
+  v->cap = cap;
+  return 1;
+}
+
+I64 RVecReserve(RVec *v, I64 need)
+{
+  I64 cap;
+  I64 i;
+  U8 *grown;
+  if (need <= v->cap)
+    return 1;
+  cap = v->cap;
+  if (cap < 4)
+    cap = 4;
+  while (cap < need)
+    cap = cap * 2;
+  grown = MemAlloc(cap * v->esize);
+  if (grown == NULL)
+    return 0;
+  for (i = 0; i < v->len * v->esize; i++)
+    grown[i] = v->data[i];
+  v->data = grown;
+  v->cap = cap;
+  return 1;
+}
+
+// The new length, or -1 when the arena could not grow the array.
+I64 RVecPush(RVec *v, U8 *rec)
+{
+  I64 i;
+  U8 *dst;
+  if (!RVecReserve(v, v->len + 1))
+    return -1;
+  dst = &v->data[v->len * v->esize];
+  for (i = 0; i < v->esize; i++)
+    dst[i] = rec[i];
+  v->len = v->len + 1;
+  return v->len;
+}
+
+// A pointer to the record at `i`, or NULL when `i` is outside the array.
+U8 *RVecGet(RVec *v, I64 i)
+{
+  if (i < 0 || i >= v->len)
+    return NULL;
+  return &v->data[i * v->esize];
+}
+
+I64 RVecIn(RVec *v, I64 i)
+{
+  if (i < 0 || i >= v->len)
+    return 0;
+  return 1;
+}
+
+// Copy `rec` over the record at `i`. 1 when it was written.
+I64 RVecSet(RVec *v, I64 i, U8 *rec)
+{
+  I64 j;
+  U8 *dst;
+  if (i < 0 || i >= v->len)
+    return 0;
+  dst = &v->data[i * v->esize];
+  for (j = 0; j < v->esize; j++)
+    dst[j] = rec[j];
+  return 1;
+}
+
+I64 RVecLen(RVec *v)
+{
+  return v->len;
+}
+
+I64 RVecCap(RVec *v)
+{
+  return v->cap;
+}
+
+I64 RVecSize(RVec *v)
+{
+  return v->esize;
+}
+
+U0 RVecClear(RVec *v)
+{
+  v->len = 0;
+}
+
+U0 RVecFree(RVec *v)
+{
+  MemRelease(v->mark);
+  v->data = NULL;
+  v->len = 0;
+  v->cap = 0;
+}
+
 #endif

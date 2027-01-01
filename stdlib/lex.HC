@@ -141,9 +141,27 @@ U0 LexSkip(Lexer *lx)
       lx->at = lx->at + 1;
       continue;
     }
+    // A backslash at the end of a line joins it to the next one, which is how the corpus
+    // writes a long string initialiser over several lines.
+    if (lx->src[lx->at] == LEX_BACKSLASH && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == '\n' || lx->src[lx->at + 1] == '\r')) {
+      lx->line = lx->line + 1;
+      lx->at = lx->at + 2;
+      continue;
+    }
     if (lx->src[lx->at] == '/' && lx->at + 1 < lx->len && lx->src[lx->at + 1] == '/') {
       while (lx->at < lx->len && lx->src[lx->at] != '\n')
         lx->at = lx->at + 1;
+      continue;
+    }
+    if (lx->src[lx->at] == '/' && lx->at + 1 < lx->len && lx->src[lx->at + 1] == '*') {
+      lx->at = lx->at + 2;
+      while (lx->at + 1 < lx->len && !(lx->src[lx->at] == '*' && lx->src[lx->at + 1] == '/')) {
+        if (lx->src[lx->at] == '\n')
+          lx->line = lx->line + 1;
+        lx->at = lx->at + 1;
+      }
+      if (lx->at + 1 < lx->len)
+        lx->at = lx->at + 2;
       continue;
     }
     break;
@@ -169,6 +187,55 @@ I64 LexEscapeValue(I64 c)
   if (c == LEX_DQUOTE)
     return 34;
   return c;
+}
+
+// How many characters the operator at the cursor takes: three for `<<=` and `>>=`, two
+// for the rest of C's multi-character operators, one otherwise. The corpus needs `->`
+// and `&&` more than anything else, and a scanner that reads them as two tokens produces
+// a different token stream from the one the compiler's own lexer produces.
+I64 LexOperatorLen(Lexer *lx)
+{
+  U8 a;
+  U8 b;
+  U8 c;
+  a = lx->src[lx->at];
+  if (lx->at + 1 >= lx->len)
+    return 1;
+  b = lx->src[lx->at + 1];
+  if (lx->at + 2 < lx->len) {
+    c = lx->src[lx->at + 2];
+    if ((a == '<' && b == '<' && c == '=') || (a == '>' && b == '>' && c == '='))
+      return 3;
+  }
+  if (a == '.' && b == '.')
+    return 2;
+  if (a == '-' && b == '>')
+    return 2;
+  if (a == '+' && (b == '+' || b == '='))
+    return 2;
+  if (a == '-' && (b == '-' || b == '='))
+    return 2;
+  if (a == '=' && b == '=')
+    return 2;
+  if (a == '!' && b == '=')
+    return 2;
+  if (a == '<' && (b == '=' || b == '<'))
+    return 2;
+  if (a == '>' && (b == '=' || b == '>'))
+    return 2;
+  if (a == '&' && (b == '&' || b == '='))
+    return 2;
+  if (a == '|' && (b == '|' || b == '='))
+    return 2;
+  if (a == '*' && b == '=')
+    return 2;
+  if (a == '/' && b == '=')
+    return 2;
+  if (a == '%' && b == '=')
+    return 2;
+  if (a == '^' && b == '=')
+    return 2;
+  return 1;
 }
 
 // The next token, or 0 at the end of the source. The token is a slice: `start` and `len`
@@ -265,12 +332,14 @@ I64 LexNext(Lexer *lx, Token *t)
     start = lx->at;
     lx->at = lx->at + 1;
     value = 0;
-    if (lx->at < lx->len) {
+    // TempleOS packs up to eight characters into one constant and writes them as
+    // '$$' or 'ab', so a character literal runs until the closing quote, not one byte.
+    while (lx->at < lx->len && lx->src[lx->at] != LEX_SQUOTE && lx->src[lx->at] != '\n') {
       if (lx->src[lx->at] == LEX_BACKSLASH && lx->at + 1 < lx->len) {
-        value = LexEscapeValue(lx->src[lx->at + 1]);
+        value = (value << 8) | LexEscapeValue(lx->src[lx->at + 1]);
         lx->at = lx->at + 2;
       } else {
-        value = lx->src[lx->at];
+        value = (value << 8) | lx->src[lx->at];
         lx->at = lx->at + 1;
       }
     }
@@ -284,8 +353,8 @@ I64 LexNext(Lexer *lx, Token *t)
   }
   t->kind = TK_PUNCT;
   t->start = lx->at;
-  t->len = 1;
-  lx->at = lx->at + 1;
+  t->len = LexOperatorLen(lx);
+  lx->at = lx->at + t->len;
   return 1;
 }
 

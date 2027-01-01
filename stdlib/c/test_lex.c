@@ -59,8 +59,43 @@ static void lex_skip(Lexer *lx)
       while (lx->at < lx->len && lx->src[lx->at] != '\n') lx->at++;
       continue;
     }
+    if (lx->src[lx->at] == '/' && lx->at + 1 < lx->len && lx->src[lx->at + 1] == '*') {
+      lx->at += 2;
+      while (lx->at + 1 < lx->len && !(lx->src[lx->at] == '*' && lx->src[lx->at + 1] == '/')) {
+        if (lx->src[lx->at] == '\n') lx->line++;
+        lx->at++;
+      }
+      if (lx->at + 1 < lx->len) lx->at += 2;
+      continue;
+    }
     break;
   }
+}
+
+static long operator_len(Lexer *lx)
+{
+  int a = (unsigned char)lx->src[lx->at];
+  int b, c;
+  if (lx->at + 1 >= lx->len) return 1;
+  b = (unsigned char)lx->src[lx->at + 1];
+  if (lx->at + 2 < lx->len) {
+    c = (unsigned char)lx->src[lx->at + 2];
+    if ((a == '<' && b == '<' && c == '=') || (a == '>' && b == '>' && c == '=')) return 3;
+  }
+  if (a == '-' && b == '>') return 2;
+  if (a == '+' && (b == '+' || b == '=')) return 2;
+  if (a == '-' && (b == '-' || b == '=')) return 2;
+  if (a == '=' && b == '=') return 2;
+  if (a == '!' && b == '=') return 2;
+  if (a == '<' && (b == '=' || b == '<')) return 2;
+  if (a == '>' && (b == '=' || b == '>')) return 2;
+  if (a == '&' && (b == '&' || b == '=')) return 2;
+  if (a == '|' && (b == '|' || b == '=')) return 2;
+  if (a == '*' && b == '=') return 2;
+  if (a == '/' && b == '=') return 2;
+  if (a == '%' && b == '=') return 2;
+  if (a == '^' && b == '=') return 2;
+  return 1;
 }
 
 static int escape_value(int c)
@@ -150,12 +185,12 @@ static long lex_next(Lexer *lx, Token *t)
     start = lx->at;
     lx->at++;
     value = 0;
-    if (lx->at < lx->len) {
+    while (lx->at < lx->len && lx->src[lx->at] != '\'' && lx->src[lx->at] != '\n') {
       if (lx->src[lx->at] == '\\' && lx->at + 1 < lx->len) {
-        value = escape_value((unsigned char)lx->src[lx->at + 1]);
+        value = (value << 8) | escape_value((unsigned char)lx->src[lx->at + 1]);
         lx->at += 2;
       } else {
-        value = (unsigned char)lx->src[lx->at];
+        value = (value << 8) | (unsigned char)lx->src[lx->at];
         lx->at++;
       }
     }
@@ -168,8 +203,8 @@ static long lex_next(Lexer *lx, Token *t)
   }
   t->kind = TK_PUNCT;
   t->start = lx->at;
-  t->len = 1;
-  lx->at++;
+  t->len = operator_len(lx);
+  lx->at += t->len;
   return 1;
 }
 
@@ -199,6 +234,7 @@ static const char *lexeme(char *out, long cap, const char *src, const Token *t)
 
 int main(void)
 {
+  const char *ops = "a->b == c && d != e;\nx += 1;\ny <<= 2;\nz = a <= b || c >= d;\n// tail\n/* block\n comment */\nw = 1;\n";
   const char *escapes =
     "U8 c;\nc = 'A';\nc = '\\n';\nc = '\\\\';\nP(\"tab\\there\");\nP(\"q\\\"q\");\n";
   const char *program =
@@ -252,6 +288,11 @@ int main(void)
   }
   printf("esc_chars %ld\n", esc_chars);
   printf("esc_strings %ld\n", esc_strings);
+  lex_init(&lx, ops);
+  while (lex_next(&lx, &t)) {
+    lexeme(text, 32, ops, &t);
+    printf("op %ld %s %s\n", t.line, kind_name(t.kind), text);
+  }
   check(esc_chars == 3, 3);
   check(esc_strings == 2, 4);
   return fails ? 1 : 42;

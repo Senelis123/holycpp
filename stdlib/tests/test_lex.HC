@@ -15,6 +15,7 @@ U0 Check(I64 ok, I64 id)
 
 U8 *program;
 U8 *escapes;
+U8 *ops;
 U8 text[32];
 U8 plain[32];
 
@@ -26,6 +27,7 @@ I64 Main()
   I64 n;
   MemInit();
   program = "I64 Fib(I64 n)\n{\n  if (n < 2)\n    return n;\n  return Fib(n - 1) + Fib(n - 2);\n}\n\nU0 Main()\n{\n  I64 i;\n  i = 0;\n  while (i < 0x10) {\n    Print(Fib(i));\n    i = i + 1;\n  }\n}\n";
+  ops = "a->b == c && d != e;\nx += 1;\ny <<= 2;\nz = a <= b || c >= d;\n// tail\n/* block\n comment */\nw = 1;\n";
   escapes = "U8 c;\nc = 'A';\nc = '\\n';\nc = '\\\\';\nP(\"tab\\there\");\nP(\"q\\\"q\");\n";
   LexInit(&lx, program);
   n = 0;
@@ -62,6 +64,11 @@ I64 Main()
   LexCount(&lx, counts);
   "esc_chars %d\n", counts[TK_CHAR];
   "esc_strings %d\n", counts[TK_STRING];
+  LexInit(&lx, ops);
+  while (LexNext(&lx, &t)) {
+    LexLexeme(text, 32, ops, &t);
+    "op %d %s %s\n", t.line, LexKindName(t.kind), text;
+  }
   Check(counts[TK_CHAR] == 3, 3);
   Check(counts[TK_STRING] == 2, 4);
   if (fails)

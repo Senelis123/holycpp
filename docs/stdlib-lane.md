@@ -18,11 +18,11 @@ arithmetic probe.
 | `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease`, `Scratch`/`ScratchBegin`/`ScratchEnd` for a region a pass throws away, and `MemAllocHost`, `MemAllocHostZeroed`, `MemFreeHost` for blocks from the host allocator |
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
-| `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`) |
+| `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`), and `RVec`, the same array holding records inline (`RVecInit`, `RVecReserve`, `RVecPush`, `RVecGet`, `RVecSet`, `RVecIn`, `RVecLen`, `RVecCap`, `RVecSize`, `RVecClear`, `RVecFree`) |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
 | `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`), and `SMapR`, the two together: string keys, record values (`SMapRInit`, `SMapRPut`, `SMapRGet`, `SMapRHas`, `SMapRDel`, `SMapRLen`, `SMapRCap`, `SMapRSize`) |
-| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals with escapes, character literals, punctuation, `//` comments, a line counter, and `LexUnescape` for the bytes a string token actually means |
+| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals with escapes, character literals of up to eight characters (`$$`, `ab`), the multi-character operators, `//` and `/* */` comments, backslash line continuation, a line counter, and `LexUnescape` for the bytes a string token actually means |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
 A program uses it with one line and one flag:
@@ -69,19 +69,20 @@ expects exit code 42. A test returns 42 when every check inside it passed and 1 
 did not, so the exit code is the answer and nothing has to be read by eye.
 
 ```
-ok   test_lex (112 lines)
+ok   test_lex (144 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
 ok   test_math (39 lines)
 ok   test_mem (25 lines)
 ok   test_pvec (14 lines)
 ok   test_rmap (16 lines)
+ok   test_rvec (13 lines)
 ok   test_smap (19 lines)
 ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 12 stdlib tests passed
+all 13 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -106,22 +107,23 @@ different implementation on purpose:
 Both programs print one line per answer and the lines must match:
 
 ```
-ok   test_lex agrees with gcc (112 lines)
+ok   test_lex agrees with gcc (144 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
 ok   test_mem agrees with gcc (25 lines)
 ok   test_pvec agrees with gcc (14 lines)
 ok   test_rmap agrees with gcc (16 lines)
+ok   test_rvec agrees with gcc (13 lines)
 ok   test_smap agrees with gcc (19 lines)
 ok   test_smapr agrees with gcc (16 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 12 stdlib tests agree with gcc
+all 13 stdlib tests agree with gcc
 ```
 
-That is 373 lines of agreement across twelve tests. Two of the lines caught
+That is 418 lines of agreement across thirteen tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -152,6 +154,27 @@ if (c == '\'')   // compiled as `c == 0`
 the escaped quote is wrong. The scanner compares against `LEX_SQUOTE` (39) instead, and
 the C twin compares against `'\''` the way C does, so the two still agree.
 
+## The corpus check
+
+`stdlib/corpus_check.py` runs both lexers over the same file and diffs the token texts:
+the compiler's Rust lexer through `holycpp lex`, and the HolyC++ lexer by embedding the
+file in a generated program and printing every token. The Rust side drops its `Eof`
+token, because the HolyC++ lexer signals the end by returning zero.
+
+```
+ok   ACInit.HC: 850 tokens, the same sequence
+ok   BgtFile.HC: 935 tokens, the same sequence
+ok   CExts.HC: 536 tokens, the same sequence
+ok   DocFile.HC: 2317 tokens, the same sequence
+ok   DocPutS.HC: 1984 tokens, the same sequence
+```
+
+6,622 tokens of real TempleOS code, and the two streams are the same sequence of strings
+in all five files. Getting there found three things the scanner was missing, each one
+visible only because the two streams were compared: a backslash at the end of a line joins
+it to the next (`public U8 *dol_doc_files[] = { "..."\`), `..` is one token, and a
+character constant can hold more than one character (`'$$'`).
+
 ## The examples
 
 `examples/stdlib_map.HC`, `stdlib_text.HC`, `stdlib_queue.HC`, `stdlib_tokens.HC` and
@@ -163,7 +186,7 @@ check stdlib_map 246
 check stdlib_text 137
 check stdlib_queue 155
 check stdlib_tokens 245
-check stdlib_lex 202
+check stdlib_lex 193
 ```
 
 Each expected code is an independent computation of the same answer: the sum of `k*k`
@@ -177,9 +200,9 @@ wrong.
 
 ## What is not here yet
 
-- The lexer handles single-character operators only: `>=` is two puncts, and there are no
-  `/* */` comments, no multi-character operators and no numeric suffixes (`0x10u`). A real
-  TempleOS token set needs all three.
+- The lexer has no numeric suffixes (`0x10u`, `1.5`), no `$LK,"...",A="..."$` DolDoc link
+  as a single token, and no `#define` handling. The corpus files below do not need them,
+  but a compiler reading its own source will.
 - `RMapGet` returns a pointer into the table, which a grow invalidates. A caller that
   holds one across a put is wrong, and the file says so; a version that returns a copy
   is the safe shape.
