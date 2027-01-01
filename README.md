@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all one hundred and one examples. Four of them
+`examples/run.sh` builds, links, runs and checks all one hundred and two examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -222,6 +222,17 @@ file the assembler refused; the value goes through a register. And `*p++` on a `
 eight bytes from the string, so the classic `while(*p++) n++` counted 22 for "abc" instead
 of 3: the postfix expression had no type, and the dereference fell back to a word.
 `examples/floatret.HC`, gcc-verified at 42, holds all three.
+
+The hole in the middle of a call is a different matter, and it is fixed. HolyC writes
+`Touch(filename,"",,datetime)` for "use the declared default here", and the parser has kept
+that hole as `Missing` all along while the backend turned it into a zero - a silent wrong
+answer wherever the default is not zero. The declared default is pasted into the hole now,
+but only when it can be used where the call is: every name in it has to resolve in this
+compilation, and an enum constant is the only name that counts. When the file's own
+prototype still names a macro it never defined, the prelude's copy of that default - the
+one written where the macro was defined - is tried instead. On the mirror that fills 728
+holes and leaves 122 as they were, and the compiled count and the project's refusals do not
+move: 345 and 2,950 either way. `examples/holearg.HC`, gcc-verified at 42.
 
 That feature was tried and measured twice, and the numbers say where the work is. Counting
 the call sites in the mirror gives 9,272 calls whose argument count differs from the
