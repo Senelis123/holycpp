@@ -58,6 +58,13 @@ pub struct ClassLayout {
     pub file: String,
 }
 
+/// One declaration of a global name: its type, and the file that wrote it.
+#[derive(Clone, Debug)]
+pub struct GlobalDecl {
+    pub ty: Type,
+    pub file: String,
+}
+
 pub struct Codegen {
     out: String,
     errors: Vec<CodegenError>,
@@ -72,7 +79,9 @@ pub struct Codegen {
     types: std::collections::HashMap<String, Type>,
     /// Types of the file's global variables. Without them `gr.dc2->body` has no
     /// type to read a field from, which was the backend's largest refusal.
-    globals: std::collections::HashMap<String, Type>,
+    /// Every declaration of each global name, with the file it came from. The same
+    /// rule as classes decides which one a use site sees.
+    globals: std::collections::HashMap<String, Vec<GlobalDecl>>,
     /// Return types of the file's functions, so a call's result has a type.
     /// Eight-byte pushes the generated code is holding on the stack while an
     /// expression is evaluated - an assignment's destination address, and the
@@ -597,7 +606,10 @@ impl Codegen {
         for item in &program.items {
             match item {
                 Item::Decl(d) => {
-                    self.globals.insert(d.name.clone(), d.ty.clone());
+                    self.globals
+                        .entry(d.name.clone())
+                        .or_default()
+                        .push(GlobalDecl { ty: d.ty.clone(), file: d.file.clone() });
                 }
                 Item::Function(f) => {
                     self.returns.insert(f.name.clone(), f.ret.clone());
@@ -804,27 +816,41 @@ impl Codegen {
     /// can name its own file, this is where that choice will be made.
     fn fields_of(&self, name: &str) -> Option<&Vec<(String, i64, Type)>> {
         let variants = self.layouts.get(name)?;
-        // The definition the using file wrote wins, then one from the same
-        // directory, then the last in the program - the same rule the semantic pass
-        // applies, so the two cannot disagree about a field's offset.
+        let chosen = self.pick_by_file(variants.iter().map(|l| (&l.file, &l.fields)))?;
+        Some(chosen)
+    }
+
+    /// The definition that belongs to the file being compiled: its own first, then
+    /// one from the same directory, then the last in the program. A tree defines the
+    /// same class or global name in several files - `MyMass` is seven, `b` is a
+    /// struct in one app and a `U8` in another - and each file means its own. The
+    /// semantic pass applies the same rule, so the two cannot disagree about a field
+    /// or a type.
+    fn pick_by_file<'a, T>(&self, mut items: impl Iterator<Item = (&'a String, &'a T)>) -> Option<&'a T> {
+        let mut variants: Vec<(&String, &T)> = items.by_ref().collect();
         let dir = |path: &str| match path.rfind('/') {
             Some(at) => path[..at].to_string(),
             None => String::new(),
         };
         let using = self.current_file.as_str();
-        let chosen = variants
-            .iter()
-            .rev()
-            .find(|v| !using.is_empty() && v.file == using)
-            .or_else(|| {
-                let here = dir(using);
-                variants
-                    .iter()
-                    .rev()
-                    .find(|v| !here.is_empty() && dir(&v.file) == here)
-            })
-            .or_else(|| variants.last());
-        chosen.map(|l| &l.fields)
+        if !using.is_empty() {
+            if let Some((_, found)) = variants.iter().rev().find(|(f, _)| f.as_str() == using) {
+                return Some(*found);
+            }
+        }
+        let here = dir(using);
+        if !here.is_empty() {
+            if let Some((_, found)) = variants.iter().rev().find(|(f, _)| dir(f) == here) {
+                return Some(*found);
+            }
+        }
+        variants.pop().map(|(_, found)| found)
+    }
+
+    /// The type a global name has in the file being compiled.
+    fn global_type(&self, name: &str) -> Option<&Type> {
+        let variants = self.globals.get(name)?;
+        self.pick_by_file(variants.iter().map(|g| (&g.file, &g.ty)))
     }
 
     fn lay_out_classes(&mut self, program: &Program) {
@@ -1692,7 +1718,7 @@ impl Codegen {
             Expr::Ident(name) => self
                 .types
                 .get(name)
-                .or_else(|| self.globals.get(name))
+                .or_else(|| self.global_type(name))
                 .or_else(|| self.prelude_globals.get(name))
                 .cloned()
                 // TempleOS keeps the current task and CPU behind segment bases:
@@ -2019,7 +2045,7 @@ impl Codegen {
                 // A global declared in another file of the tree is still reached
                 // through rip; its storage belongs to that file's unit, so a link
                 // of the whole program finds it.
-                if self.globals.contains_key(name) || self.prelude_globals.contains_key(name) {
+                if self.global_type(name).is_some() || self.prelude_globals.contains_key(name) {
                     let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                     return true;
                 }
@@ -3110,7 +3136,7 @@ impl Codegen {
     /// Is this name a global of this program? A pointer initialiser may take its
     /// address, and an address the program never declared is not an address.
     fn is_global(&self, name: &str) -> bool {
-        self.globals.contains_key(name)
+        self.global_type(name).is_some()
     }
 
     /// Put a string literal in .rodata and leave its address in rax.
@@ -3423,8 +3449,7 @@ impl Codegen {
                     // how HolyC fills a callback: `draw_it=DrawIt;` needs no `&`.
                     let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                 } else if let Some(ty) = self
-                    .globals
-                    .get(name)
+                    .global_type(name)
                     .or_else(|| self.prelude_globals.get(name))
                     .cloned()
                 {
