@@ -502,7 +502,7 @@ impl Codegen {
     /// Compile a whole program to assembler text.
     /// Compile a program that stands alone.
     pub fn compile(self, program: &Program) -> (String, Vec<CodegenError>) {
-        self.compile_with(program, &Program::default())
+        self.compile_with(program, &Program { items: Vec::new() })
     }
 
     /// Compile a program in the context of the rest of its tree: the classes,
@@ -2686,6 +2686,76 @@ impl Codegen {
         }
     }
 
+    /// Place a variadic call the way the print statement does: the format string in
+    /// `rdi`, then each argument by its type - a float in the next vector register,
+    /// everything else in the next integer one, past the registers on the stack -
+    /// with `al` counting the vector registers used.
+    ///
+    /// HolyC's print statement is this, written without the word `printf`. A direct
+    /// `printf(...)` call is the same thing spelled out, so it is emitted here
+    /// rather than refused: the two must not drift apart, because a `%f` read from
+    /// an integer register prints 0.000000 and says nothing.
+    fn variadic_print_call(&mut self, list: &[Expr]) {
+        const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+        let mut dest: Vec<Option<String>> = Vec::new();
+        let mut ints = 0usize;
+        let mut floats = 0usize;
+        for arg in list.iter() {
+            let is_float = !matches!(arg, Expr::Str(_))
+                && matches!(self.expr_type(arg), Some(t)
+                    if t.pointers == 0 && t.array.is_none()
+                        && (t.base == "F64" || t.base == "F32"));
+            if is_float {
+                // Past xmm7 a float goes on the stack, the way C does it; it does
+                // not fall back to an integer register.
+                if floats < 8 {
+                    dest.push(Some(format!("xmm{}", floats)));
+                    floats += 1;
+                } else {
+                    dest.push(None);
+                }
+            } else if ints < ARG_REGS.len() {
+                dest.push(Some(ARG_REGS[ints].to_string()));
+                ints += 1;
+            } else {
+                dest.push(None);
+            }
+        }
+        let on_stack: Vec<usize> = (0..list.len()).filter(|i| dest[*i].is_none()).collect();
+        let pad = on_stack.len() % 2;
+        if pad == 1 {
+            // Keep rsp 16-byte aligned at the call: printf reads a double with a
+            // 16-byte-aligned move and faults otherwise.
+            self.out.push_str("  sub rsp, 8\n");
+        }
+        for &i in on_stack.iter().rev() {
+            self.expr(&list[i]);
+            self.out.push_str("  push rax\n");
+        }
+        for (i, arg) in list.iter().enumerate() {
+            if dest[i].is_none() {
+                continue;
+            }
+            self.expr(arg);
+            self.out.push_str("  push rax\n");
+        }
+        for i in (0..list.len()).rev() {
+            match &dest[i] {
+                Some(reg) if reg.starts_with("xmm") => {
+                    let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", reg);
+                }
+                Some(reg) => {
+                    let _ = writeln!(self.out, "  pop {}", reg);
+                }
+                None => {}
+            }
+        }
+        let _ = writeln!(self.out, "  mov al, {}\n  call printf", floats);
+        if !on_stack.is_empty() || pad == 1 {
+            let _ = writeln!(self.out, "  add rsp, {}", 8 * (on_stack.len() + pad));
+        }
+    }
+
     /// The label index of a string literal, adding it to .rodata if it is new.
     fn intern(&mut self, value: &str) -> usize {
         if let Some(i) = self.strings.iter().position(|s| s == value) {
@@ -3712,6 +3782,20 @@ impl Codegen {
                         return;
                     }
                 }
+                // A direct call to `printf` is the print statement spelled out. It
+                // is the one C variadic this backend already depends on, so a call
+                // written as `printf("v=%f\\n", d)` places its arguments here
+                // instead of stopping with "unknown name printf in the backend".
+                if let Expr::Ident(name) = &**callee {
+                    if name == "printf"
+                        && !self.functions.iter().any(|f| f == name)
+                        && !self.returns.contains_key(name)
+                        && !self.prelude_returns.contains_key(name)
+                    {
+                        self.variadic_print_call(args);
+                        return;
+                    }
+                }
                 // A call through a function pointer: the address is computed first
                 // and kept on the stack while the arguments are evaluated, then
                 // called through a register the argument loads cannot clobber.
@@ -4310,70 +4394,7 @@ impl Codegen {
             // `"value %d\n",x;` is HolyC's print statement: a statement that begins
             // with a string literal prints it with the values that follow.
             Expr::Comma(list) if matches!(list.first(), Some(Expr::Str(_))) => {
-                const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
-                // The C ABI hands a double over in xmm0..xmm7, not in an integer
-                // register, and printf reads a `%f` from there. A print that put
-                // 1.5 in rsi printed 0.000000, so each argument is placed by its
-                // type: a float goes in the next vector register, everything else
-                // in the next integer one, and `al` counts the vectors used.
-                let mut dest: Vec<Option<String>> = Vec::new();
-                let mut ints = 0usize;
-                let mut floats = 0usize;
-                for arg in list.iter() {
-                    let is_float = !matches!(arg, Expr::Str(_))
-                        && matches!(self.expr_type(arg), Some(t)
-                            if t.pointers == 0 && t.array.is_none()
-                                && (t.base == "F64" || t.base == "F32"));
-                    if is_float {
-                        // Past xmm7 a float goes on the stack, the way C does
-                        // it; it does not fall back to an integer register.
-                        if floats < 8 {
-                            dest.push(Some(format!("xmm{}", floats)));
-                            floats += 1;
-                        } else {
-                            dest.push(None);
-                        }
-                    } else if ints < ARG_REGS.len() {
-                        dest.push(Some(ARG_REGS[ints].to_string()));
-                        ints += 1;
-                    } else {
-                        dest.push(None);
-                    }
-                }
-                let on_stack: Vec<usize> =
-                    (0..list.len()).filter(|i| dest[*i].is_none()).collect();
-                let pad = on_stack.len() % 2;
-                if pad == 1 {
-                    // Keep rsp 16-byte aligned at the call: printf reads a
-                    // double with a 16-byte-aligned move and faults otherwise.
-                    self.out.push_str("  sub rsp, 8\n");
-                }
-                for &i in on_stack.iter().rev() {
-                    self.expr(&list[i]);
-                    self.out.push_str("  push rax\n");
-                }
-                for (i, arg) in list.iter().enumerate() {
-                    if dest[i].is_none() {
-                        continue;
-                    }
-                    self.expr(arg);
-                    self.out.push_str("  push rax\n");
-                }
-                for i in (0..list.len()).rev() {
-                    match &dest[i] {
-                        Some(reg) if reg.starts_with("xmm") => {
-                            let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", reg);
-                        }
-                        Some(reg) => {
-                            let _ = writeln!(self.out, "  pop {}", reg);
-                        }
-                        None => {}
-                    }
-                }
-                let _ = writeln!(self.out, "  mov al, {}\n  call printf", floats);
-                if !on_stack.is_empty() || pad == 1 {
-                    let _ = writeln!(self.out, "  add rsp, {}", 8 * (on_stack.len() + pad));
-                }
+                self.variadic_print_call(list);
             }
             // `a, b` runs `a` for its effect and its value is `b`. HolyC uses it
             // in `for` headers and in argument lists, so refusing it cost more
