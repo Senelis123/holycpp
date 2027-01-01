@@ -413,10 +413,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut defined_dirs: std::collections::HashMap<String, Vec<(String, Vec<token::Token>)>> =
         std::collections::HashMap::new();
     for path in &files {
-        let dir = std::path::Path::new(path)
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let dir = tree_dir(path);
         let src = match load_expanded(path, &search) {
             Ok(s) => s,
             Err(e) => {
@@ -475,10 +472,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
 
     let project_shared = shared_per_dir(&defined_dirs, &shared, &declared, &classes);
     for (path, src, tokens) in &sources {
-        let dir = std::path::Path::new(path)
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let dir = tree_dir(path);
         let map = project_shared.get(&dir).unwrap_or(&shared);
         let tokens = preprocess::expand_defines_with(tokens, src, map);
         tokens_total += tokens.len();
@@ -614,6 +608,21 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
 /// One file, compiled to assembler on stdout. Warnings about constructs the backend
 /// does not support go to stderr, and the exit code is non-zero if there were any:
 /// the output is then incomplete, and saying so is the point.
+/// The directory key for a path, without the `./` a walk of `.` puts in front.
+///
+/// The tree scan keys its preludes and its per-directory constants by the
+/// directory it walked (`./Kernel`), while a single file is named without the
+/// prefix (`Kernel/...`). Those two spellings have to be one key: when they were
+/// not, a file built on its own was handed the empty prelude and every call to a
+/// function declared in a header read as an unknown name.
+fn tree_dir(path: &str) -> String {
+    let dir = std::path::Path::new(path)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    dir.strip_prefix("./").unwrap_or(&dir).to_string()
+}
+
 /// The root of the tree a file belongs to: the nearest directory above it that has
 /// `Kernel/KernelA.HH`. A file is part of a tree even when the caller names only the
 /// file, and the constants it uses (`RED`, `TEXT_COLS`, the `SCF_*` flags) live in
@@ -666,10 +675,7 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
             }
         }
         if !files.is_empty() {
-            let dir = std::path::Path::new(path)
-                .parent()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let dir = tree_dir(path);
             let (by_tree, by_dir, preludes, _classes) = tree_context(&files, search);
             shared = by_dir.get(&dir).cloned().unwrap_or(by_tree);
             if let Some(found) = preludes.get(&dir) {
@@ -1028,10 +1034,7 @@ fn tree_context(
         let Ok(src) = load_expanded(path, search) else {
             continue;
         };
-        let dir = std::path::Path::new(path)
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let dir = tree_dir(path);
         let is_header = std::path::Path::new(path)
             .extension()
             .map(|e| e.eq_ignore_ascii_case("HH"))
@@ -1245,10 +1248,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         let Ok(tokens) = preprocess::lex_source(&src, path) else {
             continue;
         };
-        let dir = std::path::Path::new(path)
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let dir = tree_dir(path);
         let map = shared_by_dir.get(&dir).unwrap_or(&shared);
         let tokens = preprocess::expand_defines_with(&tokens, &src, map);
         // `#exe{...}` runs here, after macro expansion, so a macro body means the
@@ -1265,10 +1265,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             continue;
         }
         parsed += 1;
-        let dir = std::path::Path::new(path)
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let dir = tree_dir(path);
         let empty = ast::Program {
             items: Vec::new(),
             fn_sigs: ast::FnSigs::default(),
