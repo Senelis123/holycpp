@@ -182,3 +182,44 @@ read `argc` and `argv` from those two trailing arguments rather than from `param
 Until that lands, `argc`/`argv` stay refusals in `files` mode even though the tree
 now declares them, and that is the next measurement to watch: the 24 files in that
 bucket should compile when the call side lands, not before.
+
+## Where the 140 stand (measured 2027-01-01, after the four steps above)
+
+Every file that does not reach assembler, by its first refusal, deduplicated per
+file. The buckets sum to exactly 140, so this is the whole list.
+
+```
+  51  unknown name, and the name is declared nowhere in the 507 files
+  33  the initialiser of a global is not data this backend can write
+  24  unknown name argc / argv                      (front end done; call side is backend)
+  15  this member access needs a type the backend cannot resolve yet
+   6  this function returns a class of N bytes, but the value is M
+   3  the address of a constant is not an address
+   3  asm is not supported by the backend yet
+   3  concatenated text is not supported by the backend yet
+   1  unknown name __DATE__                         (#exe, compile-time execution)
+   1  this initialiser is not data the backend can write (second wording)
+```
+
+Three of those buckets are one cause each, and each has a minimal repro:
+
+- **The 33.** `sizeof` is not folded in a global initialiser. `I64 g2=sizeof(I64);`
+  is refused as "a value that is not a constant", while `I64 g4=4+4;` and
+  `I64 g[3]={1,2,3};` compile. Inside a function, `sizeof(CSpriteBase)` from another
+  file's header resolves, so the layout is known and only the data path refuses.
+- **The 15.** Every sampled file misses on the same base, `DocPut`. That is not a
+  variable: `public CDoc *DocPut(CTask *task=NULL)` in `Adam/DolDoc/DocDblBuf.HC` is
+  a function whose parameters all have defaults, and HolyC lets it be written without
+  parentheses - `DocPut->flags`, and `if (DocPut==doc)` in `Demo/Spy.HC`. `sema`
+  already answers a bare function name with its return type; what is missing is
+  emitting the call.
+- **The 6.** `class MySpring` is defined three times in the mirror with different
+  fields: `Demo/Games/Squirt.HC` (one), `Apps/Strut/Strut.HC` (two),
+  `Apps/X-Caliber/X-Caliber.HC`. One file's layout is winning for another file's
+  class, which is the rule the prelude builder already applies to globals.
+
+The 51 are structural: no front end makes a file compile against a name the corpus
+never declares. `TEXT_COLS`, `TEXT_ROWS`, `argc` and `DocPut` were each checked with
+`grep -a` over all 507 files - eight of the corpus files are CP437 and a plain grep
+skips them as binary, which is how a first version of this count could have been
+wrong.
