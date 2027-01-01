@@ -414,6 +414,14 @@ class Gen:
                 self.emit("    %s = %s + 1;" % (r.choice(self.ints), a))
                 self.emit("  }")
                 self.emit("}")
+        # Print the values as well as folding them into the exit code. An exit code
+        # is one number out of a whole program: two builds can agree on it while
+        # disagreeing about everything on the way there, which is exactly the kind
+        # of silent wrong answer this tool exists to find.
+        for v in self.ints:
+            self.emit('"%%d\\n", (I64)%s;' % v)
+        for v in self.floats:
+            self.emit('"%%f\\n", (F64)%s;' % v)
         # fold everything into one answer, kept in 0..127 so it is an exit code
         parts = ["(%s & 63)" % v for v in self.ints]
         if self.floats:
@@ -435,6 +443,11 @@ def wrap_c(body):
     body = re.sub(r"class (\w+)\s*\n\s*\{\n(.*?)\n\s*\};",
                   lambda m: "typedef struct\n{\n%s\n} %s;" % (m.group(2), m.group(1)),
                   body, flags=re.S)
+    # A HolyC print statement is C's `printf` with the same arguments, so each
+    # generated print line becomes the C twin of itself.
+    body = re.sub(r'^(\s*)"([^"]*)",\s*(.+);\s*$',
+                  lambda m: '%sprintf("%s", %s);' % (m.group(1), m.group(2), m.group(3)),
+                  body, flags=re.M)
     return "\n".join(head) + "\n" + body.replace("I64 main()", "int main()") + "\n"
 
 
@@ -460,14 +473,21 @@ def one(seed, keep):
     l = run("gcc -w -no-pie -o %s/p.c.bin %s/p.c 2>%s/c.err" % (d, d, d))
     if l.returncode != 0:
         return ("crefused", open(d + "/c.err").read().strip().splitlines()[:2])
-    h = subprocess.run([d + "/p.holy"]).returncode
-    cc = subprocess.run([d + "/p.c.bin"]).returncode
-    if h != cc:
+    h = subprocess.run([d + "/p.holy"], capture_output=True, text=True)
+    cc = subprocess.run([d + "/p.c.bin"], capture_output=True, text=True)
+    if h.returncode != cc.returncode or h.stdout != cc.stdout:
         if keep:
             open("%s/fail-%d.HC" % (d, seed), "w").write(holyc)
             open("%s/fail-%d.c" % (d, seed), "w").write(c)
-        return ("mismatch", (h, cc))
-    return ("ok", h)
+        hl = h.stdout.splitlines()
+        cl = cc.stdout.splitlines()
+        first = next((i for i in range(min(len(hl), len(cl))) if hl[i] != cl[i]),
+                     min(len(hl), len(cl)))
+        detail = (h.returncode, cc.returncode,
+                  cl[first] if first < len(cl) else "<c ends>",
+                  hl[first] if first < len(hl) else "<holyc ends>")
+        return ("mismatch", detail)
+    return ("ok", h.returncode)
 
 
 def main():
