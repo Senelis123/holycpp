@@ -4906,12 +4906,22 @@ impl Codegen {
                             let _ = writeln!(self.out, "  push qword ptr [rax+{}]", 8 * w);
                         }
                     } else if words[i] == 2 {
-                        self.lvalue_from = "call-stack";
-                        if !self.lvalue_addr(arg) {
-                            return;
+                        if is_addressable(arg) {
+                            self.lvalue_from = "call-stack";
+                            if !self.lvalue_addr(arg) {
+                                return;
+                            }
+                            self.out.push_str("  push qword ptr [rax+8]\n");
+                            self.out.push_str("  push qword ptr [rax]\n");
+                        } else {
+                            // A class of nine to sixteen bytes that comes back from a
+                            // call has no address of its own; it is in rax:rdx. With
+                            // the six integer registers already spent, the class goes
+                            // on the stack like any other, second word first so the
+                            // first lands at the lower address.
+                            self.expr(arg);
+                            self.out.push_str("  push rdx\n  push rax\n");
                         }
-                        self.out.push_str("  push qword ptr [rax+8]\n");
-                        self.out.push_str("  push qword ptr [rax]\n");
                     } else if conv[i] != ArgConv::None {
                         // A converted argument on the stack still occupies a full
                         // eight-byte slot: a double, an integer, or a four-byte
