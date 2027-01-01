@@ -525,7 +525,7 @@ two programs as one unit: each file means its own definition. So every definitio
 and a name - a class or a global - resolves to the definition the using file wrote, then
 one from the same directory, then the last in the program: the same rule in the semantic
 pass and in the backend, so the two cannot disagree about an offset. Measured on the full
-mirror: the project's semantic errors fall from 1,976 to 89 and its backend refusals from
+mirror: the project's semantic errors fall from 1,976 to 63 and its backend refusals from
 3,081 to 1,118, and the field collisions drop from 903 to 21, all of them semantic - the
 backend now reports none. What is left of them is the collision one level down, a name that
 is an `I32` in one file and a class instance in another, and a function defined twice with
@@ -540,10 +540,10 @@ dot, where it names a field rather than a macro. A file also sees the classes wr
 several programs define the same class name differently: `Unit` is a checkers piece in one
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
 that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 880 classes,
-1,507 globals, 49,447 checked calls and 87,204 checked member accesses, in about seven
+1,507 globals, 49,448 checked calls and 87,549 checked member accesses, in about seven
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
-the 507 files parse, 89 semantic errors are reported, and the backend refuses
+the 507 files parse, 63 semantic errors are reported, and the backend refuses
 1,118 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
