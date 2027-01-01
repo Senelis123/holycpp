@@ -400,6 +400,27 @@ impl Codegen {
         if is_addressable(expr) {
             return self.lvalue_addr(expr);
         }
+        // A class of sixteen bytes or less comes back in two registers, so it has no
+        // address of its own. `mk().x` still reads a field of it, and a field needs an
+        // address: spill the words into a temporary this frame owns and take that.
+        if let Expr::Call { .. } = expr {
+            if let Some(ty) = self.expr_type(expr) {
+                if ty.pointers == 0 && ty.array.is_none() {
+                    if let Some(size) = self.class_size(&ty.base) {
+                        if size > 0 && size <= 16 {
+                            self.expr(expr);
+                            let slot = self.mem_temp(size);
+                            let _ = writeln!(self.out, "  mov [rbp{}], rax", slot);
+                            if size > 8 {
+                                let _ = writeln!(self.out, "  mov [rbp{}], rdx", slot + 8);
+                            }
+                            let _ = writeln!(self.out, "  lea rax, [rbp{}]", slot);
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
         if self
             .expr_type(expr)
             .and_then(|t| self.memory_class(&t))
