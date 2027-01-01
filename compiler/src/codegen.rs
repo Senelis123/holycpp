@@ -898,6 +898,89 @@ impl Codegen {
     /// A global's initialiser as (offset, value, width) writes, with the size the
     /// object needs. The size can come from the initialiser itself, because
     /// `I64 a[]={1,2,3}` writes three words where the type says none.
+    /// A `sizeof` in a global initialiser, folded to the number it is worth.
+    ///
+    /// `consteval` folds values, not types: it has no class layouts and no typedefs,
+    /// so `I64 g = sizeof(I64);` was refused as "a value that is not a constant"
+    /// while the same expression worked inside a function. The rewrite runs before
+    /// the fold, so `sizeof(U8)+3` and a `sizeof` nested inside a bigger constant
+    /// expression fold too.
+    /// An integer in rax as a double in xmm0. `cvtsi2sd` reads a signed value, so a
+    /// `U64` above 2^63 came out negative: `(F64)(U64)0xFFFFFFFFFFFFFFDE` answered
+    /// -34.000000 where C answers 18446744073709551616.000000. The unsigned form
+    /// halves the value, converts that, and doubles it back - the same sequence gcc
+    /// emits.
+    fn int_to_double(&mut self, unsigned64: bool) {
+        if !unsigned64 {
+            self.out.push_str("  cvtsi2sd xmm0, rax\n");
+            return;
+        }
+        let n = self.label;
+        self.label += 1;
+        let _ = writeln!(self.out, "  test rax, rax\n  js .Lneg{}", n);
+        self.out.push_str("  cvtsi2sd xmm0, rax\n");
+        let _ = writeln!(self.out, "  jmp .Ldone{}", n);
+        let _ = writeln!(self.out, ".Lneg{}:", n);
+        self.out.push_str(
+            "  mov rcx, rax\n  shr rcx, 1\n  and rax, 1\n  or rcx, rax\n  cvtsi2sd xmm0, rcx\n  addsd xmm0, xmm0\n",
+        );
+        let _ = writeln!(self.out, ".Ldone{}:", n);
+    }
+
+    /// A `U64` needs the unsigned conversion; every narrower unsigned type fits in a
+    /// signed 64-bit value, so `cvtsi2sd` is right for it.
+    fn is_u64(ty: &Type) -> bool {
+        ty.pointers == 0 && ty.array.is_none() && matches!(ty.base.as_str(), "U64" | "U0")
+    }
+
+    /// What a `sizeof` in a constant is worth: a pointer and an array by their whole
+    /// size, a class by its layout, everything else by the width of its type. This is
+    /// the same rule the function-level `sizeof` uses, kept in one place so a global
+    /// initialiser cannot answer a different number than the same expression inside
+    /// a function.
+    fn size_value(&self, ty: &Type) -> i64 {
+        if ty.pointers > 0 || ty.array.is_some() {
+            self.size_of_ty(ty)
+        } else {
+            self.class_size(&ty.base).unwrap_or_else(|| self.size_of_ty(ty))
+        }
+    }
+
+    fn fold_sizes(&self, expr: &Expr) -> Expr {
+        match expr {
+            Expr::SizeofType(ty) => Expr::Int(self.size_value(ty)),
+            Expr::SizeofExpr(inner) => match self.expr_type(inner) {
+                Some(ty) => Expr::Int(self.size_value(&ty)),
+                // `sizeof(CD3I32)` names a type rather than a value, and a class
+                // name has no type of its own here; the layout does.
+                None => match inner.as_ref() {
+                    Expr::Ident(name) => match self.class_size(name) {
+                        Some(size) => Expr::Int(size),
+                        None => expr.clone(),
+                    },
+                    _ => expr.clone(),
+                },
+            },
+            Expr::Unary { op, expr: inner } => Expr::Unary {
+                op: *op,
+                expr: Box::new(self.fold_sizes(inner)),
+            },
+            Expr::Binary { op, lhs, rhs } => Expr::Binary {
+                op: *op,
+                lhs: Box::new(self.fold_sizes(lhs)),
+                rhs: Box::new(self.fold_sizes(rhs)),
+            },
+            Expr::Cast { ty, expr: inner } => Expr::Cast {
+                ty: ty.clone(),
+                expr: Box::new(self.fold_sizes(inner)),
+            },
+            Expr::Init(items) => {
+                Expr::Init(items.iter().map(|i| self.fold_sizes(i)).collect())
+            }
+            other => other.clone(),
+        }
+    }
+
     fn global_data(&mut self, ty: &Type, init: &Expr) -> Result<(i64, Vec<(i64, SlotValue, u8)>), String> {
         let mut flat = Vec::new();
         flatten_init(init, &mut flat);
@@ -1126,7 +1209,7 @@ impl Codegen {
                     continue;
                 }
             }
-            let folded = crate::consteval::eval(value, &std::collections::HashMap::new())
+            let folded = crate::consteval::eval(&self.fold_sizes(value), &std::collections::HashMap::new())
                 .ok_or_else(|| "a value that is not a constant".to_string())?;
             if !folded.integer && *width < 8 {
                 return Err("a float in an integer slot".to_string());
@@ -2810,9 +2893,14 @@ impl Codegen {
                     (true, false) => self
                         .out
                         .push_str("  movq xmm0, rax\n  cvttsd2si rax, xmm0\n"),
-                    (false, true) => self
-                        .out
-                        .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n"),
+                    (false, true) => {
+                        let unsigned64 = self
+                            .expr_type(inner)
+                            .map(|t| Self::is_u64(&t))
+                            .unwrap_or(false);
+                        self.int_to_double(unsigned64);
+                        self.out.push_str("  movq rax, xmm0\n");
+                    }
                     _ => {
                         // A cast to a narrow integer truncates: `(U8)540` is 28.
                         // Before this the cast only converted between a float and
@@ -3281,14 +3369,22 @@ impl Codegen {
                     // double, so a program that should have answered 36 answered 0.
                     self.expr(lhs);
                     if self.value_is_float(lhs) == Some(false) {
-                        self.out
-                            .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n");
+                        let unsigned64 = self
+                            .expr_type(lhs)
+                            .map(|t| Self::is_u64(&t))
+                            .unwrap_or(false);
+                        self.int_to_double(unsigned64);
+                        self.out.push_str("  movq rax, xmm0\n");
                     }
                     self.out.push_str("  push rax\n");
                     self.expr(rhs);
                     if self.value_is_float(rhs) == Some(false) {
-                        self.out
-                            .push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n");
+                        let unsigned64 = self
+                            .expr_type(rhs)
+                            .map(|t| Self::is_u64(&t))
+                            .unwrap_or(false);
+                        self.int_to_double(unsigned64);
+                        self.out.push_str("  movq rax, xmm0\n");
                     }
                     self.out
                         .push_str("  movq xmm1, rax\n  pop rax\n  movq xmm0, rax\n");
