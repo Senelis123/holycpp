@@ -979,3 +979,12 @@ fn running_out_of_integer_registers_leaves_the_vector_ones_free() {
     assert!(a.contains("movq xmm1, rax"), "{}", a);
     assert!(a.contains("sub rsp, 8"), "{}", a);
 }
+
+#[test]
+fn an_indirect_call_returns_the_type_its_pointer_names() {
+    // `F64 (*p)(F64)=Twice; p(1.5)` had no type at all, so its result went to an
+    // integer register and a `%f` print of it read whatever xmm0 held.
+    let a = asm("F64 Twice(F64 x)\n{\n  return x*2.0;\n}\nI64 main()\n{\n  F64 (*p)(F64)=Twice;\n  \"%f\\n\", p(1.5);\n  return 0;\n}\n");
+    assert!(a.contains("call r11\n  movq rax, xmm0"), "{}", a);
+    assert!(a.contains("mov al, 1"), "{}", a);
+}
