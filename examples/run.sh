@@ -129,6 +129,7 @@ check globalnull 42
 check globptr 237
 # An array of classes passed to a pointer parameter, indexed in a loop.
 check classparam 42
+check classstr 42
 # An array of pointers: one frame slot per element, and a field through each.
 check ptrarray 42
 # A local initialiser list in braces, over a class array and a word array.
