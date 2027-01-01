@@ -102,3 +102,20 @@ fn a_file_may_define_a_function_the_tree_already_has() {
     let (_, sema_errors) = holycpp::sema::check_with(&program, &[&prelude]);
     assert!(sema_errors.is_empty(), "{:?}", sema_errors);
 }
+
+#[test]
+fn a_varargs_body_reads_argc_and_argv_as_declared_names() {
+    // The two names a `...` function binds are not unresolved: counting them as
+    // unknown would report every varargs function in the mirror.
+    let (stats, errors) = check(&program(
+        "U0 F(I64 a,...)\n{\n  I64 n=argc;\n  U8 *p=argv[0];\n}\n",
+    ));
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(stats.unresolved_names, 0);
+}
+
+#[test]
+fn a_plain_function_has_no_argc() {
+    let (stats, _) = check(&program("U0 F(I64 a)\n{\n  I64 n=argc;\n}\n"));
+    assert_eq!(stats.unresolved_names, 1);
+}
