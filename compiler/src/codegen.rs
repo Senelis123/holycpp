@@ -46,6 +46,15 @@ enum ArgConv {
     FloatToInt,
 }
 
+/// One definition of a class name: its fields, and where in the program it came from.
+#[derive(Clone, Debug)]
+pub struct ClassLayout {
+    pub fields: Vec<(String, i64, Type)>,
+    /// The item's position in the program, so a use site can be matched to the
+    /// definition that was in scope when it was written.
+    pub item: usize,
+}
+
 pub struct Codegen {
     out: String,
     errors: Vec<CodegenError>,
@@ -110,7 +119,11 @@ pub struct Codegen {
     /// Where `continue` jumps: the assembler label that starts the next iteration.
     continues: Vec<String>,
     /// Field layout for every class defined in this file: name -> (offset, type).
-    layouts: std::collections::HashMap<String, Vec<(String, i64, Type)>>,
+    /// Every definition of each class name, in the order the program wrote them. A
+    /// tree defines the same name in several files - `MyMass` is seven files in the
+    /// mirror, `MySpring` six - and each file means its own. The last definition is
+    /// the one a use site gets until it can say which file it is in.
+    layouts: std::collections::HashMap<String, Vec<ClassLayout>>,
     /// Total size of each class.
     sizes: std::collections::HashMap<String, i64>,
     /// The class each class extends, so a field lookup can walk up.
@@ -778,37 +791,45 @@ impl Codegen {
     /// Lay out every class in a program, parents first. A class that extends
     /// another needs its parent's size, and the file order does not always give
     /// that, so this goes in passes.
+    /// The fields a class name has at this point in the program: the last definition
+    /// written, which is what a single-namespace compilation does. When the use site
+    /// can name its own file, this is where that choice will be made.
+    fn fields_of(&self, name: &str) -> Option<&Vec<(String, i64, Type)>> {
+        self.layouts.get(name).and_then(|v| v.last()).map(|l| &l.fields)
+    }
+
     fn lay_out_classes(&mut self, program: &Program) {
-        let classes: Vec<&ClassDef> = program
+        let classes: Vec<(usize, &ClassDef)> = program
             .items
             .iter()
-            .filter_map(|i| match i {
-                Item::Class(c) => Some(c),
+            .enumerate()
+            .filter_map(|(index, i)| match i {
+                Item::Class(c) => Some((index, c)),
                 _ => None,
             })
             .collect();
-        let mut pending: Vec<&ClassDef> = classes;
+        let mut pending: Vec<(usize, &ClassDef)> = classes;
         let mut guard = 0;
         while !pending.is_empty() && guard < 32 {
             guard += 1;
             let before = pending.len();
-            let mut deferred: Vec<&ClassDef> = Vec::new();
-            for class in pending.drain(..) {
+            let mut deferred: Vec<(usize, &ClassDef)> = Vec::new();
+            for (index, class) in pending.drain(..) {
                 let ready = match &class.parent {
                     Some(parent) => self.layouts.contains_key(parent),
                     None => true,
                 };
                 if ready {
-                    self.layout(class);
+                    self.layout(class, index);
                 } else {
-                    deferred.push(class);
+                    deferred.push((index, class));
                 }
             }
             if deferred.len() == before {
                 // A cycle, or a parent defined outside this program: lay the rest
                 // out as they are rather than loop forever.
-                for class in deferred {
-                    self.layout(class);
+                for (index, class) in deferred {
+                    self.layout(class, index);
                 }
                 break;
             }
@@ -964,7 +985,7 @@ impl Codegen {
             None => 1,
         };
         if is_class {
-            let fields = self.layouts.get(&bare.base).cloned().unwrap_or_default();
+            let fields = self.fields_of(&bare.base).cloned().unwrap_or_default();
             for i in 0..count {
                 let base = offset + i * element;
                 for (_, off, fty) in &fields {
@@ -1133,7 +1154,7 @@ impl Codegen {
                 ..ty.clone()
             };
             let row = self.size_of_ty(&elem);
-            let fields = self.layouts.get(&ty.base).cloned();
+            let fields = self.fields_of(&ty.base).cloned();
             if let Some(fields) = fields {
                 if row > 0 && !fields.is_empty() && flat.len() % fields.len() == 0 {
                     let mut writes = Vec::new();
@@ -1230,7 +1251,7 @@ impl Codegen {
                 array: None,
                 ..ty.clone()
             });
-            let first_text = self.layouts.get(&ty.base).and_then(|fields| {
+            let first_text = self.fields_of(&ty.base).and_then(|fields| {
                 fields.first().and_then(|(_, off, fty)| {
                     if *off == 0
                         && fty.pointers == 0
@@ -1406,14 +1427,14 @@ impl Codegen {
     /// the whole rounded up to the largest alignment. A field whose size is unknown is
     /// laid out as a word and the class is marked unresolvable, because a wrong offset
     /// is a silent miscompile.
-    fn layout(&mut self, class: &ClassDef) {
+    fn layout(&mut self, class: &ClassDef, index: usize) {
         // `class MyMass:CMass` starts at the end of its parent, so the inherited
         // fields keep their offsets.
         let mut fields = Vec::new();
         let mut offset: i64 = 0;
         let mut align: i64 = 1;
         if let Some(parent) = &class.parent {
-            if let Some(inherited) = self.layouts.get(parent).cloned() {
+            if let Some(inherited) = self.fields_of(parent).cloned() {
                 offset = self.sizes.get(parent).copied().unwrap_or(0);
                 align = 8;
                 fields = inherited;
@@ -1481,7 +1502,10 @@ impl Codegen {
                 }
             }
             self.sizes.insert(class.name.clone(), total);
-            self.layouts.insert(class.name.clone(), fields);
+            self.layouts
+                .entry(class.name.clone())
+                .or_default()
+                .push(ClassLayout { fields, item: index });
             self.parents
                 .insert(class.name.clone(), class.parent.clone());
         }
@@ -1516,8 +1540,7 @@ impl Codegen {
         let mut depth = 0;
         while let Some(name) = current {
             if let Some(found) = self
-                .layouts
-                .get(&name)?
+                .fields_of(&name)?
                 .iter()
                 .find(|(n, _, _)| n == field)
                 .map(|(_, off, ty)| (*off, ty.clone()))
@@ -1544,7 +1567,7 @@ impl Codegen {
         if ty.pointers > 0 || ty.array.is_some() {
             return None;
         }
-        let fields = self.layouts.get(&ty.base)?.clone();
+        let fields = self.fields_of(&ty.base)?.clone();
         let size = self.size_of_ty(ty);
         if size <= 0 {
             return None;
