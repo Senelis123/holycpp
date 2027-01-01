@@ -404,3 +404,92 @@ fn a_function_can_return_a_function_pointer() {
     assert!(f.body.is_some());
     assert_eq!(f.ret.pointers, 1, "its return type is a pointer");
 }
+
+/// A parsed program, with the signatures of the function pointers it declares.
+fn program(src: &str) -> holycpp::ast::Program {
+    let tokens = lex(src).expect("lex");
+    let (program, errors) = parse(&tokens, src);
+    assert!(errors.is_empty(), "unexpected errors: {:?}", errors);
+    program
+}
+
+fn decl<'a>(program: &'a holycpp::ast::Program, name: &str) -> &'a Item {
+    program
+        .items
+        .iter()
+        .find(|i| matches!(i, Item::Decl(d) if d.name == name))
+        .unwrap_or_else(|| panic!("no declaration of {}", name))
+}
+
+#[test]
+fn a_function_pointer_keeps_its_parameter_types() {
+    // `F64 dadd(F64,F64); F64 (*dp)(F64,F64)=dadd; dp(7,1.25)` answers 1.25 without
+    // this and 8.25 with it: a call through a pointer had no parameter types, so it
+    // passed 7 as an I64 where an F64 was wanted. The parser read the signature and
+    // threw it away; it is kept now.
+    let p = program("F64 dadd(F64 a,F64 b)\n{\n  return a+b;\n}\nF64 (*dp)(F64,F64)=dadd;\n");
+    let Item::Decl(d) = decl(&p, "dp") else {
+        panic!("expected a declaration");
+    };
+    assert_eq!(d.ty.pointers, 1);
+    let sig = p.fn_sig(&d.ty).expect("the pointer keeps its signature");
+    assert_eq!(sig.params.len(), 2);
+    for param in &sig.params {
+        assert_eq!(param.base, "F64");
+        assert_eq!(param.pointers, 0);
+    }
+    assert!(!sig.varargs);
+}
+
+#[test]
+fn a_signature_carries_a_pointer_and_a_varargs() {
+    let p = program("I64 (*fp)(U8 *,I64,...);\n");
+    let Item::Decl(d) = decl(&p, "fp") else {
+        panic!("expected a declaration");
+    };
+    let sig = p.fn_sig(&d.ty).expect("the pointer keeps its signature");
+    assert_eq!(sig.params.len(), 2);
+    assert_eq!(sig.params[0].base, "U8");
+    assert_eq!(sig.params[0].pointers, 1);
+    assert!(sig.varargs);
+}
+
+#[test]
+fn two_function_pointers_in_one_statement_keep_their_own_signatures() {
+    // One statement, two declarators, two different signatures: the span of the
+    // pointer type is the `(` of its own declarator, so they do not collide.
+    let p = program("F64 (*a)(F64), (*b)(I64);\n");
+    let (Item::Decl(a), Item::Decl(b)) = (decl(&p, "a"), decl(&p, "b")) else {
+        panic!("expected two declarations");
+    };
+    assert_eq!(p.fn_sig(&a.ty).expect("a").params[0].base, "F64");
+    assert_eq!(p.fn_sig(&b.ty).expect("b").params[0].base, "I64");
+    assert_eq!(p.fn_sig(&a.ty).unwrap().params.len(), 1);
+}
+
+#[test]
+fn a_function_pointer_parameter_keeps_its_signature() {
+    // `U0 Apply(I64 (*cb)(F64))` - the parameter is a pointer, and a call through it
+    // inside the body needs the F64.
+    let p = program("U0 Apply(I64 (*cb)(F64))\n{\n}\n");
+    let Item::Function(f) = &p.items[0] else {
+        panic!("expected a function");
+    };
+    assert_eq!(f.params.len(), 1);
+    assert_eq!(f.params[0].name, "cb");
+    let sig = p.fn_sig(&f.params[0].ty).expect("the parameter keeps its signature");
+    assert_eq!(sig.params.len(), 1);
+    assert_eq!(sig.params[0].base, "F64");
+}
+
+#[test]
+fn a_plain_pointer_has_no_signature() {
+    // A name that is a pointer and not a function pointer must not answer one, or a
+    // call through it would convert arguments to a signature that does not exist.
+    let p = program("I64 *p;\nI64 x;\n");
+    let Item::Decl(d) = decl(&p, "p") else {
+        panic!("expected a declaration");
+    };
+    assert!(p.fn_sig(&d.ty).is_none());
+    assert!(p.fn_sigs.is_empty());
+}
