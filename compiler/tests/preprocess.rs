@@ -251,3 +251,29 @@ fn a_stray_endif_leaves_the_code_around_it_alone() {
     let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
     assert!(texts.contains(&"42"), "{:?}", texts);
 }
+
+#[test]
+fn a_case_range_bound_is_a_macro_use() {
+    // `case IET_REL_I0...IET_IMM_I64:` is a range, not a member access. The second
+    // dot of `...` used to hide the upper bound from the expander, so the name
+    // reached the backend with no declaration behind it.
+    let src = "I64 F(I64 x)\n{\n  switch(x) {\n    case 1...IET_IMM_I64: return 1;\n  }\n  return 0;\n}\n";
+    let tokens = lex(src).expect("lex");
+    let mut shared = std::collections::HashMap::new();
+    shared.insert("IET_IMM_I64".to_string(), lex("11").expect("lex"));
+    let expanded = holycpp::preprocess::expand_defines_with(&tokens, src, &shared);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(!texts.contains(&"IET_IMM_I64"), "{:?}", texts);
+    assert!(texts.contains(&"11"), "{:?}", texts);
+}
+
+#[test]
+fn a_field_name_is_still_a_field_after_a_range_expands() {
+    // The rule that hides a member name from the expander still holds everywhere
+    // except on the dot that closes `...`.
+    let src = "#define flags 3\nI64 F(I64 x,CDoc *s)\n{\n  switch(x) {\n    case 1...2: return s.flags;\n  }\n  return 0;\n}\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"flags"), "{:?}", texts);
+}
