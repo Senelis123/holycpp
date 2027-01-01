@@ -218,6 +218,17 @@ there: across the whole mirror the name appears once, in the type-name string ta
 four-byte `F32` would change the size of no compiled corpus file. It is still eight bytes here,
 for the reason written down above.
 
+A call whose result is assigned left the stack eight bytes off 16-byte alignment at the call,
+which nothing noticed until a stdlib lane linked a real `malloc`: the assignment pushes the
+destination address, the call's padding was computed from the argument count alone, and the padding
+was pushed after that address and never released, so the assignment popped the padding and stored
+through a garbage pointer. `U8 *p; p = malloc(16); p[0]=7;` compiled, linked and segfaulted inside
+`malloc`'s aligned move. The padding now counts the pushes already on the stack (a `stack_extra`
+counter, incremented by the assignment's address push and by a variadic call's arguments) and is
+released with the arguments, so `examples/abi/calls` can call `malloc` through `alloclong` and print
+7 the way gcc does. `abs(-7)` never showed it because a callee that touches no aligned memory does
+not care.
+
 A direct call to `printf` used to be refused: `printf("v=%f\n",d);` stopped with "unknown name
 printf in the backend", because the print statement was the only place this backend set `al` and
 placed the variadic arguments. The print statement and a `printf` call are the same thing spelled
