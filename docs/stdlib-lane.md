@@ -21,7 +21,7 @@ arithmetic probe.
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree` |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
-| `stdlib/map.HC` | a hash map from `I64` to `I64`: `MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash` |
+| `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`) |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
 A program uses it with one line and one flag:
@@ -82,10 +82,11 @@ ok   test_list (24 checks)
 ok   test_map (21 checks)
 ok   test_math (39 checks)
 ok   test_mem (18 checks)
+ok   test_smap (19 checks)
 ok   test_sort (15 checks)
 ok   test_str (48 checks)
 ok   test_vec (24 checks)
-all 7 stdlib tests passed
+all 8 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -96,7 +97,8 @@ different implementation on purpose:
 - `test_sort.c` sorts with libc's `qsort` and searches by linear scan, where the
   HolyC++ test sorts with its own quicksort and searches by binary search.
 - `test_map.c` is not a hash table at all. It is two arrays and a linear scan, so a key
-  that the hash table puts in the wrong slot has nowhere to hide.
+  that the hash table puts in the wrong slot has nowhere to hide. `test_smap.c` does the
+  same for string keys, with `strdup` and `strcmp` over a flat list.
 - `test_list.c` allocates its nodes with `malloc` and frees them; the HolyC++ list takes
   them from the arena.
 - `test_vec.c` grows with `realloc`; `test_mem.c` implements the documented arena rule
@@ -109,13 +111,14 @@ ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
 ok   test_mem agrees with gcc (18 lines)
+ok   test_smap agrees with gcc (19 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 7 stdlib tests agree with gcc
+all 8 stdlib tests agree with gcc
 ```
 
-That is 189 lines of agreement across seven data structures. Two of the lines caught
+That is 208 lines of agreement across eight tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -143,8 +146,9 @@ wrong.
 
 ## What is not here yet
 
-- `map.HC` maps `I64` to `I64` only. A generic map needs either a size parameter and
-  `memcpy`-style byte moves or a macro layer, and the language has neither yet.
+- Both maps store an `I64` value. A map of arbitrary records needs an element size and
+  `memcpy`-style byte moves, and a map of structs by value is the next thing a compiler
+  would ask for.
 - Strings are `U8*` and nothing owns them. A `Str` with a length and an arena-backed
   buffer is the next file, and it is the one a parser will want.
 - No file I/O, no formatting beyond `I64ToStr`, no float formatting.

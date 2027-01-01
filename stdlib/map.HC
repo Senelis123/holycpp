@@ -10,6 +10,7 @@
 #ifndef HC_MAP_HC
 #define HC_MAP_HC
 #include "mem.HC"
+#include "str.HC"
 
 class Map
 {
@@ -225,6 +226,247 @@ I64 MapValueSum(Map *m)
     if (m->state[i] == 1)
       sum = sum + m->vals[i];
   return sum;
+}
+
+
+// ---- SMap: the same table with strings for keys ----------------------------------
+//
+// A compiler lives on string tables - keywords, identifiers, interned names - so the
+// map above is not much use without a version that takes a `U8*`. The key is copied
+// into the arena on the way in, so a caller's buffer can be reused or overwritten
+// afterwards and the table keeps the text it was given.
+class SMap
+{
+  U8 **keys;
+  I64 *vals;
+  U8 *state;
+  I64 cap;
+  I64 len;
+  I64 tomb;
+  I64 mark;
+};
+
+// FNV-1a over the bytes, then a final mix so short keys spread out.
+U64 SMapHash(U8 *s)
+{
+  U64 h;
+  I64 i;
+  h = 0x811c9dc5;
+  for (i = 0; s[i]; i++) {
+    h = h ^ (U64)s[i];
+    h = h * 0x01000193;
+  }
+  h = h ^ (h >> 16);
+  h = h * 0x85ebca6b;
+  h = h ^ (h >> 13);
+  return h;
+}
+
+I64 SMapInit(SMap *m, I64 want)
+{
+  I64 cap;
+  cap = MapCapFor(want);
+  m->keys = (U8 **)MemAlloc(cap * sizeof(U8 *));
+  m->vals = (I64 *)MemAlloc(cap * sizeof(I64));
+  m->state = (U8 *)MemAlloc(cap);
+  m->cap = 0;
+  m->len = 0;
+  m->tomb = 0;
+  m->mark = 0;
+  if (m->keys == NULL || m->vals == NULL || m->state == NULL)
+    return 0;
+  m->cap = cap;
+  return 1;
+}
+
+I64 SMapSlot(SMap *m, U8 *key, I64 *found)
+{
+  U64 h;
+  I64 mask;
+  I64 at;
+  I64 i;
+  I64 first_tomb;
+  if (m->cap < 1) {
+    *found = 0;
+    return -1;
+  }
+  mask = m->cap - 1;
+  h = SMapHash(key);
+  at = (I64)(h & (U64)mask);
+  first_tomb = -1;
+  for (i = 0; i < m->cap; i++) {
+    if (m->state[at] == 0) {
+      *found = 0;
+      if (first_tomb >= 0)
+        return first_tomb;
+      return at;
+    }
+    if (m->state[at] == 1 && StrCmp(m->keys[at], key) == 0) {
+      *found = 1;
+      return at;
+    }
+    if (m->state[at] == 2 && first_tomb < 0)
+      first_tomb = at;
+    at = (at + 1) & mask;
+  }
+  *found = 0;
+  return first_tomb;
+}
+
+I64 SMapGrow(SMap *m)
+{
+  SMap bigger;
+  I64 i;
+  I64 found;
+  I64 slot;
+  if (!SMapInit(&bigger, m->cap * 2))
+    return 0;
+  for (i = 0; i < m->cap; i++) {
+    if (m->state[i] == 1) {
+      slot = SMapSlot(&bigger, m->keys[i], &found);
+      bigger.keys[slot] = m->keys[i];
+      bigger.vals[slot] = m->vals[i];
+      bigger.state[slot] = 1;
+      bigger.len = bigger.len + 1;
+    }
+  }
+  m->keys = bigger.keys;
+  m->vals = bigger.vals;
+  m->state = bigger.state;
+  m->cap = bigger.cap;
+  m->len = bigger.len;
+  m->tomb = 0;
+  return 1;
+}
+
+// The key copied into the arena, so the caller keeps ownership of its own buffer.
+U8 *SMapKeyCopy(U8 *key)
+{
+  I64 n;
+  I64 i;
+  U8 *copy;
+  n = StrLen(key);
+  copy = MemAlloc(n + 1);
+  if (copy == NULL)
+    return NULL;
+  for (i = 0; i < n; i++)
+    copy[i] = key[i];
+  copy[n] = 0;
+  return copy;
+}
+
+// 1 when the key was new, 0 when an existing value was replaced, -1 when the table
+// could not grow or the key could not be copied.
+I64 SMapPut(SMap *m, U8 *key, I64 v)
+{
+  I64 found;
+  I64 slot;
+  U8 *copy;
+  if (m->cap < 1)
+    return -1;
+  if ((m->len + m->tomb + 1) * 4 >= m->cap * 3) {
+    if (!SMapGrow(m))
+      return -1;
+  }
+  slot = SMapSlot(m, key, &found);
+  if (slot < 0)
+    return -1;
+  if (found) {
+    m->vals[slot] = v;
+    return 0;
+  }
+  copy = SMapKeyCopy(key);
+  if (copy == NULL)
+    return -1;
+  if (m->state[slot] == 2)
+    m->tomb = m->tomb - 1;
+  m->keys[slot] = copy;
+  m->vals[slot] = v;
+  m->state[slot] = 1;
+  m->len = m->len + 1;
+  return 1;
+}
+
+I64 SMapGet(SMap *m, U8 *key, I64 *out)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return 0;
+  slot = SMapSlot(m, key, &found);
+  if (slot < 0 || !found)
+    return 0;
+  *out = m->vals[slot];
+  return 1;
+}
+
+I64 SMapHas(SMap *m, U8 *key)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return 0;
+  slot = SMapSlot(m, key, &found);
+  if (slot < 0)
+    return 0;
+  return found;
+}
+
+I64 SMapDel(SMap *m, U8 *key)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return 0;
+  slot = SMapSlot(m, key, &found);
+  if (slot < 0 || !found)
+    return 0;
+  m->state[slot] = 2;
+  m->len = m->len - 1;
+  m->tomb = m->tomb + 1;
+  return 1;
+}
+
+I64 SMapLen(SMap *m)
+{
+  return m->len;
+}
+
+I64 SMapCap(SMap *m)
+{
+  return m->cap;
+}
+
+I64 SMapValueSum(SMap *m)
+{
+  I64 i;
+  I64 sum;
+  sum = 0;
+  for (i = 0; i < m->cap; i++)
+    if (m->state[i] == 1)
+      sum = sum + m->vals[i];
+  return sum;
+}
+
+// The length of every key added up, so a test can see the whole table in one number.
+I64 SMapKeyBytes(SMap *m)
+{
+  I64 i;
+  I64 sum;
+  sum = 0;
+  for (i = 0; i < m->cap; i++)
+    if (m->state[i] == 1)
+      sum = sum + StrLen(m->keys[i]);
+  return sum;
+}
+
+U0 SMapClear(SMap *m)
+{
+  I64 i;
+  for (i = 0; i < m->cap; i++)
+    m->state[i] = 0;
+  m->len = 0;
+  m->tomb = 0;
 }
 
 #endif
