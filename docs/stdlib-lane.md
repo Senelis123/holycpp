@@ -22,6 +22,7 @@ arithmetic probe.
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
 | `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), and `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`) |
+| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals, punctuation, `//` comments, and a line counter |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
 A program uses it with one line and one flag:
@@ -78,16 +79,17 @@ expects exit code 42. A test returns 42 when every check inside it passed and 1 
 did not, so the exit code is the answer and nothing has to be read by eye.
 
 ```
-ok   test_list (24 checks)
-ok   test_map (21 checks)
-ok   test_math (39 checks)
-ok   test_mem (18 checks)
-ok   test_rmap (16 checks)
-ok   test_smap (19 checks)
-ok   test_sort (15 checks)
-ok   test_str (48 checks)
-ok   test_vec (24 checks)
-all 9 stdlib tests passed
+ok   test_lex (79 lines)
+ok   test_list (24 lines)
+ok   test_map (21 lines)
+ok   test_math (39 lines)
+ok   test_mem (18 lines)
+ok   test_rmap (16 lines)
+ok   test_smap (19 lines)
+ok   test_sort (15 lines)
+ok   test_str (48 lines)
+ok   test_vec (24 lines)
+all 10 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -104,10 +106,13 @@ different implementation on purpose:
   them from the arena.
 - `test_vec.c` grows with `realloc`; `test_mem.c` implements the documented arena rule
   over one `malloc`'d block.
+- `test_lex.c` is one switch-driven scanning loop, where the HolyC++ lexer is a set of
+  small functions; both tokenize the same HolyC function and print all 79 lines.
 
 Both programs print one line per answer and the lines must match:
 
 ```
+ok   test_lex agrees with gcc (79 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
@@ -117,10 +122,10 @@ ok   test_smap agrees with gcc (19 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 9 stdlib tests agree with gcc
+all 10 stdlib tests agree with gcc
 ```
 
-That is 224 lines of agreement across nine tests. Two of the lines caught
+That is 303 lines of agreement across ten tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -128,21 +133,24 @@ call first and print second rather than leaning on argument order.
 
 ## The examples
 
-`examples/stdlib_map.HC`, `stdlib_text.HC`, `stdlib_queue.HC` and `stdlib_tokens.HC` are
-the first programs written against the library instead of against the compiler, and
-`examples/run.sh` carries them:
+`examples/stdlib_map.HC`, `stdlib_text.HC`, `stdlib_queue.HC`, `stdlib_tokens.HC` and
+`stdlib_lex.HC` are the first programs written against the library instead of against the
+compiler, and `examples/run.sh` carries them:
 
 ```
 check stdlib_map 246
 check stdlib_text 137
 check stdlib_queue 155
 check stdlib_tokens 245
+check stdlib_lex 202
 ```
 
 Each expected code is an independent computation of the same answer: the sum of `k*k`
 for `k < 500` modulo 251, the sum of ten numbers parsed out of a line modulo 256, a
-checksum of forty generated values after a sort, and the sum of name length times value
-over five `name=value` pairs modulo 251. The programs print their intermediate
+checksum of forty generated values after a sort, the sum of name length times value over
+five `name=value` pairs modulo 251, and a token count times weight over a 92-token HolyC
+function modulo 251. Each was computed by an independent scan in Python before the
+program ran. The programs print their intermediate
 work as well (`keys 500 hits 500 sum 41541750`), so a wrong answer shows where it went
 wrong.
 
@@ -150,6 +158,9 @@ wrong.
 
 - A map of strings to records: `SMap` keys are text and `RMap` values are records, but
   not both in one table yet.
+- The lexer handles single-character operators only: `>=` is two puncts, and there are
+  no character literals, no escapes inside strings and no `/* */` comments. A real
+  TempleOS token set needs all three.
 - `RMapGet` returns a pointer into the table, which a grow invalidates. A caller that
   holds one across a put is wrong, and the file says so; a version that returns a copy
   is the safe shape.

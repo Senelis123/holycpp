@@ -15,5 +15,6 @@
 #include "list.HC"
 #include "sort.HC"
 #include "map.HC"
+#include "lex.HC"
 
 #endif

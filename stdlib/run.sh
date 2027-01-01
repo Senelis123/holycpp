@@ -36,7 +36,7 @@ for src in "$here"/tests/*.HC; do
   got=$?
   if [ "$got" = 42 ]; then
     count=$((count + 1))
-    echo "ok   $name ($(wc -l < "$tmp/$name.out") checks)"
+    echo "ok   $name ($(wc -l < "$tmp/$name.out") lines)"
   else
     echo "FAIL $name: exit $got, expected 42"
     sed -n '1,6p' "$tmp/$name.out"
