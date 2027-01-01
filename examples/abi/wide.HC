@@ -45,6 +45,14 @@ class Nest
   Inner in;
   F64 d;
 };
+class DV
+{
+  F64 v[2];
+};
+class IV
+{
+  I64 a[2];
+};
 
 T mkt(I64 a, F64 b, I64 c);
 F64 sumt(T t);
@@ -60,6 +68,12 @@ PP mkpp(I64 *p, I64 *q);
 I64 sumpp(PP x);
 Nest mknest(I64 a, F64 d);
 F64 sumnest(Nest n);
+DV mkdv(F64 x, F64 y);
+F64 sumdv(DV d);
+IV mkiv(I64 x, I64 y);
+I64 sumiv(IV d);
+I64 five(CS s, I64 a, I64 b, I64 c, I64 d, I64 e);
+I64 six(CS s, I64 a, I64 b, I64 c, I64 d, I64 e, I64 f);
 
 I64 g=9;
 
@@ -85,6 +99,12 @@ I64 main()
   "pp=%d\n", sumpp(pp);
   Nest nest=mknest(5,1.5);
   "nest=%f\n", sumnest(nest);
+  DV dv=mkdv(1.5,2.5);
+  "dv=%f\n", sumdv(dv);
+  IV iv=mkiv(3,4);
+  "iv=%d\n", sumiv(iv);
+  "five=%d\n", five(s,1,2,3,4,5);
+  "six=%d\n", six(s,1,2,3,4,5,6);
   "%f %f %f %f %f %f %f %f %f\n", 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0;
   return 0;
 }
