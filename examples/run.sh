@@ -161,6 +161,7 @@ check rowptr 42
 check u64wrap 42
 check typedefs 42
 check rowparam 42
+check f64math 42
 check floatret 42
 check abi7 42
 check arith 42
