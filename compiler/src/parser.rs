@@ -877,6 +877,51 @@ impl<'a> Parser<'a> {
                     }
                     self.expect(Kind::RBracket, "]");
                 }
+                // `I64 (*Pick())(I64)` is a function that returns a function pointer:
+                // the name carries its own parameter list, then the paren that closes
+                // the declarator, then the signature of what it returns - which this
+                // compiler does not need to name, because a function pointer is a
+                // pointer here.
+                if !fp_name.is_empty() && self.at(Kind::LParen) {
+                    let (params, varargs) = self.parse_params();
+                    self.expect(Kind::RParen, ")");
+                    if self.at(Kind::LParen) {
+                        let mut depth = 0i32;
+                        while !self.at(Kind::Eof) {
+                            match self.peek() {
+                                Kind::LParen => {
+                                    depth += 1;
+                                    self.bump();
+                                }
+                                Kind::RParen => {
+                                    depth -= 1;
+                                    self.bump();
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                }
+                                _ => {
+                                    self.bump();
+                                }
+                            }
+                        }
+                    }
+                    let body = if self.at(Kind::LBrace) {
+                        self.parse_block()
+                    } else {
+                        self.eat(Kind::Semicolon);
+                        None
+                    };
+                    items.push(Item::Function(Function {
+                        name: fp_name,
+                        ret: fp_ty,
+                        params,
+                        varargs,
+                        body,
+                        span,
+                    }));
+                    return Some(items);
+                }
                 self.expect(Kind::RParen, ")");
                 // `I64 (*p)[2]` is not a function pointer: the brackets after the
                 // parens belong to what `p` points at, so `p` is a pointer whose
