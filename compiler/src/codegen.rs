@@ -1599,7 +1599,52 @@ impl Codegen {
                             span: Span::default(),
                         })
                     } else {
-                        l.or(r)
+                        // The usual arithmetic conversions: an operand of a narrower
+                        // type converts to the wider one, a type narrower than an
+                        // `int` is promoted to a signed `int` first, and at the same
+                        // width an unsigned operand makes the result unsigned.
+                        // Taking the left operand's type instead made `U32 u; I64 b;
+                        // u-b` a 32-bit subtraction that wrapped: 100-200 answered
+                        // 4294967196 where C answers -100, and a differential run
+                        // against gcc found it.
+                        match (&l, &r) {
+                            (Some(a), Some(b)) => {
+                                let rank = |t: &Type| -> (i64, bool) {
+                                    let size = self.size_of_ty(t);
+                                    if size < 4 {
+                                        return (4, false);
+                                    }
+                                    let unsigned =
+                                        matches!(t.base.as_str(), "U32" | "U64");
+                                    (size, unsigned)
+                                };
+                                let (ls, lu) = rank(a);
+                                let (rs, ru) = rank(b);
+                                let (size, unsigned) = if ls > rs {
+                                    (ls, lu)
+                                } else if rs > ls {
+                                    (rs, ru)
+                                } else {
+                                    (ls, lu || ru)
+                                };
+                                let base = match (size, unsigned) {
+                                    (4, false) => "I32",
+                                    (4, true) => "U32",
+                                    (8, false) => "I64",
+                                    (8, true) => "U64",
+                                    (_, false) => "I64",
+                                    (_, true) => "U64",
+                                };
+                                Some(Type {
+                                    base: base.to_string(),
+                                    pointers: 0,
+                                    array: None,
+                                    more: Vec::new(),
+                                    span: Span::default(),
+                                })
+                            }
+                            _ => l.or(r),
+                        }
                     }
                 }
             },
