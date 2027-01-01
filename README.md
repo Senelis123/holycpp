@@ -260,7 +260,7 @@ written and again where its body is - so every declaration of the name is a cand
 the default comes from the first one whose expression this compilation can paste. On the
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
-compiled count stays 345, the project's refusals stay 2,950, all 187 tests and all 106
+compiled count stays 345, the project's refusals stay 2,950, all 187 tests and all 107
 examples pass, 345 files still assemble with 0 refused, and the probe sweep stays at 565
 pass. What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
