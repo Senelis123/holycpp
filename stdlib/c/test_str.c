@@ -76,10 +76,76 @@ static long str_count(const char *hay, const char *needle)
   return n;
 }
 
+typedef struct { char *data; long len, cap; } Str;
+
+static void str_init(Str *s, long cap)
+{
+  if (cap < 8) cap = 8;
+  s->data = malloc((size_t)cap);
+  s->len = 0;
+  s->cap = cap;
+  s->data[0] = 0;
+}
+
+static int str_reserve(Str *s, long need)
+{
+  long cap;
+  char *grown;
+  if (s->cap >= need) return 1;
+  cap = s->cap < 8 ? 8 : s->cap;
+  while (cap < need) cap *= 2;
+  grown = realloc(s->data, (size_t)cap);
+  if (!grown) return 0;
+  s->data = grown;
+  s->cap = cap;
+  return 1;
+}
+
+static long str_assign(Str *s, const char *text)
+{
+  long n = str_len(text);
+  if (!str_reserve(s, n + 1)) return -1;
+  memcpy(s->data, text, (size_t)n + 1);
+  s->len = n;
+  return n;
+}
+
+static long str_append(Str *s, const char *text)
+{
+  long n = str_len(text);
+  if (!str_reserve(s, s->len + n + 1)) return -1;
+  memcpy(s->data + s->len, text, (size_t)n + 1);
+  s->len += n;
+  return s->len;
+}
+
+static long str_append_char(Str *s, int c)
+{
+  if (!str_reserve(s, s->len + 2)) return -1;
+  s->data[s->len] = (char)c;
+  s->len++;
+  s->data[s->len] = 0;
+  return s->len;
+}
+
+static const char *str_text(Str *s) { return s->data ? s->data : ""; }
+static long str_size(Str *s) { return s->len; }
+static long str_equals(Str *s, const char *text) { return strcmp(str_text(s), text) == 0; }
+static long str_index_of(Str *s, const char *needle) { return str_find(str_text(s), needle); }
+
+static void str_free(Str *s)
+{
+  free(s->data);
+  s->data = NULL;
+  s->len = 0;
+  s->cap = 0;
+}
+
 int main(void)
 {
   char buf[32], small[6];
   const char *s = "hello world", *t = "hello";
+  Str t2;
   long n;
 
   printf("len %ld\n", str_len(s));
@@ -122,6 +188,22 @@ int main(void)
   printf("reverse %s\n", buf);
   printf("count %ld\n", str_count("banana", "an"));
   printf("count_none %ld\n", str_count("banana", "zz"));
+  str_init(&t2, 4);
+  printf("str_init %ld\n", str_size(&t2));
+  printf("str_assign %ld\n", str_assign(&t2, "hello"));
+  printf("str_text %s\n", str_text(&t2));
+  printf("str_append %ld\n", str_append(&t2, " world"));
+  printf("str_append_text %s\n", str_text(&t2));
+  printf("str_appendchar %ld\n", str_append_char(&t2, '!'));
+  printf("str_appendchar_text %s\n", str_text(&t2));
+  printf("str_size %ld\n", str_size(&t2));
+  printf("str_equals %ld\n", str_equals(&t2, "hello world!"));
+  printf("str_equals_no %ld\n", str_equals(&t2, "hello"));
+  printf("str_index %ld\n", str_index_of(&t2, "world"));
+  printf("str_index_none %ld\n", str_index_of(&t2, "zzz"));
+  str_free(&t2);
+  printf("str_free_size %ld\n", str_size(&t2));
+  printf("str_free_text %s\n", str_text(&t2));
   check(str_len(s) == 11, 1);
   check(str_cmp("abc", "abc") == 0, 2);
   return fails ? 1 : 42;

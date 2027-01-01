@@ -14,6 +14,7 @@ class Vec
   I64 *data;
   I64 len;
   I64 cap;
+  I64 mark;
 };
 
 // A capacity of zero or less starts at four.
@@ -21,6 +22,7 @@ U0 VecInit(Vec *v, I64 cap)
 {
   if (cap < 4)
     cap = 4;
+  v->mark = MemMark();
   v->data = (I64 *)MemAlloc(cap * sizeof(I64));
   v->len = 0;
   v->cap = 0;
@@ -135,6 +137,17 @@ I64 VecIndexOf(Vec *v, I64 x)
     if (v->data[i] == x)
       return i;
   return -1;
+}
+
+// The array and every block it grew out of go back to the arena in one step. This is
+// the arena's kind of free: it is only correct when nothing else was allocated since
+// VecInit, which is the rule for everything that allocates from a saved mark.
+U0 VecFree(Vec *v)
+{
+  MemRelease(v->mark);
+  v->data = NULL;
+  v->len = 0;
+  v->cap = 0;
 }
 
 #endif

@@ -52,6 +52,10 @@ I64 Main()
   Check(VecLen(&v) == 1, 1);
   Check(VecGet(&v, 0) == 7, 2);
   Check(VecCap(&v) == 1024, 3);
+  VecFree(&v);
+  "len_free %d\n", VecLen(&v);
+  "cap_free %d\n", VecCap(&v);
+  Check(MemUsed() == 0, 4);
   if (fails)
     return 1;
   return 42;

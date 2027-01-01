@@ -83,4 +83,23 @@ I64 MemFailures()
   return hc_mem_failed;
 }
 
+// A mark is a byte offset into the pool, and MemRelease puts the arena back to one.
+// That is how a Vec hands back the blocks it grew out of without a free list: save a
+// mark, allocate, and release when the whole structure goes away.
+I64 MemMark()
+{
+  return hc_mem_used;
+}
+
+// Everything allocated after `mark` is gone. The peak is history and stays as it was. A
+// mark outside the pool is clamped rather than trusted.
+U0 MemRelease(I64 mark)
+{
+  if (mark < 0)
+    mark = 0;
+  if (mark > hc_mem_used)
+    mark = hc_mem_used;
+  hc_mem_used = mark;
+}
+
 #endif

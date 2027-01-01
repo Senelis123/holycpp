@@ -19,6 +19,7 @@ I64 Main()
   U8 small[6];
   U8 *s;
   U8 *t;
+  Str t2;
   I64 n;
   s = "hello world";
   t = "hello";
@@ -62,6 +63,22 @@ I64 Main()
   "reverse %s\n", buf;
   "count %d\n", StrCount("banana", "an");
   "count_none %d\n", StrCount("banana", "zz");
+  StrInit(&t2, 4);
+  "str_init %d\n", StrSize(&t2);
+  "str_assign %d\n", StrAssign(&t2, "hello");
+  "str_text %s\n", StrText(&t2);
+  "str_append %d\n", StrAppend(&t2, " world");
+  "str_append_text %s\n", StrText(&t2);
+  "str_appendchar %d\n", StrAppendChar(&t2, '!');
+  "str_appendchar_text %s\n", StrText(&t2);
+  "str_size %d\n", StrSize(&t2);
+  "str_equals %d\n", StrEquals(&t2, "hello world!");
+  "str_equals_no %d\n", StrEquals(&t2, "hello");
+  "str_index %d\n", StrIndexOf(&t2, "world");
+  "str_index_none %d\n", StrIndexOf(&t2, "zzz");
+  StrFree(&t2);
+  "str_free_size %d\n", StrSize(&t2);
+  "str_free_text %s\n", StrText(&t2);
   Check(StrLen(s) == 11, 1);
   Check(StrCmp("abc", "abc") == 0, 2);
   if (fails)

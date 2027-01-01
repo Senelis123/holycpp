@@ -14,7 +14,7 @@ U0 Check(I64 ok, I64 id)
 I64 Main()
 {
   U8 *a, *b, *c, *big;
-  I64 i, zeros, distinct;
+  I64 i, zeros, distinct, mark;
   MemInit();
   "used0 %d\n", MemUsed();
   a = MemAlloc(1);
@@ -55,6 +55,17 @@ I64 Main()
   "used_reset %d\n", MemUsed();
   "peak_reset %d\n", MemPeak();
   "failures_reset %d\n", MemFailures();
+  mark = MemMark();
+  "mark %d\n", mark;
+  a = MemAlloc(100);
+  "used_after_mark_alloc %d\n", MemUsed();
+  MemRelease(mark);
+  "used_after_release %d\n", MemUsed();
+  b = MemAlloc(1);
+  "reuse %d\n", b == a;
+  MemRelease(-5);
+  "release_negative %d\n", MemUsed();
+  Check(MemUsed() == 0, 11);
   if (fails)
     return 1;
   return 42;

@@ -28,6 +28,15 @@ static unsigned char *mem_alloc(long bytes)
   return p;
 }
 
+static long mem_mark(void) { return used; }
+
+static void mem_release(long mark)
+{
+  if (mark < 0) mark = 0;
+  if (mark > used) mark = used;
+  used = mark;
+}
+
 static int fails;
 static void check(long ok, long id)
 {
@@ -37,7 +46,7 @@ static void check(long ok, long id)
 int main(void)
 {
   unsigned char *a, *b, *c, *big;
-  long i, zeros, distinct;
+  long i, zeros, distinct, mark;
 
   pool = malloc(POOL);
   mem_init();
@@ -78,6 +87,17 @@ int main(void)
   printf("used_reset %ld\n", used);
   printf("peak_reset %ld\n", peak);
   printf("failures_reset %ld\n", failed);
+  mark = mem_mark();
+  printf("mark %ld\n", mark);
+  a = mem_alloc(100);
+  printf("used_after_mark_alloc %ld\n", used);
+  mem_release(mark);
+  printf("used_after_release %ld\n", used);
+  b = mem_alloc(1);
+  printf("reuse %ld\n", b == a);
+  mem_release(-5);
+  printf("release_negative %ld\n", used);
+  check(used == 0, 11);
   free(pool);
   return fails ? 1 : 42;
 }

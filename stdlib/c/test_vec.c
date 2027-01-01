@@ -42,6 +42,14 @@ static long vec_set(Vec *v, long i, long x)
   v->data[i] = x;
   return 1;
 }
+static void vec_free(Vec *v)
+{
+  free(v->data);
+  v->data = NULL;
+  v->len = 0;
+  v->cap = 0;
+}
+
 static long vec_pop(Vec *v) { return v->len < 1 ? 0 : v->data[--v->len]; }
 static long vec_sum(Vec *v)
 {
@@ -93,6 +101,9 @@ int main(void)
   check(v.len == 1, 1);
   check(vec_get(&v, 0) == 7, 2);
   check(v.cap == 1024, 3);
-  free(v.data);
+  vec_free(&v);
+  printf("len_free %ld\n", v.len);
+  printf("cap_free %ld\n", v.cap);
+  check(v.data == NULL, 4);
   return fails ? 1 : 42;
 }

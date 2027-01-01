@@ -233,6 +233,7 @@ check mixedwidth 63
 check stdlib_map 246
 check stdlib_text 137
 check stdlib_queue 155
+check stdlib_tokens 245
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"

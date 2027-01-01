@@ -15,10 +15,10 @@ arithmetic probe.
 
 | File | What it gives you |
 | --- | --- |
-| `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures` |
+| `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease` |
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
-| `stdlib/str.HC` | `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount` |
-| `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf` |
+| `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
+| `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree` |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
 | `stdlib/map.HC` | a hash map from `I64` to `I64`: `MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash` |
@@ -81,10 +81,10 @@ did not, so the exit code is the answer and nothing has to be read by eye.
 ok   test_list (24 checks)
 ok   test_map (21 checks)
 ok   test_math (39 checks)
-ok   test_mem (13 checks)
+ok   test_mem (18 checks)
 ok   test_sort (15 checks)
-ok   test_str (34 checks)
-ok   test_vec (22 checks)
+ok   test_str (48 checks)
+ok   test_vec (24 checks)
 all 7 stdlib tests passed
 ```
 
@@ -108,14 +108,14 @@ Both programs print one line per answer and the lines must match:
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
-ok   test_mem agrees with gcc (13 lines)
+ok   test_mem agrees with gcc (18 lines)
 ok   test_sort agrees with gcc (15 lines)
-ok   test_str agrees with gcc (34 lines)
-ok   test_vec agrees with gcc (22 lines)
+ok   test_str agrees with gcc (48 lines)
+ok   test_vec agrees with gcc (24 lines)
 all 7 stdlib tests agree with gcc
 ```
 
-That is 168 lines of agreement across seven data structures. Two of the lines caught
+That is 189 lines of agreement across seven data structures. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -123,7 +123,7 @@ call first and print second rather than leaning on argument order.
 
 ## The examples
 
-`examples/stdlib_map.HC`, `examples/stdlib_text.HC` and `examples/stdlib_queue.HC` are
+`examples/stdlib_map.HC`, `stdlib_text.HC`, `stdlib_queue.HC` and `stdlib_tokens.HC` are
 the first programs written against the library instead of against the compiler, and
 `examples/run.sh` carries them:
 
@@ -131,11 +131,13 @@ the first programs written against the library instead of against the compiler, 
 check stdlib_map 246
 check stdlib_text 137
 check stdlib_queue 155
+check stdlib_tokens 245
 ```
 
 Each expected code is an independent computation of the same answer: the sum of `k*k`
-for `k < 500` modulo 251, the sum of ten numbers parsed out of a line modulo 256, and a
-checksum of forty generated values after a sort. The programs print their intermediate
+for `k < 500` modulo 251, the sum of ten numbers parsed out of a line modulo 256, a
+checksum of forty generated values after a sort, and the sum of name length times value
+over five `name=value` pairs modulo 251. The programs print their intermediate
 work as well (`keys 500 hits 500 sum 41541750`), so a wrong answer shows where it went
 wrong.
 
@@ -146,9 +148,10 @@ wrong.
 - Strings are `U8*` and nothing owns them. A `Str` with a length and an arena-backed
   buffer is the next file, and it is the one a parser will want.
 - No file I/O, no formatting beyond `I64ToStr`, no float formatting.
-- `Vec` leaves the old block behind when it grows. That is the arena's price and it is
-  documented in the file; a `VecFree` that rolls the arena back to a saved mark is the
-  fix, and it needs `MemMark`/`MemRelease`, which is two functions and a saved offset.
+- `Vec` and `Str` leave the old block behind when they grow, and `VecFree`/`StrFree` hand
+  every block back at once through `MemRelease`. A per-structure free of the last block
+  would need an allocator that remembers its blocks, which this arena deliberately does
+  not.
 - The library is one include of everything. Splitting `std.HC` into `std/io.HC` and so
   on waits on the preprocessor supporting a directory search beyond `--include`.
 
