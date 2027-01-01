@@ -165,6 +165,17 @@ other two mismatches were not reduced one by one; both contain the same unsigned
 division or shift shape, and a mismatch that survives explicit operand types would be a real
 compiler bug worth chasing.
 
+A thousand programs of that shape then agreed: 1000 of 1000, not one mismatch. With the operand
+types spelled out the generator no longer writes a shape the two languages read differently, so
+from here a mismatch it reports is a compiler bug by construction - which is what makes the next
+run worth believing.
+
+`F32` is the last divergence the ladder knows about, and the corpus says fixing it costs nothing
+there: across the whole mirror the name appears once, in the type-name string table in
+`Compiler/CInit.HC`, and never as a declared type, and `float` does not appear at all. A real
+four-byte `F32` would change the size of no compiled corpus file. It is still eight bytes here,
+for the reason written down above.
+
 A direct call to `printf` is not the print statement and is refused: `printf("v=%f\n",d);` stops
 with "unknown name printf in the backend", because the print statement is the only place this
 backend sets `al` and places the variadic arguments. A call it cannot place correctly is a
