@@ -281,6 +281,14 @@ pops want. Measured on that commit: `holycpp files` goes from 385 to 386 compile
 project's backend refusals from 1,101 to 1,097. `probes/classcallarg.HC` holds the case with its
 C twin, and the probe sweep is 576 pass, 0 refused, 13 skipped.
 
+The same two words are owed through a function pointer. A call through a pointer has its own
+argument counter and its own pushes, so `fp(mk(7))` kept the old shape: the first word travelled
+and the callee read the second out of rsi - 222 where gcc says 71 - while `fp(m)` with a named
+argument was already right. Both paths now count the words from the argument's type and push
+rax:rdx for a value that has no address of its own. Measured on that commit: the ladder does not
+move - 386 compiled and 1,097 refusals - because this was a wrong answer, not a refusal.
+`probes/fptrclassarg.HC` holds the case with its C twin, and the probe sweep is 577 pass.
+
 A print with no format takes the value's own: `"" x;` prints an `I64` as its decimal, a float as
 `%f`, and a `U8*` as the text it points at. That was refused as a concatenation the backend cannot
 build, which it is not - the empty literal in front is what makes the statement a print, and the
