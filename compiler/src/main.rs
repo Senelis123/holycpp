@@ -614,7 +614,39 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
 /// One file, compiled to assembler on stdout. Warnings about constructs the backend
 /// does not support go to stderr, and the exit code is non-zero if there were any:
 /// the output is then incomplete, and saying so is the point.
+/// The root of the tree a file belongs to: the nearest directory above it that has
+/// `Kernel/KernelA.HH`. A file is part of a tree even when the caller names only the
+/// file, and the constants it uses (`RED`, `TEXT_COLS`, the `SCF_*` flags) live in
+/// that header whether or not the file includes it.
+fn tree_root(path: &str) -> Option<std::path::PathBuf> {
+    let mut dir = std::path::Path::new(path).parent();
+    while let Some(here) = dir {
+        if here.join("Kernel").join("KernelA.HH").is_file() {
+            // The last ancestor is the empty path, which names the current
+            // directory: make it a real one so the tree scan can walk it.
+            let found = if here.as_os_str().is_empty() {
+                std::path::PathBuf::from(".")
+            } else {
+                here.to_path_buf()
+            };
+            return Some(found);
+        }
+        dir = here.parent();
+    }
+    None
+}
+
 fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
+    // Building one file is building part of a tree: with no `--include` the tree is
+    // found above the file, so its constants and classes reach it the way they do
+    // in `holycpp files` instead of being refused as unknown names.
+    let mut search: Vec<std::path::PathBuf> = search.to_vec();
+    if search.is_empty() {
+        if let Some(root) = tree_root(path) {
+            search.push(root);
+        }
+    }
+    let search = &search[..];
     // With `--include <dir>` the file is built as part of that tree: its constants,
     // classes and globals come from the tree the way they do in `holycpp files`, so
     // a name defined in a header beside it resolves instead of being refused.
