@@ -3976,6 +3976,50 @@ impl Codegen {
                         self.expr_type(rhs).map(|t| (t.base.clone(), self.sizes.get(&t.base).copied()))
                     );
                 }
+                // A class whose size is not one of the widths a register store
+                // writes - `class T{U8 a,b,c;}` is three bytes - was copied as a
+                // whole word: `arr[1]=arr[2]` wrote eight bytes and clobbered the
+                // five after it, so the next element's fields turned to zeros. The
+                // copy is by size, byte for byte, the way `copy_mem` writes a class
+                // of more than sixteen bytes.
+                let class_copy = lhs_type.as_ref().and_then(|t| {
+                    if t.pointers == 0 && t.array.is_none() && !is_builtin_name(&t.base) {
+                        self.class_size(&t.base)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(class_size) = class_copy {
+                    if *op == AssignOp::Assign
+                        && class_size != 1
+                        && class_size != 2
+                        && class_size != 4
+                        && class_size != 8
+                        && class_size <= 16
+                    {
+                        if is_addressable(rhs) {
+                            if !self.value_addr(rhs) {
+                                return;
+                            }
+                        } else {
+                            // A call that returns a class hands its value back in
+                            // rax, and in rax:rdx above eight bytes. Spill it and
+                            // copy from there, so the byte count is the class's.
+                            self.expr(rhs);
+                            let slot = self.mem_temp(class_size);
+                            let _ = writeln!(self.out, "  mov [rbp{}], rax", slot);
+                            if class_size > 8 {
+                                let _ = writeln!(self.out, "  mov [rbp{}], rdx", slot + 8);
+                            }
+                            let _ = writeln!(self.out, "  lea rax, [rbp{}]", slot);
+                        }
+                        self.out.push_str("  mov rcx, [rsp]\n");
+                        self.copy_mem(("rcx", 0), ("rax", 0), class_size);
+                        self.out.push_str("  add rsp, 8\n");
+                        self.stack_extra -= 1;
+                        return;
+                    }
+                }
                 if let Some(size) = rhs_mem {
                     if lhs_mem.is_none() {
                         self.error(
