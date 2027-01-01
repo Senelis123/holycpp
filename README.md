@@ -103,7 +103,7 @@ because printf reads a double with a 16-byte-aligned move. A probe of mixed, sta
 past-`xmm7` arguments now prints exactly what gcc prints for the same program, and two
 backend tests hold the shape.
 
-`examples/abi.sh` checks the calling convention against gcc itself: two programs written
+`examples/abi.sh` checks the calling convention against gcc itself: three programs written
 twice, once in HolyC and once in C, both linked against the same gcc-compiled `examples/abi/lib.c`,
 their output compared line for line. `calls` covers scalar arguments and returns, a class of two
 integer words, three classes whose eightbytes mix floats and integers, a class of one `F64`, nine
@@ -330,8 +330,10 @@ returns what C returns. The narrowing follows the callee's declaration rather th
 type, because `halff(3.0)` hands an `F64` expression to an `F32` parameter and still has to pass a
 float, and a `float` return comes back in `xmm0` as a float and is widened on arrival.
 `examples/abi/lib.c` now carries `halff`, `addf`, `takef` and `f9f` - nine floats, so the ninth
-goes on the stack - and `wide.HC` defines an `F32` function its C twin calls; both ABI programs
-still agree with gcc, fifteen and sixteen lines.
+goes on the stack - and `wide.HC` defines an `F32` function its C twin calls. A third pair, `indirect`, makes every
+call through a function pointer - two `F64` parameters given integers, three doubles, an `F32`
+parameter, a float to integer and eight integers - so the parameter list the declarator writes is
+what the check pins down. All three agree with gcc: seventeen, sixteen and five lines.
 
 What is still eight bytes is an `F32` in memory: a local, a global, an array element, a class
 field. The conversion happens where a value crosses a call, so an `F32` handed to C and handed
@@ -527,7 +529,7 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
 the 507 files parse, 1,976 semantic errors are reported, and the backend refuses
-3,119 constructs. The largest single group in both is still the duplicate class names: five
+3,099 constructs. The largest single group in both is still the duplicate class names: five
 field collisions account for 380 of the semantic errors and six for 439 of the backend
 refusals, and `holycpp files` reports none of them, because each file is compiled with the
 classes written next to it. Every one of those numbers is printed by the tool rather than claimed
@@ -537,7 +539,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
-349 compiled to assembly. The gap between 496 and 349 is where the
+350 compiled to assembly. The gap between 496 and 350 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
@@ -1203,4 +1205,4 @@ That licence does not reach material the project did not write. The TempleOS fil
 benchmark programs are fetched at a pinned commit from an MIT-licensed suite and are
 not distributed here. See `NOTICE`.
 
-Copyright (c) 2027 Senelis_Durnelis.
+Copyright (c) 2026 Senelis_Durnelis.
