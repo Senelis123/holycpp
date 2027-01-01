@@ -1,0 +1,230 @@
+// map.HC - a hash map from I64 to I64, open addressing, no allocation per key.
+//
+// The table is three parallel arrays: the keys, the values, and a state byte per slot
+// (0 empty, 1 used, 2 a tombstone a delete left behind). Probing is linear, the load
+// factor is held under 3/4, and growing rehashes into a fresh block, which is also
+// where the tombstones go away.
+//
+// The hash is a xorshift-multiply mix on the key's bits. It is not cryptographic and
+// does not need to be; it needs to put 0, 1, 2, ... in different slots, which it does.
+#ifndef HC_MAP_HC
+#define HC_MAP_HC
+#include "mem.HC"
+
+class Map
+{
+  I64 *keys;
+  I64 *vals;
+  U8 *state;
+  I64 cap;
+  I64 len;
+  I64 tomb;
+};
+
+U64 MapHash(U64 v)
+{
+  U64 h;
+  h = v;
+  h = h ^ (h >> 33);
+  h = h * 0x01000193;
+  h = h ^ (h >> 29);
+  h = h * 0x85ebca6b;
+  h = h ^ (h >> 32);
+  return h;
+}
+
+// The capacity actually used: `want` rounded up to a power of two, at least 8, so the
+// slot index is a mask instead of a divide.
+I64 MapCapFor(I64 want)
+{
+  I64 cap;
+  cap = 8;
+  while (cap < want)
+    cap = cap * 2;
+  return cap;
+}
+
+// 1 when the table is ready, 0 when the arena could not hold it. A map that failed to
+// start has cap 0 and refuses every put rather than writing through a null pointer.
+I64 MapInit(Map *m, I64 want)
+{
+  I64 cap;
+  cap = MapCapFor(want);
+  m->keys = (I64 *)MemAlloc(cap * sizeof(I64));
+  m->vals = (I64 *)MemAlloc(cap * sizeof(I64));
+  m->state = (U8 *)MemAlloc(cap);
+  m->cap = 0;
+  m->len = 0;
+  m->tomb = 0;
+  if (m->keys == NULL || m->vals == NULL || m->state == NULL)
+    return 0;
+  m->cap = cap;
+  return 1;
+}
+
+I64 MapLen(Map *m)
+{
+  return m->len;
+}
+
+I64 MapCap(Map *m)
+{
+  return m->cap;
+}
+
+// The slot `k` lives in, or the slot it would be inserted into. `*found` is 1 when the
+// key is already there. Answers -1 when the table is unusable.
+I64 MapSlot(Map *m, I64 k, I64 *found)
+{
+  U64 h;
+  I64 mask;
+  I64 at;
+  I64 i;
+  I64 first_tomb;
+  if (m->cap < 1) {
+    *found = 0;
+    return -1;
+  }
+  mask = m->cap - 1;
+  h = MapHash((U64)k);
+  at = (I64)(h & (U64)mask);
+  first_tomb = -1;
+  for (i = 0; i < m->cap; i++) {
+    if (m->state[at] == 0) {
+      *found = 0;
+      if (first_tomb >= 0)
+        return first_tomb;
+      return at;
+    }
+    if (m->state[at] == 1 && m->keys[at] == k) {
+      *found = 1;
+      return at;
+    }
+    if (m->state[at] == 2 && first_tomb < 0)
+      first_tomb = at;
+    at = (at + 1) & mask;
+  }
+  *found = 0;
+  return first_tomb;
+}
+
+// The table moved into a block twice the size, tombstones dropped. 1 on success.
+I64 MapGrow(Map *m)
+{
+  Map bigger;
+  I64 i;
+  I64 found;
+  I64 slot;
+  if (!MapInit(&bigger, m->cap * 2))
+    return 0;
+  for (i = 0; i < m->cap; i++) {
+    if (m->state[i] == 1) {
+      slot = MapSlot(&bigger, m->keys[i], &found);
+      bigger.keys[slot] = m->keys[i];
+      bigger.vals[slot] = m->vals[i];
+      bigger.state[slot] = 1;
+      bigger.len = bigger.len + 1;
+    }
+  }
+  m->keys = bigger.keys;
+  m->vals = bigger.vals;
+  m->state = bigger.state;
+  m->cap = bigger.cap;
+  m->len = bigger.len;
+  m->tomb = 0;
+  return 1;
+}
+
+// 1 when the key was new, 0 when an existing value was replaced, -1 when the table
+// could not grow.
+I64 MapPut(Map *m, I64 k, I64 v)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return -1;
+  if ((m->len + m->tomb + 1) * 4 >= m->cap * 3) {
+    if (!MapGrow(m))
+      return -1;
+  }
+  slot = MapSlot(m, k, &found);
+  if (slot < 0)
+    return -1;
+  if (found) {
+    m->vals[slot] = v;
+    return 0;
+  }
+  if (m->state[slot] == 2)
+    m->tomb = m->tomb - 1;
+  m->keys[slot] = k;
+  m->vals[slot] = v;
+  m->state[slot] = 1;
+  m->len = m->len + 1;
+  return 1;
+}
+
+// 1 when the key is there, and its value into `*out`.
+I64 MapGet(Map *m, I64 k, I64 *out)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return 0;
+  slot = MapSlot(m, k, &found);
+  if (slot < 0 || !found)
+    return 0;
+  *out = m->vals[slot];
+  return 1;
+}
+
+I64 MapHas(Map *m, I64 k)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return 0;
+  slot = MapSlot(m, k, &found);
+  if (slot < 0)
+    return 0;
+  return found;
+}
+
+// 1 when the key was there and is now gone, 0 when it was not there at all.
+I64 MapDel(Map *m, I64 k)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return 0;
+  slot = MapSlot(m, k, &found);
+  if (slot < 0 || !found)
+    return 0;
+  m->state[slot] = 2;
+  m->len = m->len - 1;
+  m->tomb = m->tomb + 1;
+  return 1;
+}
+
+// Every slot cleared, the same block reused.
+U0 MapClear(Map *m)
+{
+  I64 i;
+  for (i = 0; i < m->cap; i++)
+    m->state[i] = 0;
+  m->len = 0;
+  m->tomb = 0;
+}
+
+// The sum of the values, so a test can compare a whole table with one number.
+I64 MapValueSum(Map *m)
+{
+  I64 i;
+  I64 sum;
+  sum = 0;
+  for (i = 0; i < m->cap; i++)
+    if (m->state[i] == 1)
+      sum = sum + m->vals[i];
+  return sum;
+}
+
+#endif

@@ -225,6 +225,15 @@ check castnarrow 63
 # subtraction, and a `U8` minus a `U16` is an int, not an unsigned 16-bit value.
 check mixedwidth 63
 
+# The stdlib examples: the first programs written against the library rather than
+# against the compiler. Each expected code is an independent computation of the same
+# answer - the sum of k*k for k<500 mod 251, the sum of the numbers in a line mod 256,
+# a checksum of forty generated values sorted - so the program has to arrive at it
+# itself. stdlib/verify.sh is the line-by-line check against gcc for the library.
+check stdlib_map 246
+check stdlib_text 137
+check stdlib_queue 155
+
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
 fi
