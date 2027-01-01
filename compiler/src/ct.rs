@@ -322,14 +322,13 @@ fn format_text(fmt: &str, args: &[Value], span: Span) -> Result<String, Refusal>
 fn pad(spec: &str, text: &str) -> String {
     let body = spec.trim_start_matches('%');
     let body = &body[..body.len().saturating_sub(1)];
-    let mut precision = None;
-    let mut width = 0usize;
-    if let Some((w, p)) = body.split_once('.') {
-        width = w.trim_start_matches('0').parse().unwrap_or(0);
-        precision = p.parse().ok();
-    } else {
-        width = body.trim_start_matches('0').parse().unwrap_or(0);
-    }
+    let (width, precision) = match body.split_once('.') {
+        Some((w, p)) => (
+            w.trim_start_matches('0').parse().unwrap_or(0),
+            p.parse().ok(),
+        ),
+        None => (body.trim_start_matches('0').parse().unwrap_or(0), None),
+    };
     let mut text = match precision {
         Some(p) => match text.parse::<f64>() {
             Ok(v) => format!("{:.*}", p, v),
