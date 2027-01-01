@@ -153,6 +153,18 @@ built at the call (`fc0(mkC0(4,5))`). Over thirty programs the calls appear as r
 `fi` 6, nested `fi` 6, `ff` 6, `fc0` 11 and `fc0(mkC0(..))` 11, and 300 of 300 programs agree
 with gcc.
 
+The programs grew to twenty to thirty statements, with a function pointer called through a
+variable, an array of classes, and a loop inside a condition inside a loop. Five hundred of them
+produced three mismatches, and one was worth the name: `(I8)a1 / ((a1 & 31) + 1)` with `a1` a
+`U32` divides as an unsigned value in C and as a signed one in HolyC, because C's `int` is 32
+bits and an `unsigned int` operand makes the division unsigned, while HolyC's 64-bit `int`
+converts the `U32` to a signed `I64` first. That is the same language difference as the literal
+above, not a compiler bug - and it is why the generator now casts both operands of a division,
+a modulo and a shift to a named 64-bit type: with that, 500 of 500 and 100 of 100 agree. The
+other two mismatches were not reduced one by one; both contain the same unsigned-versus-signed
+division or shift shape, and a mismatch that survives explicit operand types would be a real
+compiler bug worth chasing.
+
 A direct call to `printf` is not the print statement and is refused: `printf("v=%f\n",d);` stops
 with "unknown name printf in the backend", because the print statement is the only place this
 backend sets `al` and places the variadic arguments. A call it cannot place correctly is a
