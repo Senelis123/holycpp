@@ -459,3 +459,50 @@ written down here rather than left for someone to find.
 `PassTrace` is the one of the five that changes nothing about the program: it turns on
 the TempleOS compiler's own tracing. If a later decision wants the count back, that is
 the block to accept as a documented no-op, and it is worth exactly one file.
+
+## What a compile-time block prints, read out of the corpus
+
+`%D`, `%T` and `%C` are no longer refused; their formats are read from the corpus's
+own `Kernel/StrPrint.HC` rather than guessed (line 347, 352 and 396):
+
+- `%D` is `MPrintDate`: `"%02d/%02d/%02d"` of month, day and `year%100`.
+- `%T` is `MPrintTime`: `"%02d:%02d:%02d"` of hour, minute and second.
+- `%C` prints an `I64`'s bytes as text, uppercased, up to the first zero byte.
+
+Both date formats take a `CDate`, so `Clock::now()` answers a real TempleOS `CDate`:
+days since 1 January 0000 with the time of day in the fraction (719528 days ahead of
+the Unix day count). TempleOS adds `local_time_offset` before printing; a compiler
+with no timezone table prints UTC, which is at least the same answer on every
+machine, and `HOLYC_NOW` pins the whole thing so a build reproduces.
+
+## The one no-op: `PassTrace`
+
+`PassTrace(...)` is accepted as a no-op, by decision, because it provably changes no
+program semantics: in TempleOS it prints the compiler's optimizer stages and touches
+nothing in the program being built. Its argument is skipped, not evaluated.
+
+The rule for any future one: **a directive may be a no-op only if it provably changes
+no program semantics.** Anything that touches semantics still refuses - `Option`
+(changes the file's own defaults), `Cd` (changes where later includes resolve),
+`if` over globals (branches on state the compiler cannot see). Those refusals are the
+honest answer, not a shortcut.
+
+## Sharing a compile-time macro across the tree
+
+TempleOS has one namespace, so a header's `#define` reaches a file that never
+includes it. A `#exe` body can be shared the same way, because it runs where the name
+is *used*. Only `__DATE__` and `__TIME__` are shared: they are the two predefined
+macros whose value cannot depend on the use site. `__LINE__`, `__FILE__` and `__DIR__`
+do depend on it, and sharing those only moves their refusal earlier - measured:
+sharing all five gave `492 parsed / 360 compiled` against `495 / 379` for the two.
+
+What that buys, measured:
+
+```
+before  507 files read, 495 parsed, 495 type-checked, 379 compiled
+after   507 files read, 496 parsed, 496 type-checked, 380 compiled
+```
+
+`Demo/Directives.HC` gets past `__DATE__` and `%D` and now stops at `__FILE__`, which
+needs the compile-time context to know the file being compiled and its include stack.
+That stack - the same one `__LINE__` needs - is the next piece of work here.
