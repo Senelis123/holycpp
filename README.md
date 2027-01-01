@@ -239,15 +239,23 @@ the call sites in the mirror gives 9,272 calls whose argument count differs from
 declaration: 7,372 pass fewer arguments than the function declares, and every one of those
 missing parameters has a default, so the declaration allows the short call; the other 1,900
 pass more, which is what a varargs function such as `DocPrint` and `MStrPrint` looks like
-when only the named parameters are counted. Filling the defaults in took the compiled count
-from 345 to 251 and the project's backend refusals from 2,950 to 3,528, and the refusals
-say why: `unknown name I64_MAX` 119 times, `π` 120, `JOBf_ADD_TO_QUE` 124,
+when only the named parameters are counted. Filling every default in, macro or not, took the
+compiled count from 345 to 251 and the project's backend refusals from 2,950 to 3,528, and
+the refusals say why: `unknown name I64_MAX` 119 times, `π` 120, `JOBf_ADD_TO_QUE` 124,
 `RECALCt_NORMAL` 72, `lastclass` 65. A default is written in the declaring file's macro
 context - `I64 flags=I64_MAX` means what `I64_MAX` means where the prototype sits - and
-pasting that expression into a call site in another file leaves the name unresolved. So
-the next step is not a wider call but a default carried already expanded, or an arity
-check that refuses the mismatch out loud. The change is not in the tree; what is left is
-this measurement.
+pasting that expression into a call site in another file leaves the name unresolved.
+
+Filling only the defaults that can be pasted, which is the same test the hole above uses,
+is what the tree does now. On the mirror that fills 8,892 trailing arguments and stops at
+599 defaults that name something this compilation cannot resolve, leaving those calls at
+the arity the source wrote. The compiled count stays 345, the project's refusals stay
+2,950, all 187 tests and all 103 examples pass, 345 files still assemble with 0 refused,
+and the probe sweep stays at 565 pass. What changes is the code a short call emits: the
+parameters it did not name used to pass whatever happened to be in the registers, which is
+a silent wrong answer the compiler cannot see. A name the mirror declares twice with
+different parameter lists is left alone, because the default then may belong to the other
+declaration. `examples/defaultarg.HC`, gcc-verified at 42.
 
 The largest single refusal inside that gap is measurable and mostly not the compiler's: of
 the 63 "this member access needs a type" misses the files report counts, 50 name `DocPut`
