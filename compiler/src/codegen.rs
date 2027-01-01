@@ -1184,14 +1184,21 @@ impl Codegen {
         if flat.len() == 1 && ty.pointers == 0 {
             if let Expr::Str(text) = &flat[0] {
                 let bytes = text.as_bytes();
-                if bytes.len() + 1 > size.max(1) as usize {
+                // A C array of exactly the text's length has no room for the
+                // terminator, and that is legal: `U8 char_map[26]="2223...9"` is how
+                // `Demo/PhoneNumWords.HC` writes its table, and demanding the
+                // terminator refused the file. The terminator is written only when
+                // the object has room for it.
+                if bytes.len() > size.max(1) as usize {
                     return Err("the text is longer than the object".to_string());
                 }
                 let mut writes = Vec::new();
                 for (i, b) in bytes.iter().enumerate() {
                     writes.push((i as i64, SlotValue::Num(*b as i64), 1u8));
                 }
-                writes.push((bytes.len() as i64, SlotValue::Num(0), 1u8));
+                if (bytes.len() as i64) < size.max(1) {
+                    writes.push((bytes.len() as i64, SlotValue::Num(0), 1u8));
+                }
                 return Ok((size.max(1), writes));
             }
         }
