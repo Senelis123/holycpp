@@ -247,18 +247,19 @@ context - `I64 flags=I64_MAX` means what `I64_MAX` means where the prototype sit
 pasting that expression into a call site in another file leaves the name unresolved.
 
 Filling only the defaults that can be pasted, which is the same test the hole above uses,
-is what the tree does now. On the mirror that fills 8,892 trailing arguments and stops at
-599 defaults that name something this compilation cannot resolve, leaving those calls at
-the arity the source wrote. The compiled count stays 345, the project's refusals stay
-2,950, all 187 tests and all 103 examples pass, 345 files still assemble with 0 refused,
-and the probe sweep stays at 565 pass. What changes is the code a short call emits: the
-parameters it did not name used to pass whatever happened to be in the registers, which is
-a silent wrong answer the compiler cannot see. A name the mirror declares twice with
-different parameter lists is left alone, because the default then may belong to the other
-declaration. The 599 calls that are left as they are still pass whatever the registers
-hold, which is the wrong answer and not a refusal: a probe that declares `I64 b=B`
-before `#define B 40` and calls `Add(0)` exits 1 instead of 42. `examples/defaultarg.HC`,
-gcc-verified at 42.
+is what the tree does now. A function is often declared twice - once where its default is
+written and again where its body is - so every declaration of the name is a candidate and
+the default comes from the first one whose expression this compilation can paste. On the
+mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
+that function can resolve here, leaving those calls at the arity the source wrote. The
+compiled count stays 345, the project's refusals stay 2,950, all 187 tests and all 104
+examples pass, 345 files still assemble with 0 refused, and the probe sweep stays at 565
+pass. What changes is the code a short call emits: the parameters it did not name used to
+pass whatever happened to be in the registers, which is a silent wrong answer the compiler
+cannot see. A name the mirror declares twice with different parameter lists is left alone,
+because the default then may belong to the other declaration, and the 597 calls that stay
+as they are still pass whatever the registers hold - the wrong answer, not a refusal.
+`examples/defaultarg.HC` and `examples/defaultlater.HC`, gcc-verified at 42.
 
 The largest single refusal inside that gap is measurable and mostly not the compiler's: of
 the 63 "this member access needs a type" misses the files report counts, 50 name `DocPut`
