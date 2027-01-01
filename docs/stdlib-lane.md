@@ -202,16 +202,26 @@ exponent operator, `switch [b]`, hole arguments, a comma list of initialisers wi
 braces, a comma list as a `for` step, and bare assembly instructions (`PUSHFD` on its own
 line with no semicolon) whose list is copied from the compiler's own.
 
-The corpus files are the next honest step, and they are not there yet:
+The corpus files are the next honest step. Two of the five now parse to exactly the
+compiler's counts:
 
 ```
-FAIL DocFile.HC: compiler 12 functions 326 statements, stdlib 9 functions 303 statements
-FAIL DocPutS.HC: compiler 9 functions 328 statements, stdlib 7 functions 308 statements
+ok   DocFile.HC: 12 functions, 326 statements
+ok   DocPutS.HC: 9 functions, 328 statements
+FAIL ACInit.HC: compiler 7 functions 145 statements, stdlib 7 functions 147 statements
+FAIL BgtFile.HC: compiler 3 functions 140 statements, stdlib 1 functions 22 statements
+FAIL CExts.HC: compiler 22 functions 5 statements, stdlib 31 functions 0 statements
 ```
 
-They parse further than they did - `public`, `import` and `extern` in front of a function
-and `...` in a parameter list are handled now - but TempleOS code has statements and
-expressions this subset has never seen, and the first error in each file names the line.
+`DocFile.HC` and `DocPutS.HC` are 326 and 328 statements of real TempleOS code - the
+biggest files in the corpus - and both come out identical to the Rust parser's count. The
+constructs that got them there were `#help_index` directives whose string runs over several
+lines with a backslash, `public`/`import`/`extern`/`_extern` in front of a function, `...`
+in a parameter list, `try`/`catch`, a type passed as an argument (`ptr(I64 *)`), and a brace
+initialiser with no commas between adjacent strings.
+
+`ACInit.HC` parses with no errors and counts two statements too many; `BgtFile.HC` and
+`CExts.HC` still stop early, and their first errors name the line.
 
 The third pass added the statement forms and the rest of the expression grammar: `switch`
 with `case`/`case 1...5`/`default`, `do`/`while`, labels, `goto`, `break`, `continue`, the

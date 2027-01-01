@@ -44,6 +44,7 @@
 #define ND_CONTINUE 26
 #define ND_GOTO 27
 #define ND_LABEL 28
+#define ND_TRY 29
 
 class ParseNode
 {
@@ -124,6 +125,8 @@ U8 *NodeKindName(I64 kind)
     return "goto";
   if (kind == ND_LABEL)
     return "label";
+  if (kind == ND_TRY)
+    return "try";
   return "?";
 }
 
@@ -294,6 +297,9 @@ I64 ParsePrimary(Parser *p)
           ParseNext(p);
         if (ParseAtOp(p, ')')) {
           ParseNext(p);
+          // `ptr(I64 *)` passes a type as an argument and has nothing after the cast.
+          if (ParseAtOp(p, ',') || ParseAtOp(p, ')') || ParseAtOp(p, ';') || ParseAtOp2(p, '+', '+') || ParseAtOp2(p, '-', '-'))
+            return ParseNew(p, ND_EMPTY, 0, 0, 0);
           index = ParseNew(p, ND_UNARY, 'c', 0, 0);
           ParseAddChild(p, index, ParseUnary(p));
           return index;
@@ -717,6 +723,32 @@ I64 ParseLooksLikeFuncPtrFunc(Parser *p)
   return is_func;
 }
 
+// `I64 Fib(I64 n)`: a type, stars, a name and a parameter list. This has to be asked
+// before the declaration test, because a declaration is the same thing without the
+// parameter list.
+I64 ParseLooksLikeFunction(Parser *p)
+{
+  Lexer save_lx;
+  Token save_tok;
+  I64 is_func;
+  if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD)
+    return 0;
+  save_lx = p->lx;
+  save_tok = p->tok;
+  ParseNext(p);
+  while (ParseAtOp(p, '*'))
+    ParseNext(p);
+  is_func = 0;
+  if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD) {
+    ParseNext(p);
+    if (ParseAtOp(p, '('))
+      is_func = 1;
+  }
+  p->lx = save_lx;
+  p->tok = save_tok;
+  return is_func;
+}
+
 // Skip a balanced pair of parentheses. The parser does not build the parameter list of a
 // function pointer, it only has to get past it.
 U0 ParseSkipParens(Parser *p)
@@ -777,6 +809,7 @@ I64 ParseDeclIn(Parser *p, I64 need_semi)
 {
   I64 decl;
   I64 init;
+  I64 before;
   I64 type_start;
   I64 type_len;
   if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD) {
@@ -796,18 +829,24 @@ I64 ParseDeclIn(Parser *p, I64 need_semi)
         init = ParseNew(p, ND_EXPR, 0, 0, 0);
         ParseNext(p);
         while (!ParseAtOp(p, '}') && !ParseAtKind(p, TK_EOF)) {
+          before = RVecLen(&p->nodes);
           if (ParseAtOp(p, '{')) {
             ParseNext(p);
             while (!ParseAtOp(p, '}') && !ParseAtKind(p, TK_EOF)) {
+              before = RVecLen(&p->nodes);
               ParseAddChild(p, init, ParseExpr(p));
-              if (!ParseEatOp(p, ','))
+              ParseEatOp(p, ',');
+              if (RVecLen(&p->nodes) == before)
                 break;
             }
             ParseExpectOp(p, '}', "expected } in an initialiser");
           } else {
             ParseAddChild(p, init, ParseExpr(p));
           }
-          if (!ParseEatOp(p, ','))
+          // The comma is optional: TempleOS writes adjacent string literals in a global
+          // initialiser with a line continuation and no comma between them.
+          ParseEatOp(p, ',');
+          if (RVecLen(&p->nodes) == before)
             break;
         }
         ParseExpectOp(p, '}', "expected } in an initialiser");
@@ -1057,6 +1096,26 @@ I64 ParseStmt(Parser *p)
   if (p->tok.kind == TK_KEYWORD) {
     U8 word[32];
     ParseText(p, &p->tok, word, 32);
+    if (StrCmp(word, "try") == 0) {
+      stmt = ParseNew(p, ND_TRY, 0, 0, 0);
+      ParseNext(p);
+      ParseAddChild(p, stmt, ParseStmt(p));
+      if (p->tok.kind == TK_KEYWORD) {
+        ParseText(p, &p->tok, word, 32);
+        if (StrCmp(word, "catch") == 0) {
+          ParseNext(p);
+          // `catch` may name what it catches: `catch (x)` or `catch {`.
+          if (ParseAtOp(p, '(')) {
+            ParseNext(p);
+            while (!ParseAtOp(p, ')') && !ParseAtKind(p, TK_EOF))
+              ParseNext(p);
+            ParseEatOp(p, ')');
+          }
+          ParseAddChild(p, stmt, ParseStmt(p));
+        }
+      }
+      return stmt;
+    }
     if (StrCmp(word, "switch") == 0) {
       stmt = ParseNew(p, ND_SWITCH, 0, 0, 0);
       ParseNext(p);
@@ -1240,7 +1299,7 @@ I64 ParseProgram(Parser *p)
     if (p->tok.kind == TK_KEYWORD) {
       U8 mod[24];
       ParseText(p, &p->tok, mod, 24);
-      if (StrCmp(mod, "public") == 0 || StrCmp(mod, "extern") == 0 || StrCmp(mod, "import") == 0 || StrCmp(mod, "static") == 0) {
+      if (StrCmp(mod, "public") == 0 || StrCmp(mod, "extern") == 0 || StrCmp(mod, "import") == 0 || StrCmp(mod, "static") == 0 || StrCmp(mod, "_extern") == 0 || StrCmp(mod, "_public") == 0 || StrCmp(mod, "_intern") == 0) {
         ParseNext(p);
         continue;
       }
@@ -1251,6 +1310,12 @@ I64 ParseProgram(Parser *p)
       line = p->tok.line;
       while (!ParseAtKind(p, TK_EOF) && p->tok.line == line)
         ParseNext(p);
+      // A directive can carry a string over several lines with a backslash, and the
+      // lexer joins those lines, so the continuation is a string token on the next line.
+      while (p->tok.kind == TK_STRING && p->tok.line == line + 1) {
+        line = p->tok.line;
+        ParseNext(p);
+      }
       continue;
     }
     if (p->tok.kind == TK_KEYWORD) {
@@ -1273,8 +1338,14 @@ I64 ParseProgram(Parser *p)
     }
     if (ParseLooksLikeFuncPtrFunc(p))
       ParseAddChild(p, program, ParseFunction(p));
+    else if (ParseLooksLikeFunction(p))
+      ParseAddChild(p, program, ParseFunction(p));
     else if (ParseLooksLikeDecl(p))
       ParseAddChild(p, program, ParseDeclIn(p, 1));
+    else if (ParseStmtCanStartExpr(p))
+      // TempleOS runs a statement written at the top of a file when the file loads, and
+      // the compiler's counter counts it as a statement.
+      ParseAddChild(p, program, ParseStmt(p));
     else if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD)
       ParseAddChild(p, program, ParseFunction(p));
     else {
@@ -1322,7 +1393,7 @@ I64 ParseCountStmts(Parser *p, I64 index)
     }
     return count;
   }
-  if (n->kind == ND_BLOCK || n->kind == ND_IF || n->kind == ND_WHILE) {
+  if (n->kind == ND_BLOCK || n->kind == ND_IF || n->kind == ND_WHILE || n->kind == ND_TRY) {
     count = 1;
     child = n->child;
     while (child >= 0) {
@@ -1386,6 +1457,8 @@ I64 ParseCount(Parser *p, I64 *funcs, I64 *stmts)
   n = (ParseNode *)RVecGet(&p->nodes, 0);
   child = n->child;
   while (child >= 0) {
+    if (((ParseNode *)RVecGet(&p->nodes, child))->kind != ND_FUNC && ((ParseNode *)RVecGet(&p->nodes, child))->kind != ND_DECL)
+      *stmts = *stmts + ParseCountStmts(p, child);
     if (((ParseNode *)RVecGet(&p->nodes, child))->kind == ND_FUNC) {
       *funcs = *funcs + 1;
       inner = ((ParseNode *)RVecGet(&p->nodes, child))->child;

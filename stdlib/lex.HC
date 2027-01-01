@@ -64,11 +64,11 @@ U8 *LexKindName(I64 kind)
 }
 
 // The words this language already has, the same set the compiler's own lexer calls a
-// keyword. A linear scan beats a table here: the list is forty entries and building a map
+// keyword. A linear scan beats a table here: the list is the compiler's forty-nine and building a map
 // per lexer would allocate to answer a question with forty possible answers.
 I64 LexIsKeyword(U8 *w)
 {
-  U8 *kw[44];
+  U8 *kw[49];
   I64 i;
   kw[0] = "I0";
   kw[1] = "I8";
@@ -114,7 +114,12 @@ I64 LexIsKeyword(U8 *w)
   kw[41] = "false";
   kw[42] = "NULL";
   kw[43] = "null";
-  for (i = 0; i < 44; i++)
+  kw[44] = "import";
+  kw[45] = "unsafe";
+  kw[46] = "where";
+  kw[47] = "requires";
+  kw[48] = "ensures";
+  for (i = 0; i < 49; i++)
     if (StrCmp(w, kw[i]) == 0)
       return 1;
   return 0;
