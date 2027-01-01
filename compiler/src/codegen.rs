@@ -68,6 +68,10 @@ pub struct Codegen {
     /// padding a call emits has to count these: a call whose result is assigned
     /// left rsp 8 off and glibc's `malloc` faulted inside an aligned move.
     stack_extra: usize,
+    /// The functions declared with `...`. A call to one of them hands over its extra
+    /// arguments as a count and an array the caller builds, which HolyC binds in the
+    /// body as `argc` and `argv`.
+    vararg_fns: std::collections::HashSet<String>,
     returns: std::collections::HashMap<String, Type>,
     /// The prelude's version of each function's parameters. A default written in
     /// another file has that file's macros expanded in it, so it is the copy to use
@@ -142,6 +146,7 @@ impl Codegen {
             types: std::collections::HashMap::new(),
             globals: std::collections::HashMap::new(),
             stack_extra: 0,
+            vararg_fns: std::collections::HashSet::new(),
             returns: std::collections::HashMap::new(),
             prelude_signatures: std::collections::HashMap::new(),
             signature_conflict: std::collections::HashSet::new(),
@@ -531,6 +536,9 @@ impl Codegen {
                     }
                     Item::Function(f) => {
                         self.prelude_returns.insert(f.name.clone(), f.ret.clone());
+                        if f.varargs {
+                            self.vararg_fns.insert(f.name.clone());
+                        }
                     }
                     _ => {}
                 }
@@ -557,6 +565,9 @@ impl Codegen {
                 }
                 Item::Function(f) => {
                     self.returns.insert(f.name.clone(), f.ret.clone());
+                    if f.varargs {
+                        self.vararg_fns.insert(f.name.clone());
+                    }
                 }
                 _ => {}
             }
@@ -2062,7 +2073,10 @@ impl Codegen {
         let mut spilled = false;
         let mut sse = 0usize;
         let mut spilled_sse = false;
-        for param in f.params.iter() {
+        // A `...` function's body reads `argc` and `argv` without declaring them, so
+        // the two implicit parameters are bound here, after the declared ones, in the
+        // same registers and stack slots the caller uses for them.
+        for param in f.params.iter().chain(f.implicit_params.iter()) {
             if let Some(size) = self.memory_class(&param.ty) {
                 let bytes = (size + 7) / 8 * 8;
                 if !param.name.is_empty() {
@@ -3872,7 +3886,33 @@ impl Codegen {
                         eprintln!("HOLE {} filled {} kept", hole_filled, hole_kept);
                     }
                 }
-                let args = &filled;
+                // A `...` function's extra arguments travel as a count and an array the
+                // caller builds: HolyC binds them in the body as `argc` and `argv`
+                // without the source declaring anything. The array lives in a frame
+                // temporary of eight bytes per argument, and the two values are passed
+                // as two more arguments so the ordinary register and stack machinery
+                // places them.
+                let mut built: Vec<Expr> = filled.clone();
+                if let Expr::Ident(name) = &**callee {
+                    if self.vararg_fns.contains(name) {
+                        let declared = self.signatures.get(name).map(|p| p.len()).unwrap_or(0);
+                        let extra = built.len().saturating_sub(declared);
+                        let array = format!("$argv_{}", name);
+                        self.slot_sized(&array, 8 * extra.max(1) as i64);
+                        let base = self.local(&array).unwrap_or(0);
+                        for k in 0..extra {
+                            self.expr(&built[declared + k]);
+                            let _ = writeln!(self.out, "  mov [rbp{}], rax", base + 8 * k as i32);
+                        }
+                        built.truncate(declared);
+                        built.push(Expr::Int(extra as i64));
+                        built.push(Expr::Unary {
+                            op: UnOp::AddrOf,
+                            expr: Box::new(Expr::Ident(array)),
+                        });
+                    }
+                }
+                let args = &built;
                 // `ToI64(x)`, `ToF64(x)` and the rest are HolyC's casts written as
                 // calls. They are the compiler's own, not functions the program
                 // declares, so they are folded here instead of being emitted as a call
