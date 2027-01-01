@@ -522,3 +522,84 @@ guessing a value.
 `Fs->last_cc->flags&CCF_CMD_LINE && Fs->last_cc->lex_include_stk->depth<1`, which needs
 `&`, `&&` and `<` in the evaluator before it can be answered honestly. `__DIR__` is
 answered when the file is lexed, not by a block.
+
+## Includes: three spellings, one root
+
+`::/X` and a bare `/X` are TempleOS's root, and `~/X` is Home. The compiler is not
+told which directory is the root - the tree it is pointed at is often one level
+above it - so every ancestor of the file being compiled is tried as the root, and
+`~/` tries both `<root>/Home/X` and `<root>/X` because the distributed tree keeps
+`HomeLocalize.HC` at the root while a running TempleOS keeps it in `Home/`.
+
+A missing include is still fatal once those forms resolve. A header that is really
+not there has to stop the file: compiling without it is the silent drop this lane
+exists to prevent.
+
+## The eleven files the policy refuses
+
+`holycpp files` reads 507 files and parses 496. The eleven that stop before the
+parser are the compile-time policy, not a bug, and they are worth naming so nobody
+hunts them again:
+
+```
+Demo/DolDoc/DefineStr.HC            expression `(`
+Demo/GlblVars.HC                    Option
+Kernel/BlkDev/DskAddDev.HC          if over kernel_cfg
+Kernel/BlkDev/MakeBlkDev.HC         Cd
+Kernel/KExcept.HC                   Option
+Kernel/KMain.HC                     if over kernel_cfg
+Kernel/KStart16.HC                  if
+Kernel/KStart32.HC                  StreamPrint arguments (asm text)
+Kernel/KTask.HC                     Option
+Kernel/Mem/MakeMem.HC               Cd
+Kernel/SerialDev/MakeSerialDev.HC   Cd
+```
+
+`Option`, `Cd` and `if` over mutable kernel state change what the program means, so
+they refuse with a line number rather than guess. The two `if` cases branch on
+`kernel_cfg`, which is a running kernel's configuration: no compile-time value
+exists, and inventing one would be the silent wrong answer.
+
+## One directory spelling
+
+The tree scan keys its preludes and its per-directory constants by the directory it
+walked (`./Kernel`), while a single file is named without the prefix (`Kernel/...`).
+Those have to be one key: when they were not, `holycpp build <one file>` ran with an
+empty prelude and every call to a header's function read as an unknown name.
+
+## Three resolution rules, one shape
+
+TempleOS has one namespace and no cross-file rule, and the corpus relies on that:
+`class MyMass` is a checkers piece in one app and a mass in another, `a` is a
+`SpanAnimateStruct` in `Span.HH` and a `U8` elsewhere, and many files define their
+own `Init`. Project mode merges the tree into one program, so every item carries the
+file it came from (`ClassDef.file`, `Function.file`, `VarDecl.file`), and each name
+resolves the same way:
+
+1. the definition in the using file,
+2. else one in the same directory,
+3. else the last definition, which is what a single symbol table gave before.
+
+Forward declarations (`extern class CDoc;`) carry the name with `forward: true` and
+no layout, so they can never stand in for the definition that has the fields.
+
+Measured, project mode, each step on top of the last:
+
+```
+                       semantic errors   backend refusals
+before                        1976             3081
+classes by file                239             3081
+globals by file                 89             1444
+functions by file               63             1110
+```
+
+## How a number is measured here
+
+Two rules, both learned the hard way:
+
+* Compare binaries built from the same commit. A delta between a binary from 21:18
+  and one from 21:59 is not a delta: the backend landed a change in between and I
+  read it as my own 31-file regression.
+* Say which mode a count came from. `holycpp files` aggregates every per-file
+  backend refusal; `holycpp build <file>` prints the first and exits non-zero, so a
+  file can look converted in one and not the other.
