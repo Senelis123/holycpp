@@ -218,6 +218,9 @@ check doubleptr 42
 # Signed division, modulo, right shift and a float-to-int cast on negatives, plus a
 # byte pair that only sums to 300 if the bytes are promoted before the add.
 check intsem 92
+# A narrow cast truncates in an argument, in a sum and in a comparison, not only
+# in a store: `(U8)540` is 28, `(U16)0x12345` is 0x2345, `(I8)-200` is 56.
+check castnarrow 63
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
