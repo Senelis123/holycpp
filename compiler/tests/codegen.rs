@@ -607,8 +607,11 @@ fn an_array_of_pointers_takes_a_slot_per_element() {
 #[test]
 fn a_local_brace_initialiser_is_stored() {
     let a = asm("I64 main(){ I64 a[3]={1,2,3}; return a[0]; }\n");
-    assert!(a.contains("mov qword ptr [rbp-24], 1"), "{}", a);
-    assert!(a.contains("mov qword ptr [rbp-8], 3"), "{}", a);
+    // A wide immediate goes through a register: `mov qword ptr [mem], imm64` is not
+    // an instruction, and the assembler refused a float array initialiser over it.
+    assert!(a.contains("movabs rax, 1"), "{}", a);
+    assert!(a.contains("movabs rax, 3"), "{}", a);
+    assert!(!a.contains("mov qword ptr [rbp"), "{}", a);
 }
 
 #[test]
@@ -815,8 +818,8 @@ fn a_narrow_return_value_is_cut_to_its_width() {
 fn a_local_class_can_start_from_braces() {
     // Refused outright before: the values are the ones the global emitter folds.
     let a = asm("class S { I64 a,b; };\nI64 Main()\n{\n  S s={40,2};\n  return s.a;\n}\n");
-    assert!(a.contains("], 40"), "{}", a);
-    assert!(a.contains("], 2"), "{}", a);
+    assert!(a.contains("movabs rax, 40"), "{}", a);
+    assert!(a.contains("movabs rax, 2"), "{}", a);
 }
 
 #[test]
