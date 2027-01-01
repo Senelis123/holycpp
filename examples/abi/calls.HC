@@ -91,6 +91,9 @@ I64 main()
   "holder=%f\n", callholder(h,1.5);
   "halff=%f addf=%f takef=%f\n", halff(3.0), addf(1.5,2.25), takef(2.5);
   "f9f=%f\n", f9f(1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0);
+  // A direct `printf` call, not the print statement: the same placement, spelled
+  // out, and refused until now.
+  printf("direct %d %f %d\n", 5, 2.5, 6);
   // The C ABI converts an argument to the parameter's type at the call.
   "conv=%f %d %f %f\n", takef(3), takeint(1.9), dmix(2,3), addf(1,2);
   return 0;
