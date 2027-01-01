@@ -18,6 +18,8 @@ typedef struct { Inner in; double d; } Nest;
 typedef struct { double v[2]; } DV;
 typedef struct { long a[2]; } IV;
 typedef struct { double (*fp)(double); long tag; } Holder;
+typedef struct { long a; } Inner16;
+typedef struct { Inner16 in; long b; } N16;
 
 long add3(long a, long b, long c){ return a+b+c; }
 long takeint(long a){ return a+1; }
@@ -67,3 +69,6 @@ long six(CS s, long a, long b, long c, long d, long e, long f){
   return s.a + (long)s.b + a + b + c + d + e + f;
 }
 double callholder(Holder h, double x){ return h.fp(x) + (double)h.tag; }
+T both(T t, long x){ T r; r.a=t.a+x; r.b=t.b; r.c=t.c; return r; }
+N16 mkn16(long a, long b){ N16 n; n.in.a=a; n.b=b; return n; }
+long sumn16(N16 n){ return n.in.a + n.b; }
