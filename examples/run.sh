@@ -177,6 +177,7 @@ check callmember 42
 check castptr 42
 # A class of more than sixteen bytes returned through a function pointer.
 check fnptrret 42
+check fnretptr 42
 # A compound step on a pointer moves elements, not bytes.
 check ptrstep 42
 # The memory class in the rest of its shapes: passed and returned by one function, a
