@@ -493,3 +493,43 @@ fn a_plain_pointer_has_no_signature() {
     assert!(p.fn_sig(&d.ty).is_none());
     assert!(p.fn_sigs.is_empty());
 }
+
+#[test]
+fn a_character_constant_is_the_character_it_names() {
+    // `'\''` read as zero: stripping every trailing quote left a lone backslash.
+    // Fourteen places in the mirror write that literal, and `if (c=='\'')` never
+    // matched. Reported from the standard-library lane's probing.
+    let items = items("I64 q='\\'';\nI64 b='\\\\';\nI64 n='\\n';\nI64 a='a';\nI64 x='\\x41';\n");
+    let values: Vec<i64> = items
+        .iter()
+        .map(|item| match item {
+            Item::Decl(d) => match &d.init {
+                Some(Expr::Char(v)) => *v,
+                other => panic!("expected a character constant, got {:?}", other),
+            },
+            other => panic!("expected a declaration, got {:?}", other),
+        })
+        .collect();
+    assert_eq!(values, vec![39, 92, 10, 97, 65]);
+}
+
+#[test]
+fn a_statement_that_is_one_string_prints_it() {
+    // `"text\n";` on its own is HolyC's print statement with nothing after the
+    // text. The parser left it as a bare string value, so the statement printed
+    // nothing; a print is a comma expression that starts with a string.
+    let items = items("U0 Main()\n{\n  \"hello\\n\";\n}\n");
+    let Item::Function(f) = &items[0] else {
+        panic!("expected a function");
+    };
+    let Some(Stmt::Block(body)) = &f.body else {
+        panic!("expected a block");
+    };
+    match &body[0] {
+        Stmt::Expr(Expr::Comma(list)) => {
+            assert_eq!(list.len(), 1);
+            assert!(matches!(list[0], Expr::Str(_)), "{:?}", list[0]);
+        }
+        other => panic!("expected a print statement, got {:?}", other),
+    }
+}
