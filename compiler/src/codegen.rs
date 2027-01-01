@@ -4384,6 +4384,14 @@ impl Codegen {
                                 let ty = self.expr_type(arg);
                                 ty.map(|t| self.param_words(&t)).unwrap_or(1)
                             }
+                            // A call that returns a class of nine to sixteen bytes
+                            // hands it back in two registers, and a call through a
+                            // pointer passes both: `fp(mk(7))` printed 222 where C
+                            // prints 71 when only the first word travelled.
+                            Expr::Call { .. } => {
+                                let ty = self.expr_type(arg);
+                                ty.map(|t| self.param_words(&t)).unwrap_or(1)
+                            }
                             _ => 1,
                         })
                         .collect();
@@ -4588,12 +4596,18 @@ impl Codegen {
                         }
                         let arg = &args[i];
                         if words[i] == 2 {
-                            self.lvalue_from = "indirect-call";
-                            if !self.lvalue_addr(arg) {
-                                return;
+                            if is_addressable(arg) {
+                                self.lvalue_from = "indirect-call";
+                                if !self.lvalue_addr(arg) {
+                                    return;
+                                }
+                                self.out.push_str("  push qword ptr [rax]\n");
+                                self.out.push_str("  push qword ptr [rax+8]\n");
+                            } else {
+                                // The value is already in rax:rdx, as in a direct call.
+                                self.expr(arg);
+                                self.out.push_str("  push rax\n  push rdx\n");
                             }
-                            self.out.push_str("  push qword ptr [rax]\n");
-                            self.out.push_str("  push qword ptr [rax+8]\n");
                         } else {
                             self.expr(arg);
                             self.out.push_str("  push rax\n");
