@@ -103,6 +103,16 @@ because printf reads a double with a 16-byte-aligned move. A probe of mixed, sta
 past-`xmm7` arguments now prints exactly what gcc prints for the same program, and two
 backend tests hold the shape.
 
+`examples/abi.sh` checks the calling convention against gcc itself: two programs written
+twice, once in HolyC and once in C, both linked against the same gcc-compiled `examples/abi/lib.c`,
+their output compared line for line. `calls` covers scalar arguments and returns, a class of two
+integer words, three classes whose eightbytes mix floats and integers, a class of one `F64`, nine
+doubles in one call and the seven-integer-plus-two-double mix; `wide` covers a twenty-four byte
+class through memory, a class holding a pointer, a fifteen-byte class, a class whose second field
+is a `U8`, a class argument that arrives after the integer registers are gone, and a varargs print
+of nine doubles. Both agree with gcc. A check that compares against a compiler rather than a
+remembered number is the only kind that catches a wrong register.
+
 `examples/run.sh` builds, links, runs and checks all one hundred and two examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
