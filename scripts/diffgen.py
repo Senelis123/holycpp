@@ -63,11 +63,17 @@ class Gen:
             op = r.choice(["+", "-", "*", "&", "|", "^", "<<", ">>", "%", "/"])
             a = self.expr_int(depth + 1)
             b = self.expr_int(depth + 1)
+            # Both operands are cast to a 64-bit type, because the two languages
+            # do not agree on a mixed one: C's `int` is 32 bits and HolyC's is 64,
+            # so `U32 - 938` wraps in C and does not in HolyC, and an unsigned
+            # operand makes a C division unsigned where HolyC's stays signed. That
+            # is a difference between the languages, not a compiler bug, so the
+            # generator spells the operand type out and compares like with like.
             if op in ("<<", ">>"):
-                return "((%s) %s (%s & 15))" % (a, op, b)
+                return "(((U64)%s) %s ((U64)(%s) & 15))" % (a, op, b)
             if op in ("/", "%"):
-                return "((%s) %s (((%s) & 31) + 1))" % (a, op, b)
-            return "((%s) %s (%s))" % (a, op, b)
+                return "(((I64)%s) %s (((I64)(%s) & 31) + 1))" % (a, op, b)
+            return "(((I64)%s) %s ((I64)%s))" % (a, op, b)
         return "7"
 
     def expr_float(self, depth=0):
@@ -166,13 +172,14 @@ class Gen:
         self.lines.append("")
         self.emit("I64 main()")
         self.emit("{")
-        for step in range(r.randrange(6, 16)):
+        for step in range(r.randrange(20, 31)):
             kind = r.choice(["assign_int", "assign_float", "if", "loop",
                              "array", "class", "call", "ptr", "while",
                              "dowhile", "switch", "string", "nested",
                              "mixed", "fall", "nestedloop", "ptrptr",
                              "ptrfield", "sizeof", "udiv", "chain",
-                             "fncall", "fncall", "recursion", "recursion"])
+                             "fncall", "fncall", "recursion", "recursion",
+                             "fptr", "classarray", "deepnest"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -355,6 +362,38 @@ class Gen:
             elif kind == "recursion":
                 self.emit("%s = rec(%s & 5);" % (r.choice(self.ints),
                                                  self.expr_int()))
+            elif kind == "fptr":
+                self.emit("I64 (*fp%d)(I64, F64) = fi;" % step)
+                self.emit("%s = fp%d(%s, %s.5) & %s;" %
+                          (r.choice(self.ints), step, self.expr_int(),
+                           r.randrange(0, 20), MASK32))
+            elif kind == "classarray" and self.classes:
+                name, fields = self.classes[0]
+                self.emit("%s ca%d[2];" % (name, step))
+                self.emit("ca%d[0]=mk%s(%s,%s);" % (step, name, self.expr_int(),
+                                                   self.expr_int()))
+                self.emit("ca%d[1]=mk%s(%s,%s);" % (step, name, self.expr_int(),
+                                                   self.expr_int()))
+                self.emit("%s = ca%d[0].x + ca%d[1].y;" %
+                          (r.choice(self.ints), step, step))
+            elif kind == "deepnest":
+                a = "dn%d" % step
+                self.emit("I64 %s = 0;" % a)
+                self.emit("for (I64 %s=0; %s<3; %s=%s+1)" % (a, a, a, a))
+                self.emit("{")
+                self.emit("  if (%s == 1)" % a)
+                self.emit("  {")
+                self.emit("    for (I64 b%d=0; b%d<2; b%d=b%d+1)" % (step, step, step, step))
+                self.emit("    {")
+                self.emit("      %s = (%s + b%d) & %s;" % (r.choice(self.ints),
+                                                           r.choice(self.ints), step, MASK32))
+                self.emit("    }")
+                self.emit("  }")
+                self.emit("  else")
+                self.emit("  {")
+                self.emit("    %s = %s + 1;" % (r.choice(self.ints), a))
+                self.emit("  }")
+                self.emit("}")
         # fold everything into one answer, kept in 0..127 so it is an exit code
         parts = ["(%s & 63)" % v for v in self.ints]
         if self.floats:
