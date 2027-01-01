@@ -561,3 +561,22 @@ fn a_function_without_dots_binds_nothing_extra() {
     };
     assert!(f.implicit_params.is_empty());
 }
+
+#[test]
+fn a_returned_function_pointer_keeps_the_signature_it_returns() {
+    // `I64 (*Pick())(I64)` returns a pointer to a function taking an I64. The
+    // trailing signature was skipped, so a call through `Pick()`'s result had no
+    // parameter types - the same gap the declared form had.
+    let p = program("I64 Twice(I64 x)\n{\n  return x*2;\n}\nI64 (*Pick())(I64)\n{\n  return Twice;\n}\n");
+    let pick = p
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Function(f) if f.name == "Pick" => Some(f),
+            _ => None,
+        })
+        .expect("Pick is a function");
+    let sig = p.fn_sig(&pick.ret).expect("the return type keeps its signature");
+    assert_eq!(sig.params.len(), 1);
+    assert_eq!(sig.params[0].base, "I64");
+}
