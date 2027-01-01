@@ -5,6 +5,7 @@ typedef struct { double a; double b; } SS;
 typedef struct { long a; long b; } II;
 typedef struct { double v; } W;
 typedef union { long a; double b; } U;
+typedef struct { double (*fp)(double); long tag; } Holder;
 long add3(long a, long b, long c);
 long takeint(long a);
 double dmix(long a, double b);
@@ -21,6 +22,7 @@ long sumii(II s);
 W mkw(double v);
 double sumw(W w);
 long sumu(U u);
+double callholder(Holder h, double x);
 double Twice(double x){ return x*2.0; }
 int main(){
   printf("add3=%d takeint=%d\n", add3(1,2,3), takeint(77));
@@ -42,5 +44,7 @@ int main(){
   printf("u=%d\n", sumu(u));
   double (*fp)(double)=Twice;
   printf("ind=%f\n", fp(1.5));
+  Holder h; h.fp=Twice; h.tag=5;
+  printf("holder=%f\n", callholder(h,1.5));
   return 0;
 }
