@@ -895,3 +895,22 @@ fn a_global_pointer_set_to_null_is_a_zero() {
     assert!(a.contains("ode:"), "{}", a);
     assert!(a.contains(".quad 0"), "{}", a);
 }
+
+#[test]
+fn a_string_in_a_global_class_instance_is_written_as_bytes() {
+    // `N gn={"abc",5};` writes the text into the byte field, not the address of
+    // the literal: the field is storage, so the bytes and the terminator go there.
+    let a = asm("class N\n{\n  U8 name[8];\n  I64 v;\n};\nN gn={\"abc\",5};\nI64 main()\n{\n  return 42;\n}\n");
+    assert!(a.contains(".byte 97"), "{}", a);
+    assert!(a.contains(".byte 98"), "{}", a);
+    assert!(a.contains(".byte 99"), "{}", a);
+}
+
+#[test]
+fn a_field_read_off_a_call_that_returns_a_class_compiles() {
+    // A class of sixteen bytes or less comes back in two registers, so `mk().x`
+    // needs a temporary to point at; before that it was a refusal.
+    let a = asm("class P\n{\n  I64 x,y;\n};\nP mk()\n{\n  P p;\n  p.x=40;\n  p.y=2;\n  return p;\n}\nI64 main()\n{\n  return mk().x+mk().y;\n}\n");
+    assert!(a.contains("mk:"), "{}", a);
+    assert!(a.contains("lea rax, [rbp"), "{}", a);
+}
