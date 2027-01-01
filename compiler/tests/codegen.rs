@@ -1192,3 +1192,15 @@ fn a_class_result_through_a_function_pointer_is_two_words() {
     );
     assert!(a.contains("  push rax\n  push rdx\n"), "{}", a);
 }
+
+#[test]
+fn a_class_result_past_the_sixth_register_goes_on_the_stack() {
+    // Six integer arguments spend rdi..r9, so a class of nine to sixteen bytes that
+    // follows goes on the stack. With a call's result as that argument there is no
+    // address to push from, and the build stopped with "this expression is not
+    // assignable yet"; the value is in rax:rdx, and both words go on the stack.
+    let a = asm(
+        "class M\n{\n  I64 x;\n  U8 a;\n  U8 b;\n  U8 c;\n  U8 d;\n};\nM mk(I64 v)\n{\n  M m;\n  return m;\n}\nI64 many(I64 p, I64 q, I64 r, I64 s, I64 t, I64 u, M m)\n{\n  return m.x;\n}\nI64 main()\n{\n  return many(1,2,3,4,5,6, mk(40));\n}\n",
+    );
+    assert!(a.contains("  push rdx\n  push rax\n"), "{}", a);
+}
