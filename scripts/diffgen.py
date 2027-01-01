@@ -230,7 +230,7 @@ class Gen:
                              "mixed", "fall", "nestedloop", "ptrptr",
                              "ptrfield", "sizeof", "udiv", "chain",
                              "fncall", "fncall", "recursion", "recursion",
-                             "fptr", "classarray", "deepnest", "conv",
+                             "fptr", "fnptr", "classarray", "deepnest", "conv",
                              "conv", "switchdefault", "nestedbreak",
                              "classarrayptr", "classfptr", "floatmix",
                              "narrowcall", "narrowfield", "fieldptr",
@@ -330,6 +330,17 @@ class Gen:
                 self.emit("%s = mk%s(mk%s(%s,%s).x, %s).y;" %
                           (r.choice(self.ints), name, name, self.expr_int(),
                            self.expr_int(), self.expr_int()))
+            elif kind == "fnptr":
+                # A call through a function pointer converts its arguments to the
+                # parameter types the declarator wrote, and this shape hands two
+                # integers to two `F64` parameters: the compiler passed them in
+                # integer registers and `dp(7,1.25)` printed 1.250000 where C prints
+                # 8.250000, which no shape here could catch until now.
+                v = "fp%d" % step
+                self.emit("F64 (*%s)(F64,F64) = dadd;" % v)
+                self.emit("%s = ((I64)%s(%s, %s)) & %s;" %
+                          (r.choice(self.ints), v, self.expr_int(),
+                           self.expr_int(), MASK32))
             elif kind == "mixed":
                 a = r.choice(INT_TYPES)
                 b = r.choice(INT_TYPES)
