@@ -4747,6 +4747,15 @@ impl Codegen {
                             let ty = self.expr_type(arg);
                             ty.map(|t| self.param_words(&t)).unwrap_or(1)
                         }
+                        // A call that returns a class of nine to sixteen bytes hands
+                        // its value back in two registers, and passing that result
+                        // straight to another call has to hand over both: `take(mk(7))`
+                        // sent one word and the callee read the rest out of whatever
+                        // rsi happened to hold, which is a silent wrong answer.
+                        Expr::Call { .. } => {
+                            let ty = self.expr_type(arg);
+                            ty.map(|t| self.param_words(&t)).unwrap_or(1)
+                        }
                         _ => 1,
                     })
                     .collect();
@@ -4932,12 +4941,21 @@ impl Codegen {
                     }
                     let arg = &args[i];
                     if words[i] == 2 {
-                        self.lvalue_from = "call-reg";
-                        if !self.lvalue_addr(arg) {
-                            return;
+                        if is_addressable(arg) {
+                            self.lvalue_from = "call-reg";
+                            if !self.lvalue_addr(arg) {
+                                return;
+                            }
+                            self.out.push_str("  push qword ptr [rax]\n");
+                            self.out.push_str("  push qword ptr [rax+8]\n");
+                        } else {
+                            // The value is already in rax:rdx - a call that returns a
+                            // class of nine to sixteen bytes leaves it there. Both
+                            // words go on the stack, the first one deeper, so the
+                            // pops hand them to the registers in order.
+                            self.expr(arg);
+                            self.out.push_str("  push rax\n  push rdx\n");
                         }
-                        self.out.push_str("  push qword ptr [rax]\n");
-                        self.out.push_str("  push qword ptr [rax+8]\n");
                     } else {
                         self.expr(arg);
                         self.out.push_str("  push rax\n");
