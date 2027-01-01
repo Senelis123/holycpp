@@ -289,3 +289,98 @@ which is why the check uses it.
 
 That leaves the 140 explained by the buckets above and not by anything the parser
 drops, which is the claim this lane needed to be able to make.
+
+## `#exe{}`: design and measurement (2027-01-01, nothing built yet)
+
+`#exe{ ... }` runs HolyC at compile time. It is one corpus file's first refusal
+(`Demo/Directives.HC`, `__DATE__`) but it is a signature feature and the interpreted
+half of the compiler needs the same evaluator, so it is worth a design before a line
+of it is written.
+
+### What the corpus actually contains
+
+44 `#exe` occurrences in 18 files, 40 of them well-formed `#exe{...}` blocks. By what
+is inside:
+
+```
+ 4  empty                        `#exe{}` in DocFile.HC, CMain.HC x2, CMisc.HC
+ 6  compiler switches            `Option(OPTf_GLBLS_ON_DATA_HEAP,ON)`, `PassTrace(0)`
+23  StreamPrint                  the six predefined macros and DefineStr.HC
+ 7  code over globals            `if (!kernel_cfg->mount_ide_auto_hd_let) kernel_cfg->mount_ide_auto_hd_let='C';`
+```
+
+The six predefined macros are all of the `StreamPrint` kind, in `Kernel/KernelA.HH`:
+
+```
+#define __DATE__  #exe{StreamPrint("\"%D\"",Now);}
+#define __TIME__  #exe{StreamPrint("\"%T\"",Now);}
+#define __LINE__  #exe{StreamPrint("%d",Fs->last_cc->lex_include_stk->line_num);}
+#define __CMD_LINE__ #exe{StreamPrint("%d",Fs->last_cc->flags&CCF_CMD_LINE && ...);}
+#define __FILE__  #exe{StreamPrint("\"%s\"", ...);}
+#define __DIR__   #exe{StreamDir;}
+```
+
+### What is there today, measured
+
+- A `#exe{...}` block in a function body is lexed as `Hash`, `Ident "exe"`, then the
+  braced tokens, and the parser accepts it as a statement: `U0 F() { #exe{...} I64 x=1; }`
+  parses with 3 statements and 0 errors. It is silently dropped.
+- A macro body `#define D #exe{StreamPrint("\"x\"",Now);}` does not survive: at the
+  use site the raw `#exe{...}` text lands in the source and the parser reports
+  "expected an expression, found #". In `Directives.HC` the macro is not expanded at
+  all - `is_constant_body` rejects a body that is not a constant, so the name survives
+  and the backend reports "unknown name __DATE__".
+
+Both outcomes are worse than a refusal: one drops code, the other breaks the file two
+steps away from the cause.
+
+### What it needs
+
+- **Parsing.** `#exe` has to be recognised before the parser, as one directive whose
+  body is a braced block of statements. That is a preprocessor job, not a parser one:
+  a macro body and a top-level block are the same text and must behave the same.
+- **An evaluator.** A value type (integer, float, string), an environment (the
+  program's globals plus a few builtins), expressions, and statements: `if`, `else`,
+  assignment, blocks, calls. The subset the corpus uses is small: no loops, no
+  recursion, no user functions in the 40 blocks.
+- **Builtins.** `StreamPrint(fmt,args)` with HolyC's `%D` and `%T` date formats;
+  `StreamDir`; `Now` (a `CDate`, which is an `F64` date serial); `Str2Date`,
+  `ToF64` and `CDATE_YEAR_DAYS` for `DefineStr.HC`'s arithmetic; `Option` and
+  `PassTrace` as compiler switches; `Fs->last_cc->lex_include_stk` for `__LINE__`,
+  `__FILE__`, `__DIR__`, `__CMD_LINE__`.
+- **Splicing.** When a `#exe` block came from a macro body, its expansion is the text
+  the block printed, inserted where the macro was used. That is exactly what makes
+  `__LINE__` and `__FILE__` mean the use site rather than the definition site, so the
+  evaluator has to run at expansion, not once at definition.
+
+### The smallest honest subset
+
+Tier 1, and it is the whole design of the first commit:
+
+1. `#exe{}` with an empty body does nothing.
+2. `#exe{StreamPrint("literal");}` and `#exe{StreamPrint(fmt, <constant>);}` splice
+   the printed text at the point of use, including inside a macro body.
+3. `Now` reads a clock that can be pinned, so a rebuild is byte-identical.
+4. Everything else is refused with its line: "compile-time execution of <construct>
+   is not supported yet". Never silently dropped.
+
+Tier 2, after the evaluator exists for the interpreted mode: statements, `if`,
+assignment to globals, and the kernel-config blocks that write them. Doing tier 2 as
+a second interpreter is the mistake to avoid; the same evaluator should serve both.
+
+### What it touches
+
+`preprocess.rs` (recognise `#exe`, run it, splice the text), a new `src/ct.rs` (value,
+environment, builtins, the statement walk), `main.rs` (the compile-time context: the
+file/line stack the builtins read, the output sink, the pinned clock), `tests/` (one
+per tier-1 construct). `parser.rs` and `sema.rs` change only in that they stop seeing
+the block at all.
+
+### What it would and would not fix
+
+It fixes one corpus file's first refusal and it makes the predefined macros real. It
+does **not** fix `Demo/Directives.HC` on its own: that file does not include
+`KernelA.HH`, so the macro has to reach it through the tree's shared constants, and
+`is_constant_body` excludes a body that is not a constant. So `#exe` support needs a
+decision beside it: either a `#exe` macro is shared as a body that runs per use, or
+that file is refused for a reason worth writing down.
