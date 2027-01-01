@@ -171,6 +171,26 @@ class Gen:
             self.emit("}")
         # A class holding a function pointer, called through the field: the shape
         # the ABI probe covers by hand.
+        # Narrow parameter and return types, and a class with a byte field next to
+        # a 64-bit one: the generator's functions were all `I64`/`F64`.
+        self.lines.append("")
+        self.emit("U8 retn(I64 x)")
+        self.emit("{")
+        self.emit("  return (U8)(x & 255);")
+        self.emit("}")
+        self.lines.append("")
+        self.emit("I64 narrow(U8 a, I16 b)")
+        self.emit("{")
+        self.emit("  I64 t = (I64)a + (I64)b;")
+        self.emit("  t = t + (I64)(a * 3);")
+        self.emit("  return t & %s;" % MASK32)
+        self.emit("}")
+        self.lines.append("")
+        self.emit("class N")
+        self.emit("{")
+        self.emit("  I64 a;")
+        self.emit("  U8 b;")
+        self.emit("};")
         self.lines.append("")
         self.emit("class H")
         self.emit("{")
@@ -194,7 +214,9 @@ class Gen:
                              "fncall", "fncall", "recursion", "recursion",
                              "fptr", "classarray", "deepnest", "conv",
                              "conv", "switchdefault", "nestedbreak",
-                             "classarrayptr", "classfptr", "floatmix"])
+                             "classarrayptr", "classfptr", "floatmix",
+                             "narrowcall", "narrowfield", "fieldptr",
+                             "strread"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -374,6 +396,41 @@ class Gen:
                 else:
                     self.emit("%s = fi(%s, 1.5);" % (r.choice(self.ints),
                                                      self.expr_int()))
+            elif kind == "narrowcall" and self.ints:
+                # a `U8` return and `U8`/`I16` parameters
+                # The arguments are deliberately wider than the parameters, so the
+                # callee has to see them truncated the way C truncates them.
+                self.emit("%s = (retn(%s) + narrow(%s, %s & 30000)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints),
+                           r.choice(self.ints), r.choice(self.ints), MASK32))
+            elif kind == "narrowfield" and self.ints:
+                # a byte field next to a 64-bit one
+                self.emit("N nn%d;" % step)
+                self.emit("nn%d.a = %s;" % (step, r.choice(self.ints)))
+                self.emit("nn%d.b = (U8)(%s & 255);" % (step, r.choice(self.ints)))
+                self.emit("%s = (nn%d.a + (I64)nn%d.b) & %s;" %
+                          (r.choice(self.ints), step, step, MASK32))
+            elif kind == "fieldptr" and self.classes:
+                # a pointer to a class field
+                name, fields = self.classes[0]
+                self.emit("%s cf%d;" % (name, step))
+                self.emit("I64 *fq%d = &cf%d.x;" % (step, step))
+                self.emit("*fq%d = %s & %s;" % (step, r.choice(self.ints), MASK32))
+                self.emit("cf%d.y = *fq%d + 3;" % (step, step))
+                self.emit("%s = (*fq%d + cf%d.y) & %s;" %
+                          (r.choice(self.ints), step, step, MASK32))
+            elif kind == "strread" and self.ints:
+                # a string read through a `U8 *` with an index in a loop
+                self.emit("U8 *sp%d = \"abcdef\";" % step)
+                self.emit("I64 ss%d = 0;" % step)
+                self.emit("for (I64 si%d=0; si%d<6; si%d=si%d+1)" %
+                          (step, step, step, step))
+                self.emit("{")
+                self.emit("  ss%d = ss%d + (I64)sp%d[si%d];" %
+                          (step, step, step, step))
+                self.emit("}")
+                self.emit("%s = (%s + ss%d) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
             elif kind == "switchdefault" and self.ints:
                 # a `default` and a case that falls into it
                 self.emit("switch ((I64)%s %% 3)" % r.choice(self.ints))
