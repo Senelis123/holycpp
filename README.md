@@ -260,6 +260,17 @@ it also writes `interrupt U0 IntMy40()` and that flag belongs to the front end. 
 gcc: `v[0]==&A && v[1]==&B` holds and the two addresses differ, so `probes/fnaddr.HC` joined
 the sweep, which is 574 pass, 0 refused, and 13 skipped for having no C twin.
 
+A class is copied by its own size, not by a whole word. `class T{U8 a,b,c;};` is three bytes,
+and `arr[1]=arr[2]` stored eight: the five bytes after the element were clobbered, so the next
+element's first fields read back as zeros, and the same through a pointer (`*p=arr[1]`). Nine to
+sixteen bytes were stored as two words, up to sixteen bytes for a class that may be twelve. There
+was no error and no warning - only the wrong numbers - which is why the copy is now byte for byte
+at the class's own size, the way a class of more than sixteen bytes was already written. Found by
+differential probing, not by reading the emitter: `arr[1]=arr[2]` alone looked right, and the
+damage only showed once the array was printed. Measured on that commit: `holycpp files` goes from
+381 to 385 compiled and the project's backend refusals from 1,117 to 1,101. `probes/smallclass.HC`
+holds the case with its C twin, and the probe sweep is 575 pass, 0 refused, 13 skipped.
+
 A print with no format takes the value's own: `"" x;` prints an `I64` as its decimal, a float as
 `%f`, and a `U8*` as the text it points at. That was refused as a concatenation the backend cannot
 build, which it is not - the empty literal in front is what makes the statement a print, and the
@@ -430,8 +441,8 @@ so the backend says "this function returns a class of 1536 bytes, but the value 
 CDirEntry" and stops. Six files are refused for that, and it stays a refusal by choice:
 TempleOS compiles the mismatch because it does not check types at the return, and this
 compiler is meant to be tidy rather than bug-for-bug compatible. The difference is
-deliberate, and it is one of the reasons the compiled count below is 381 rather than the
-387 a build that copied the pointer's bits would report.
+deliberate, and it is one of the reasons the compiled count below is 385 rather than the
+391 a build that copied the pointer's bits would report.
 
 `examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
 of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
@@ -536,7 +547,7 @@ and a name - a class or a global - resolves to the definition the using file wro
 one from the same directory, then the last in the program: the same rule in the semantic
 pass and in the backend, so the two cannot disagree about an offset. Measured on the full
 mirror: the project's semantic errors fall from 1,976 to 63 and its backend refusals from
-3,081 to 1,117, and the field collisions drop from 903 to 21, all of them semantic - the
+3,081 to 1,101, and the field collisions drop from 903 to 21, all of them semantic - the
 backend now reports none. What is left of them is the collision one level down, a name that
 is an `I32` in one file and a class instance in another, and a function defined twice with
 different parameters. `holycpp files` remains the number to trust for "how much of this
@@ -554,7 +565,7 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
 the 507 files parse, 63 semantic errors are reported, and the backend refuses
-1,117 constructs. The largest single group in both is no longer the duplicate class names -
+1,101 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
@@ -564,7 +575,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
-381 compiled to assembly. The gap between 496 and 381 is where the
+385 compiled to assembly. The gap between 496 and 385 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
