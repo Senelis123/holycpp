@@ -2893,6 +2893,31 @@ impl Codegen {
         }
     }
 
+    /// The format HolyC prints a value with when the statement gives none: `"" x;`
+    /// has an empty literal in front to make it a print, and nothing after the value
+    /// to say how to print it. An integer is decimal, a float is `%f`, and a `U8*` is
+    /// the text it points at. A shape this cannot name stays a refusal, because the
+    /// wrong format prints a number that looks plausible and is not the value.
+    fn default_print_format(&self, value: &Expr) -> Option<Expr> {
+        let ty = self.expr_type(value)?;
+        let base = ty.base.as_str();
+        let text = if ty.pointers > 0 {
+            match base {
+                "U8" | "I8" => "%s",
+                _ => return None,
+            }
+        } else if self.is_sse_scalar(&ty) {
+            "%f"
+        } else {
+            match base {
+                "I64" | "U64" | "I0" | "U0" => "%ld",
+                "I8" | "I16" | "I32" | "U8" | "U16" | "U32" | "Bool" => "%d",
+                _ => return None,
+            }
+        };
+        Some(Expr::Str(text.to_string()))
+    }
+
     /// The expression a print statement's format comes from: a literal, or - HolyC's
     /// runtime-format idiom `"" msg,dft;` - the value that follows an empty literal.
     /// A non-empty literal joined with a value is a real concatenation and stays a
@@ -3135,6 +3160,18 @@ impl Codegen {
             // value position its text is the honest value; HolyC keeps these out of
             // the code it runs, and refusing them stopped 36 files from compiling.
             Expr::DolDoc(value) => self.text(value),
+            // `"" x;` prints a value with the format its own type gives it. The
+            // leading empty literal is what makes the statement a print, and with no
+            // comma after it there is no format to read: HolyC prints an integer as
+            // its decimal, a float as `%f`, and a `U8*` as the text it points at.
+            Expr::Concat(parts)
+                if parts.len() == 2
+                    && matches!(&parts[0], Expr::Str(text) if text.is_empty())
+                    && self.default_print_format(&parts[1]).is_some() =>
+            {
+                let fmt = self.default_print_format(&parts[1]).unwrap_or(Expr::Str(String::new()));
+                self.variadic_print_call(&[fmt, parts[1].clone()]);
+            }
             // `"A" "B"` is one string, and HolyC writes long messages this way. When
             // every part is a literal the join happens here, at compile time.
             Expr::Concat(parts) => {
