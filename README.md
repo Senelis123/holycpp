@@ -455,6 +455,18 @@ along with the constructs they asked for (11,594 of them). That count went up wh
 body was never looked at, so its inner gaps were hidden. That number is the honest size of the
 remaining backend work.
 
+A file's top-level statements are run, not dropped. HolyC runs them when the file is loaded,
+and this backend used to walk straight past them: `I64 g=1; g=5; I64 main(){return g;}`
+compiled and returned 1, and `Demo/Graphics/Blot.HC`, which is nothing but top-level drawing
+calls, compiled to code that did nothing. They are emitted as a function of their own, in the
+order the source wrote them, and the entry point - `Main` or `main`, whichever the file has -
+calls it before the body, which is the closest a standalone program gets to "when the file is
+loaded". The count moved because the compiler stopped lying: `holycpp files` falls from 380 to
+349 compiled and the project's backend refusals rise from 2,891 to 3,119, since 31 files that
+used to compile while silently skipping their top-level code now stop at a construct the backend
+cannot write - `asm` blocks, `TEXT_COLS`, a member access it cannot type. A file that compiles
+now does what it says, and the smaller number is the honest one.
+
 `#include` is expanded before the lexer: a quoted path is resolved against the file's own
 directory and then the search path (`--include DIR`, where `::/` is the mirror root), and
 a header that cannot be found is reported with its line instead of disappearing, and a
@@ -499,8 +511,8 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
 the 507 files parse, 1,976 semantic errors are reported, and the backend refuses
-2,891 constructs. The largest single group in both is still the duplicate class names: five
-field collisions account for 380 of the semantic errors and eight for 523 of the backend
+3,119 constructs. The largest single group in both is still the duplicate class names: five
+field collisions account for 380 of the semantic errors and six for 439 of the backend
 refusals, and `holycpp files` reports none of them, because each file is compiled with the
 classes written next to it. Every one of those numbers is printed by the tool rather than claimed
 here, and they are re-read from the tool each time this paragraph is touched.
@@ -509,7 +521,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
-380 compiled to assembly. The gap between 496 and 380 is where the
+349 compiled to assembly. The gap between 496 and 349 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
