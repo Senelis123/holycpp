@@ -1457,6 +1457,14 @@ impl Codegen {
                         Expr::Ident(name) if self.is_global(name) => {
                             Some(SlotValue::Label(symbol(name)))
                         }
+                        // `&Fn` is the address of code, and an address is what the slot
+                        // wants: `I64 vect[4]={&IntMy40,&IntMy41,...}` is how
+                        // `Demo/Lectures/PCIInterrupts.HC` builds its interrupt vector
+                        // table. Refusing it sent the whole initialiser to
+                        // `__toplevel`, where an initialiser list cannot be written.
+                        Expr::Ident(name) if self.functions.iter().any(|f| f == name) => {
+                            Some(SlotValue::Label(symbol(name)))
+                        }
                         _ => None,
                     },
                     Expr::Ident(name) if self.functions.iter().any(|f| f == name) => {
