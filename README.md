@@ -212,6 +212,17 @@ file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-ch
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
+The largest single refusal inside that gap is measurable and mostly not the compiler's: of
+the 63 "this member access needs a type" misses the files report counts, 50 name `DocPut`
+and 8 name `dc2`. `DocPut` is a function - `extern CDoc *DocPut(CTask *task=NULL);` - and
+HolyC lets a call with every argument defaulted be written without parentheses, so
+`DocPut->flags` is `DocPut()->flags`. This compiler has no such call, and filling the
+defaults in at the call site is a piece of work it does not do yet. `dc2` is the task's
+second device context, reached through the same kind of implicit call. The other five are
+four locals whose type chain breaks and one `background`. So the honest statement is that
+most of what is left in this count waits on one language feature, not on sixty-three
+separate bugs.
+
 A global's initialiser is data, and until this was fixed every shape the emitter did not
 recognise was written as zeros: `class P{I64 x,y;}; P g[3]={1,2,3,4,5,6};` compiled to
 `.zero 48`, and `I64 g[4]=1,2,3,4;` read back as four zeros. The assembler was happy and
