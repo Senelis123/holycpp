@@ -52,6 +52,7 @@ pub struct Codegen {
     /// when this file's own prototype still names a macro it never defined.
     prelude_signatures: std::collections::HashMap<String, Vec<crate::ast::Param>>,
     signature_conflict: std::collections::HashSet<String>,
+    signature_alts: std::collections::HashMap<String, Vec<Vec<crate::ast::Param>>>,
     /// Every function's parameters, so an argument the caller left out - HolyC
     /// writes `FileFind("~/x",,FUF_JUST_DIRS)` - can be given the default the
     /// declaration carries instead of a zero.
@@ -121,6 +122,7 @@ impl Codegen {
             returns: std::collections::HashMap::new(),
             prelude_signatures: std::collections::HashMap::new(),
             signature_conflict: std::collections::HashSet::new(),
+            signature_alts: std::collections::HashMap::new(),
             signatures: std::collections::HashMap::new(),
             typedefs: std::collections::HashMap::new(),
             constants: std::collections::HashMap::new(),
@@ -540,8 +542,46 @@ impl Codegen {
                     }
                 }
                 self.signatures.insert(f.name.clone(), f.params.clone());
+                self.signature_alts
+                    .entry(f.name.clone())
+                    .or_default()
+                    .push(f.params.clone());
             }
         }
+    }
+
+    /// The default a parameter takes, if any declaration of that name gives one
+    /// this compilation can paste at a call site. The declaration this file sees
+    /// comes first, then the prelude's copy - written where its macros were - and
+    /// then every other declaration of the name, because a function is often
+    /// declared once in a header that defines the macros its default uses and
+    /// again in one that does not.
+    fn default_for(&self, name: &str, index: usize) -> Option<Expr> {
+        let usable = |value: &Option<Expr>| -> Option<Expr> {
+            value.clone().filter(|v| self.default_usable(v))
+        };
+        if let Some(value) = self
+            .signatures
+            .get(name)
+            .and_then(|p| p.get(index))
+            .and_then(|p| usable(&p.default))
+        {
+            return Some(value);
+        }
+        if let Some(value) = self
+            .prelude_signatures
+            .get(name)
+            .and_then(|p| p.get(index))
+            .and_then(|p| usable(&p.default))
+        {
+            return Some(value);
+        }
+        for declaration in self.signature_alts.get(name)? {
+            if let Some(value) = declaration.get(index).and_then(|p| usable(&p.default)) {
+                return Some(value);
+            }
+        }
+        None
     }
 
     fn collect_prelude_signatures(&mut self, program: &Program) {
@@ -3270,24 +3310,20 @@ impl Codegen {
                 let mut filled: Vec<Expr> = args.clone();
                 let mut trailing_filled = 0usize;
                 let mut trailing_kept = 0usize;
+                let mut hole_filled = 0usize;
+                let mut hole_kept = 0usize;
                 if let Expr::Ident(name) = &**callee {
                     if let Some(params) = self.signatures.get(name).cloned() {
                         for (index, arg) in args.iter().enumerate() {
                             if !matches!(arg, Expr::Missing) {
                                 continue;
                             }
-                            let own = params.get(index).and_then(|p| p.default.clone());
-                            let from_prelude = self
-                                .prelude_signatures
-                                .get(name)
-                                .and_then(|p| p.get(index))
-                                .and_then(|p| p.default.clone());
-                            let chosen = match own {
-                                Some(value) if self.default_usable(&value) => Some(value),
-                                _ => from_prelude.filter(|value| self.default_usable(value)),
-                            };
-                            if let Some(value) = chosen {
-                                filled[index] = value;
+                            match self.default_for(name, index) {
+                                Some(value) => {
+                                    filled[index] = value;
+                                    hole_filled += 1;
+                                }
+                                None => hole_kept += 1,
                             }
                         }
                         // A trailing argument the caller leaves out takes the
@@ -3296,17 +3332,7 @@ impl Codegen {
                         // stays exactly as the source wrote it.
                         if params.len() > filled.len() && !self.signature_conflict.contains(name) {
                             for index in filled.len()..params.len() {
-                                let own = params.get(index).and_then(|p| p.default.clone());
-                                let from_prelude = self
-                                    .prelude_signatures
-                                    .get(name)
-                                    .and_then(|p| p.get(index))
-                                    .and_then(|p| p.default.clone());
-                                let chosen = match own {
-                                    Some(value) if self.default_usable(&value) => Some(value),
-                                    _ => from_prelude.filter(|value| self.default_usable(value)),
-                                };
-                                match chosen {
+                                match self.default_for(name, index) {
                                     Some(value) => {
                                         filled.push(value);
                                         trailing_filled += 1;
@@ -3320,10 +3346,13 @@ impl Codegen {
                         }
                     }
                 }
-                if std::env::var("HOLYC_DEBUG_TRAILING").is_ok()
-                    && (trailing_filled > 0 || trailing_kept > 0)
-                {
-                    eprintln!("TRAILING {} filled {} kept", trailing_filled, trailing_kept);
+                if std::env::var("HOLYC_DEBUG_TRAILING").is_ok() {
+                    if trailing_filled > 0 || trailing_kept > 0 {
+                        eprintln!("TRAILING {} filled {} kept", trailing_filled, trailing_kept);
+                    }
+                    if hole_filled > 0 || hole_kept > 0 {
+                        eprintln!("HOLE {} filled {} kept", hole_filled, hole_kept);
+                    }
                 }
                 let args = &filled;
                 // `ToI64(x)`, `ToF64(x)` and the rest are HolyC's casts written as
