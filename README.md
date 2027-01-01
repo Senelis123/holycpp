@@ -177,6 +177,16 @@ programs agreed with gcc, then a thousand more on a fresh seed range - 1000 of 1
 layer the conversion work added being hammered by random code rather than by the four hand-written
 shapes in `examples/abi/calls`.
 
+The comparison used to be the exit code alone, which is one number out of a whole program: two
+builds can agree on the last answer while disagreeing about everything on the way there. A
+generated program now prints its intermediate values - every integer with `%d` and every double
+with `%f`, through the print statement on the HolyC side and `printf` on the C side - and the two
+runs are compared line for line as well as by exit code. Three hundred programs agreed, then a
+thousand more on a fresh seed range. The check itself was verified the way the ABI check was:
+adding one printed line to the C twin only, with the exit codes still equal (89 against 89, 70
+against 70, 56, 57), turned five of five programs into reported mismatches naming the first
+differing line.
+
 `F32` is the last divergence the ladder knows about, and the corpus says fixing it costs nothing
 there: across the whole mirror the name appears once, in the type-name string table in
 `Compiler/CInit.HC`, and never as a declared type, and `float` does not appear at all. A real
