@@ -66,12 +66,17 @@ One line of `codegen.rs` did change: `&Program { items: Vec::new() }` became
 `&Program::default()`, because a `Program` literal cannot leave a field unnamed. No
 logic in that file was touched.
 
+`I64 (*Pick())(I64)`, a function that returns a function pointer, used to drop the
+trailing signature: that declarator returned before the signature was read. It is
+kept now, on the return type, so a call through `Pick()`'s result converts its
+argument the way a call through a declared pointer does. A test holds it. The corpus
+does not move for it (no corpus call goes through such a return value), which is why
+it is a test and not a number.
+
 Still open in this area:
 
-- `I64 (*Pick())(I64)`, a function that returns a function pointer, still drops the
-  trailing signature: that declarator returns before the signature is read. Nothing
-  in the corpus calls through such a return value, so it is not measured as a bug
-  yet, only as a gap.
+- A call through a pointer is not type-checked against its signature; `sema` counts
+  arguments against a function's declared parameters, not a pointer's.
 - A call through a pointer is not type-checked against its signature either; `sema`
   counts arguments against a function's declared parameters, not a pointer's.
 
