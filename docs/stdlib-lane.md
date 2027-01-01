@@ -21,7 +21,7 @@ arithmetic probe.
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree` |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
-| `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`) |
+| `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), and `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`) |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
 A program uses it with one line and one flag:
@@ -82,11 +82,12 @@ ok   test_list (24 checks)
 ok   test_map (21 checks)
 ok   test_math (39 checks)
 ok   test_mem (18 checks)
+ok   test_rmap (16 checks)
 ok   test_smap (19 checks)
 ok   test_sort (15 checks)
 ok   test_str (48 checks)
 ok   test_vec (24 checks)
-all 8 stdlib tests passed
+all 9 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -111,14 +112,15 @@ ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
 ok   test_mem agrees with gcc (18 lines)
+ok   test_rmap agrees with gcc (16 lines)
 ok   test_smap agrees with gcc (19 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 8 stdlib tests agree with gcc
+all 9 stdlib tests agree with gcc
 ```
 
-That is 208 lines of agreement across eight tests. Two of the lines caught
+That is 224 lines of agreement across nine tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -146,9 +148,11 @@ wrong.
 
 ## What is not here yet
 
-- Both maps store an `I64` value. A map of arbitrary records needs an element size and
-  `memcpy`-style byte moves, and a map of structs by value is the next thing a compiler
-  would ask for.
+- A map of strings to records: `SMap` keys are text and `RMap` values are records, but
+  not both in one table yet.
+- `RMapGet` returns a pointer into the table, which a grow invalidates. A caller that
+  holds one across a put is wrong, and the file says so; a version that returns a copy
+  is the safe shape.
 - Strings are `U8*` and nothing owns them. A `Str` with a length and an arena-backed
   buffer is the next file, and it is the one a parser will want.
 - No file I/O, no formatting beyond `I64ToStr`, no float formatting.
