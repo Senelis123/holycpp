@@ -74,3 +74,52 @@ Still open in this area:
   yet, only as a gap.
 - A call through a pointer is not type-checked against its signature either; `sema`
   counts arguments against a function's declared parameters, not a pointer's.
+
+## 2027-01-01 (second step): a case range's upper bound is a constant
+
+`case IET_REL_I0...IET_IMM_I64:` in `Compiler/CMain.HC` reached the backend as
+"unknown name IET_IMM_I64" even though the macro is a plain `#define ... 11` in
+`Kernel/KernelA.HH` and the tree shares it with every file. The expander refuses to
+expand a name that follows a dot, because `s.flags` names a field and rewriting it
+renames the field. The second dot of `...` is not a member access, so the upper
+bound of every case range was left as a name.
+
+Reproduced in a two-file tree before touching anything: a header with `#define A 3`
+and a file using `case 1...A:` failed with "unknown name A" and compiled after the
+fix. The dot in front of a member still suppresses expansion, and a test holds both
+halves.
+
+Measured on the 507-file mirror, before and after:
+
+```
+files mode      359 -> 367 compiled to assembly
+backend refusals 2932 -> 2912
+project mode    2450 -> 2430 unresolved names
+tests           210 -> 212
+```
+
+Two files, `compiler/src/preprocess.rs` and `compiler/tests/preprocess.rs`, plus the
+new tests. The eight files it unblocks are the ones whose only obstacle was a range
+bound in a shared constant.
+
+What the list looks like now, and which part of it is not mine:
+
+```
+unknown name TEXT_COLS   x167   declared nowhere in the 507 files
+unknown name argc        x122   HolyC binds it in a varargs function; see below
+unknown name TEXT_ROWS   x117   declared nowhere in the 507 files
+unknown name argv         x83   same as argc
+```
+
+`argc` and `argv` are the next real front-end gap, and it is a language rule, not a
+lookup: HolyC passes the extra arguments of a `...` function as a count and an
+array, and the body names them `argc` and `argv`. The parser records `varargs` on the
+`Function` and stops there, so the body's two names resolve to nothing. Binding them
+is a decision about the calling convention, which is the backend lane's to make: the
+front end can say "this function has two implicit parameters", but the caller has to
+build the array. Recorded here, not started.
+
+`TEXT_COLS` and `TEXT_ROWS` are a different kind of number: no file in the mirror
+declares them at all, so nothing the front end does will make those files compile.
+Stubbing them would be inventing a declaration, which is the one thing this corpus
+exists to prevent.
