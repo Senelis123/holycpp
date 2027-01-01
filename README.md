@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 191 tests.
+x86-64 backend, with 192 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -263,7 +263,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 191 tests and all 113
+(the null-pointer fix further down took them to 359 and 2,932), all 192 tests and all 114
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
@@ -388,6 +388,16 @@ its anonymous unions without a declarator - but three probes do, and the probe s
 nothing left to refuse: 573 pass, 0 refusals, and 13 skipped because they have no C twin. The
 ladder stays at 359 compiled, 2,932 refusals and 359 assembled. `examples/anonunion.HC`,
 gcc-verified at 42.
+
+A variable may share a class's name, and a statement that assigns to it is an assignment.
+`class C{...}; I64 main(){ I64 C; C=2; return C+40; }` was refused with "expected an
+expression, found \"=\"" because a statement that begins with a name the parser knows as a type
+was read as a declaration of that type. A name in type position starts a declaration only
+when a declarator can follow - another name, a `*`, or a `(` - so `C x;` and `C *p;` still
+declare, and `C=2;` assigns. The mirror does not move: 359 compiled, 2,932 refusals, 359
+assembled, and the probe sweep stays at 573 pass and 0 refusals. The parser test
+`a_statement_that_assigns_to_a_name_that_is_also_a_class` holds it, and
+`examples/classname.HC` is gcc-verified at 42.
 
 Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
 as a value was taken as its own address, so `*pg` returned the pointer instead of what it
