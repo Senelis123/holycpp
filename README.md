@@ -289,6 +289,14 @@ rax:rdx for a value that has no address of its own. Measured on that commit: the
 move - 386 compiled and 1,097 refusals - because this was a wrong answer, not a refusal.
 `probes/fptrclassarg.HC` holds the case with its C twin, and the probe sweep is 577 pass.
 
+Past the sixth register a class goes on the stack, and a call's result has no address to push
+from: `many(1,2,3,4,5,6, mk(40))` stopped with "this expression is not assignable yet" while the
+same class in a named variable went on the stack correctly. The value is in rax:rdx, so both
+words go on the stack, the second one first so the first lands at the lower address. The ladder
+does not move - 386 compiled, 1,097 refusals - because this was a refusal, not a wrong answer;
+what changes is that the program now builds and prints what gcc prints, 422.
+`probes/classstackarg.HC` holds the case with its C twin, and the probe sweep is 578 pass.
+
 A print with no format takes the value's own: `"" x;` prints an `I64` as its decimal, a float as
 `%f`, and a `U8*` as the text it points at. That was refused as a concatenation the backend cannot
 build, which it is not - the empty literal in front is what makes the statement a print, and the
