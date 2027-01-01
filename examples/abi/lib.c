@@ -72,3 +72,13 @@ double callholder(Holder h, double x){ return h.fp(x) + (double)h.tag; }
 T both(T t, long x){ T r; r.a=t.a+x; r.b=t.b; r.c=t.c; return r; }
 N16 mkn16(long a, long b){ N16 n; n.in.a=a; n.b=b; return n; }
 long sumn16(N16 n){ return n.in.a + n.b; }
+
+/* An `F32` is the C ABI's four-byte float in a vector register, and these are
+   the shapes that read it there: one float in, one float back, two floats, and
+   nine of them so the ninth goes on the stack. */
+float halff(float x){ return x/2.0f; }
+float addf(float a, float b){ return a+b; }
+float f9f(float a,float b,float c,float d,float e,float f,float g,float h,float i){
+  return a+b+c+d+e+f+g+h+i;
+}
+float takef(float x){ return x*3.0f; }
