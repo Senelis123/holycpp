@@ -104,7 +104,8 @@ own `Adam/Opt/Utils/Merge.HC` declares `CDirEntry MGFind(...)` and returns a poi
 copying that pointer's bytes out as if they were the class would be a silent wrong answer,
 so the backend says "this function returns a class of 1536 bytes, but the value is a
 CDirEntry" and stops. Three files are refused for that, which is one of the reasons
-the compiled count below is 345 rather than 394.
+the compiled count below is 359 rather than the 392 a build that zeroed every global
+initialiser it cannot represent would report.
 
 `examples/grid.HC` is the second dimension. A type kept one array slot, so the second pair
 of brackets vanished: `I64 grid[3][4]` stepped eight bytes a row instead of thirty-two, and
