@@ -72,6 +72,13 @@ pub struct Codegen {
     /// arguments as a count and an array the caller builds, which HolyC binds in the
     /// body as `argc` and `argv`.
     vararg_fns: std::collections::HashSet<String>,
+    /// The signatures of the function pointers this program declares, keyed by the
+    /// declarator's type: a call through a pointer has nowhere else to find its
+    /// parameter types, so a `...` pointer could not build its array.
+    fn_sigs: crate::ast::FnSigs,
+    /// Counts the frame temporaries that hold a varargs array, so a call nested in
+    /// another call's arguments gets its own and does not overwrite the outer one.
+    array_slots: usize,
     returns: std::collections::HashMap<String, Type>,
     /// The prelude's version of each function's parameters. A default written in
     /// another file has that file's macros expanded in it, so it is the copy to use
@@ -147,6 +154,8 @@ impl Codegen {
             globals: std::collections::HashMap::new(),
             stack_extra: 0,
             vararg_fns: std::collections::HashSet::new(),
+            fn_sigs: crate::ast::FnSigs::default(),
+            array_slots: 0,
             returns: std::collections::HashMap::new(),
             prelude_signatures: std::collections::HashMap::new(),
             signature_conflict: std::collections::HashSet::new(),
@@ -572,6 +581,10 @@ impl Codegen {
                 _ => {}
             }
         }
+        // The function-pointer signatures travel with the program; the prelude's are
+        // merged in so a pointer declared in a header can still be called.
+        self.fn_sigs = program.fn_sigs.clone();
+        self.fn_sigs.absorb(&prelude.fn_sigs);
         self.collect_prelude_signatures(prelude);
         self.collect_signatures(prelude);
         self.collect_signatures(program);
@@ -3897,7 +3910,8 @@ impl Codegen {
                     if self.vararg_fns.contains(name) {
                         let declared = self.signatures.get(name).map(|p| p.len()).unwrap_or(0);
                         let extra = built.len().saturating_sub(declared);
-                        let array = format!("$argv_{}", name);
+                        self.array_slots += 1;
+                        let array = format!("$argv{}_{}", name, self.array_slots);
                         self.slot_sized(&array, 8 * extra.max(1) as i64);
                         let base = self.local(&array).unwrap_or(0);
                         for k in 0..extra {
@@ -3987,6 +4001,31 @@ impl Codegen {
                     // only the first word was passed. A class of more than sixteen
                     // bytes goes on the stack and takes no register, as it does in a
                     // direct call: `g(b)` returned 9 for 6 before this.
+                    // A call through a pointer to a `...` function builds the count
+                    // and the array exactly as a direct call does; the parameter list
+                    // is the one the declarator wrote, found by the pointer's type.
+                    let mut built: Vec<Expr> = args.clone();
+                    if let Some(sig) = self.expr_type(callee).and_then(|t| self.fn_sigs.get(&t).cloned()) {
+                        if sig.varargs {
+                            let declared = sig.params.len();
+                            let extra = built.len().saturating_sub(declared);
+                            self.array_slots += 1;
+                            let array = format!("$argvp{}", self.array_slots);
+                            self.slot_sized(&array, 8 * extra.max(1) as i64);
+                            let base = self.local(&array).unwrap_or(0);
+                            for k in 0..extra {
+                                self.expr(&built[declared + k]);
+                                let _ = writeln!(self.out, "  mov [rbp{}], rax", base + 8 * k as i32);
+                            }
+                            built.truncate(declared);
+                            built.push(Expr::Int(extra as i64));
+                            built.push(Expr::Unary {
+                                op: UnOp::AddrOf,
+                                expr: Box::new(Expr::Ident(array)),
+                            });
+                        }
+                    }
+                    let args = &built;
                     let words: Vec<usize> = args
                         .iter()
                         .map(|arg| match arg {
