@@ -318,7 +318,11 @@ I64 ParseArgs(Parser *p, I64 call)
     return call;
   }
   while (1) {
-    ParseAddChild(p, call, ParseExpr(p));
+    // `Total(0,,2)` leaves the middle argument out; HolyC calls that a hole.
+    if (ParseAtOp(p, ','))
+      ParseAddChild(p, call, ParseNew(p, ND_EMPTY, 0, 0, 0));
+    else
+      ParseAddChild(p, call, ParseExpr(p));
     if (!ParseEatOp(p, ','))
       break;
   }
@@ -401,7 +405,7 @@ I64 ParseMul(Parser *p)
   I64 op;
   I64 node;
   index = ParseUnary(p);
-  while (ParseAtOp(p, '*') || ParseAtOp(p, '/') || ParseAtOp(p, '%')) {
+  while (ParseAtOp(p, '*') || ParseAtOp(p, '/') || ParseAtOp(p, '%') || ParseAtOp(p, '`')) {
     op = p->src[p->tok.start];
     ParseNext(p);
     right = ParseUnary(p);
@@ -649,6 +653,124 @@ I64 ParseBlock(Parser *p)
   return block;
 }
 
+// A bare assembly instruction stands alone as a statement, usually without a semicolon:
+// `PUSHFD` / `POPFD` around a critical section. The list is the compiler's own, because a
+// name it does not know here would be read as a type and the statement after it would
+// disappear.
+I64 ParseIsBareInstruction(U8 *w)
+{
+  U8 *names[24];
+  I64 i;
+  names[0] = "PUSHFD";
+  names[1] = "POPFD";
+  names[2] = "PUSHF";
+  names[3] = "POPF";
+  names[4] = "CLI";
+  names[5] = "STI";
+  names[6] = "HLT";
+  names[7] = "NOP";
+  names[8] = "CLD";
+  names[9] = "STD";
+  names[10] = "PAUSE";
+  names[11] = "CPUID";
+  names[12] = "RDTSC";
+  names[13] = "LFENCE";
+  names[14] = "MFENCE";
+  names[15] = "SFENCE";
+  names[16] = "UD2";
+  names[17] = "IRET";
+  names[18] = "IRETD";
+  names[19] = "WBINVD";
+  names[20] = "INVD";
+  names[21] = "SWAPGS";
+  names[22] = "RDTSCP";
+  names[23] = "CLTS";
+  for (i = 0; i < 24; i++)
+    if (StrCmp(w, names[i]) == 0)
+      return 1;
+  return 0;
+}
+
+// `I64 (*Pick())(I64)` is a function whose declarator starts with a parenthesis.
+I64 ParseLooksLikeFuncPtrFunc(Parser *p)
+{
+  Lexer save_lx;
+  Token save_tok;
+  I64 is_func;
+  if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD)
+    return 0;
+  save_lx = p->lx;
+  save_tok = p->tok;
+  ParseNext(p);
+  is_func = 0;
+  if (ParseAtOp(p, '(')) {
+    ParseSkipParens(p);
+    // The declarator's paren is followed by the signature; a body makes it a function,
+    // `= mk` or `;` makes it a variable that holds a function pointer.
+    if (ParseAtOp(p, '('))
+      ParseSkipParens(p);
+    if (ParseAtOp(p, '{'))
+      is_func = 1;
+  }
+  p->lx = save_lx;
+  p->tok = save_tok;
+  return is_func;
+}
+
+// Skip a balanced pair of parentheses. The parser does not build the parameter list of a
+// function pointer, it only has to get past it.
+U0 ParseSkipParens(Parser *p)
+{
+  I64 depth;
+  if (!ParseAtOp(p, '('))
+    return;
+  depth = 0;
+  while (!ParseAtKind(p, TK_EOF)) {
+    if (ParseAtOp(p, '('))
+      depth = depth + 1;
+    else if (ParseAtOp(p, ')'))
+      depth = depth - 1;
+    ParseNext(p);
+    if (depth == 0)
+      break;
+  }
+}
+
+// One declarator: stars, a name, and the suffixes that bind tighter than the stars - an
+// array dimension and a parameter list. That is what makes `I64 (*fp)(I64)` a pointer to a
+// function rather than a function returning I64, and the shape the compiler's parser has
+// to agree with on counts.
+U0 ParseDeclaratorOne(Parser *p, I64 decl)
+{
+  while (ParseAtOp(p, '*'))
+    ParseNext(p);
+  if (ParseAtOp(p, '(')) {
+    ParseNext(p);
+    ParseDeclaratorOne(p, decl);
+    ParseExpectOp(p, ')', "expected ) in a declarator");
+  } else if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD) {
+    ParseAddChild(p, decl, ParseNew(p, ND_IDENT, 0, p->tok.start, p->tok.len));
+    ParseNext(p);
+  } else {
+    ParseError(p, "expected a name in a declaration");
+    return;
+  }
+  while (1) {
+    if (ParseAtOp(p, '[')) {
+      ParseNext(p);
+      while (!ParseAtOp(p, ']') && !ParseAtKind(p, TK_EOF))
+        ParseNext(p);
+      ParseEatOp(p, ']');
+      continue;
+    }
+    if (ParseAtOp(p, '(')) {
+      ParseSkipParens(p);
+      continue;
+    }
+    break;
+  }
+}
+
 // `type [*] name [= expr] {, [*] name [= expr]}` as one declaration statement. A
 // parameter list asks for the same shape without the trailing semicolon.
 I64 ParseDeclIn(Parser *p, I64 need_semi)
@@ -666,19 +788,7 @@ I64 ParseDeclIn(Parser *p, I64 need_semi)
   ParseNext(p);
   decl = ParseNew(p, ND_DECL, 0, type_start, type_len);
   while (1) {
-    while (ParseAtOp(p, '*'))
-      ParseNext(p);
-    if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD) {
-      ParseError(p, "expected a name in a declaration");
-      break;
-    }
-    ParseAddChild(p, decl, ParseNew(p, ND_IDENT, 0, p->tok.start, p->tok.len));
-    ParseNext(p);
-    while (ParseEatOp(p, '[')) {
-      while (!ParseAtOp(p, ']') && !ParseAtKind(p, TK_EOF))
-        ParseNext(p);
-      ParseEatOp(p, ']');
-    }
+    ParseDeclaratorOne(p, decl);
     if (ParseEatOp(p, '=')) {
       // `= {1,2,3}` is an initialiser list, and HolyC also writes `= 1,2,3` for an
       // array; both are read as one value so the statement ends where it should.
@@ -703,7 +813,25 @@ I64 ParseDeclIn(Parser *p, I64 need_semi)
         ParseExpectOp(p, '}', "expected } in an initialiser");
         ParseAddChild(p, decl, init);
       } else {
-        ParseAddChild(p, decl, ParseExpr(p));
+        init = ParseNew(p, ND_EXPR, 0, 0, 0);
+        ParseAddChild(p, init, ParseExpr(p));
+        // HolyC writes an array initialiser without braces too: `I64 a[3]=1,2,3;`. A
+        // comma followed by a value continues the initialiser; a comma followed by a
+        // name starts the next declarator.
+        while (ParseAtOp(p, ',')) {
+          ParseNext(p);
+          if (p->tok.kind == TK_NUMBER || p->tok.kind == TK_FLOAT || p->tok.kind == TK_STRING || p->tok.kind == TK_CHAR || ParseAtOp(p, '-')) {
+            ParseAddChild(p, init, ParseExpr(p));
+          } else {
+            ParseAddChild(p, decl, init);
+            init = -1;
+            break;
+          }
+        }
+        if (init >= 0)
+          ParseAddChild(p, decl, init);
+        if (init < 0)
+          continue;
       }
     }
     if (!ParseEatOp(p, ','))
@@ -753,19 +881,9 @@ I64 ParseParam(Parser *p)
   type_len = p->tok.len;
   ParseNext(p);
   decl = ParseNew(p, ND_DECL, 0, type_start, type_len);
-  while (ParseAtOp(p, '*'))
-    ParseNext(p);
-  if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD) {
-    ParseAddChild(p, decl, ParseNew(p, ND_IDENT, 0, p->tok.start, p->tok.len));
-    ParseNext(p);
-    if (ParseEatOp(p, '='))
-      ParseAddChild(p, decl, ParseExpr(p));
-    while (ParseEatOp(p, '[')) {
-      while (!ParseAtOp(p, ']') && !ParseAtKind(p, TK_EOF))
-        ParseNext(p);
-      ParseEatOp(p, ']');
-    }
-  }
+  ParseDeclaratorOne(p, decl);
+  if (ParseEatOp(p, '='))
+    ParseAddChild(p, decl, ParseExpr(p));
   return decl;
 }
 
@@ -804,7 +922,12 @@ I64 ParseLooksLikeDecl(Parser *p)
   is_decl = 0;
   while (ParseAtOp(p, '*'))
     ParseNext(p);
-  if (p->tok.kind == TK_IDENT) {
+  if (ParseAtOp(p, '(')) {
+    // `P (*fp)() = mk;` declares a function pointer.
+    ParseNext(p);
+    if (ParseAtOp(p, '*'))
+      is_decl = 1;
+  } else if (p->tok.kind == TK_IDENT) {
     is_decl = 1;
     // `I64 Fib(...)` and `I64 *id(...)` are functions, not declarations.
     ParseNext(p);
@@ -904,6 +1027,8 @@ I64 ParseStmt(Parser *p)
         ParseAddChild(p, stmt, ParseNew(p, ND_EMPTY, 0, 0, 0));
       } else {
         ParseAddChild(p, stmt, ParseExpr(p));
+        while (ParseEatOp(p, ','))
+          ParseAddChild(p, stmt, ParseExpr(p));
       }
       ParseExpectOp(p, ')', "expected ) after the for header");
       ParseAddChild(p, stmt, ParseStmt(p));
@@ -935,9 +1060,16 @@ I64 ParseStmt(Parser *p)
     if (StrCmp(word, "switch") == 0) {
       stmt = ParseNew(p, ND_SWITCH, 0, 0, 0);
       ParseNext(p);
-      ParseExpectOp(p, '(', "expected ( after switch");
-      ParseAddChild(p, stmt, ParseExpr(p));
-      ParseExpectOp(p, ')', "expected ) after the switch value");
+      // HolyC writes `switch (x)` and also `switch [x]`.
+      if (ParseAtOp(p, '[')) {
+        ParseNext(p);
+        ParseAddChild(p, stmt, ParseExpr(p));
+        ParseExpectOp(p, ']', "expected ] after the switch value");
+      } else {
+        ParseExpectOp(p, '(', "expected ( after switch");
+        ParseAddChild(p, stmt, ParseExpr(p));
+        ParseExpectOp(p, ')', "expected ) after the switch value");
+      }
       ParseAddChild(p, stmt, ParseStmt(p));
       return stmt;
     }
@@ -1009,6 +1141,16 @@ I64 ParseStmt(Parser *p)
       return stmt;
     }
   }
+  if (p->tok.kind == TK_IDENT) {
+    U8 ins[24];
+    ParseText(p, &p->tok, ins, 24);
+    if (ParseIsBareInstruction(ins)) {
+      stmt = ParseNew(p, ND_EXPR, 0, 0, 0);
+      ParseNext(p);
+      ParseEatOp(p, ';');
+      return stmt;
+    }
+  }
   if (ParseLooksLikeDecl(p)) {
     stmt = ParseDeclIn(p, 1);
     return stmt;
@@ -1046,6 +1188,18 @@ I64 ParseFunction(Parser *p)
   if (ParseAtOp(p, '*'))
     ParseNext(p);
   func = ParseNew(p, ND_FUNC, 0, type_start, type_len);
+  if (ParseAtOp(p, '(')) {
+    // `I64 (*Pick())(I64)`: a function that returns a function pointer. The declarator is
+    // read for its name and then the item ends at the semicolon.
+    ParseSkipParens(p);
+    if (ParseAtOp(p, '('))
+      ParseSkipParens(p);
+    if (ParseAtOp(p, '{'))
+      ParseAddChild(p, func, ParseBlock(p));
+    else
+      ParseEatOp(p, ';');
+    return func;
+  }
   if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD) {
     ParseError(p, "expected a function name");
     return func;
@@ -1054,6 +1208,12 @@ I64 ParseFunction(Parser *p)
   ParseNext(p);
   if (ParseExpectOp(p, '(', "expected ( after the function name")) {
     while (!ParseAtOp(p, ')') && !ParseAtKind(p, TK_EOF)) {
+      if (ParseAtOp2(p, '.', '.')) {
+        ParseNext(p);
+        ParseEatOp(p, '.');
+        ParseEatOp(p, ',');
+        continue;
+      }
       ParseAddChild(p, func, ParseParam(p));
       if (!ParseEatOp(p, ','))
         break;
@@ -1075,6 +1235,16 @@ I64 ParseProgram(Parser *p)
   while (!ParseAtKind(p, TK_EOF) && p->errors == 0) {
     if (ParseEatOp(p, ';'))
       continue;
+    // `public`, `extern`, `import` and `static` sit in front of a declaration or a
+    // function and say nothing this parser needs.
+    if (p->tok.kind == TK_KEYWORD) {
+      U8 mod[24];
+      ParseText(p, &p->tok, mod, 24);
+      if (StrCmp(mod, "public") == 0 || StrCmp(mod, "extern") == 0 || StrCmp(mod, "import") == 0 || StrCmp(mod, "static") == 0) {
+        ParseNext(p);
+        continue;
+      }
+    }
     // A `#include` or `#define` line is not part of the language the parser builds a
     // tree for; it is skipped by line, which the token carries.
     if (ParseAtOp(p, '#')) {
@@ -1101,7 +1271,9 @@ I64 ParseProgram(Parser *p)
         continue;
       }
     }
-    if (ParseLooksLikeDecl(p))
+    if (ParseLooksLikeFuncPtrFunc(p))
+      ParseAddChild(p, program, ParseFunction(p));
+    else if (ParseLooksLikeDecl(p))
       ParseAddChild(p, program, ParseDeclIn(p, 1));
     else if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD)
       ParseAddChild(p, program, ParseFunction(p));

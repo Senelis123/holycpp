@@ -186,22 +186,32 @@ it does not know reports the line it stopped on rather than guessing.
 the same file through the HolyC++ parser and compares the function and statement counts.
 
 ```
-103 files agree, 20 differ, 0 skipped
+123 files agree, 0 differ, 0 skipped
 ```
 
-103 of the 123 example files parse to exactly the counts the Rust parser produces, up from
-40 in the first pass and 81 in the second. The 20 that do not are the honest measure of the
-subset, and their first errors say what to build next:
+Every one of the 123 example files now parses to exactly the function and statement counts
+the Rust parser produces, up from 40 in the first pass, 81 in the second and 103 in the
+third.
+
+The fourth pass was the declarator grammar, done properly: a declarator is stars, a name,
+and the suffixes that bind tighter than the stars - an array dimension and a parameter list
+- with a parenthesised declarator for the function-pointer shapes. That covered
+`I64 (*fp)(I64)`, `I64 (*t[2])(I64,I64)`, `I64 (*Pick())(I64)` with and without a body, and
+`P (*fp)() = mk;` as a variable rather than a function. The rest was HolyC spelling: the
+exponent operator, `switch [b]`, hole arguments, a comma list of initialisers without
+braces, a comma list as a `for` step, and bare assembly instructions (`PUSHFD` on its own
+line with no semicolon) whose list is copied from the compiler's own.
+
+The corpus files are the next honest step, and they are not there yet:
 
 ```
- 8 expected a name in a declaration    (function-pointer declarators: I64 (*fp)(I64))
- 3 expected a function name            (a function returning a function pointer)
- 2 expected ) after the parameters     (a function-pointer parameter)
- 1 expected ; after an expression      (HolyC's ` exponent operator)
- 1 expected ; in a for                 (a for header this pass still misses)
- 1 expected ( after switch             (HolyC's `switch [b]` form)
- 1 expected an expression              (a hole argument: Total(0,,2))
+FAIL DocFile.HC: compiler 12 functions 326 statements, stdlib 9 functions 303 statements
+FAIL DocPutS.HC: compiler 9 functions 328 statements, stdlib 7 functions 308 statements
 ```
+
+They parse further than they did - `public`, `import` and `extern` in front of a function
+and `...` in a parameter list are handled now - but TempleOS code has statements and
+expressions this subset has never seen, and the first error in each file names the line.
 
 The third pass added the statement forms and the rest of the expression grammar: `switch`
 with `case`/`case 1...5`/`default`, `do`/`while`, labels, `goto`, `break`, `continue`, the
