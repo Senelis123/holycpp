@@ -238,7 +238,8 @@ the statement a print and hands the value after it over as the format, which is 
 from the value when the literals around it are empty, and a non-empty literal joined with a value is
 still refused, because that is a real concatenation and the backend would have to build a string.
 That took `holycpp files` from 380 to 382 compiled and the project's backend refusals from 2,671 to
-2,659.
+2,659, measured on that commit; the include resolution that landed after it moved the ladder
+again, and the counts further down are the ones to trust.
 
 A `sizeof` in a global initialiser was refused as "a value that is not a constant", even for a
 primitive: `I64 g = sizeof(I64);` stopped the whole file while the same expression worked inside a
@@ -467,8 +468,9 @@ A leading `/` was tried as the image's root rather than this machine's, so that
 includes it. It finds 21 more headers - the reports of a missing one drop from 66 to 45 -
 and the rest of the kernel comes with them: the compiled count falls from 345 to 344, the
 semantic errors rise from 1,973 to 1,976 and the project's backend refusals from 2,950 to
-3,137. So a leading slash is still joined as an absolute path and the header is reported
-missing, and this measurement is the reason.
+3,137. A leading slash is now joined to the tree root rather than this machine's, and `::/` and
+`~/` are resolved against the mirror the same way, so that on the full mirror no include is
+reported missing at all: every one of the 507 files finds its headers.
 
 `holycpp project <dir>` treats a whole tree as one program, which is close to how
 TempleOS is built: its source is one namespace, and most files carry no `#include` at all
@@ -492,12 +494,12 @@ never pasted next to a string literal, where it would stop being text, and never
 dot, where it names a field rather than a macro. A file also sees the classes written next to it before the rest of the tree, because
 several programs define the same class name differently: `Unit` is a checkers piece in one
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
-that is 507 files, 1,296,977 tokens, 10,458 top-level items, 6,347 functions, 605 classes,
-1,309 globals, 40,159 checked calls and 71,868 checked member accesses, in about seven
+that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 880 classes,
+1,507 globals, 49,447 checked calls and 87,204 checked member accesses, in about seven
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
-on its own, in about twelve. Every one of
-the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
-2,659 constructs. The largest single group in both is still the duplicate class names: five
+on its own, in about twelve. 496 of
+the 507 files parse, 1,976 semantic errors are reported, and the backend refuses
+2,891 constructs. The largest single group in both is still the duplicate class names: five
 field collisions account for 380 of the semantic errors and eight for 523 of the backend
 refusals, and `holycpp files` reports none of them, because each file is compiled with the
 classes written next to it. Every one of those numbers is printed by the tool rather than claimed
@@ -507,7 +509,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
-382 compiled to assembly. The gap between 496 and 382 is where the
+380 compiled to assembly. The gap between 496 and 380 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
