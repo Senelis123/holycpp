@@ -8,6 +8,8 @@ typedef struct { long a; double b; } CS;
 typedef struct { long *p; long *q; } PP;
 typedef struct { long a; } Inner;
 typedef struct { Inner in; double d; } Nest;
+typedef struct { double v[2]; } DV;
+typedef struct { long a[2]; } IV;
 T mkt(long a, double b, long c);
 double sumt(T t);
 P mkp(long *p, long n);
@@ -22,6 +24,12 @@ PP mkpp(long *p, long *q);
 long sumpp(PP x);
 Nest mknest(long a, double d);
 double sumnest(Nest n);
+DV mkdv(double x, double y);
+double sumdv(DV d);
+IV mkiv(long x, long y);
+long sumiv(IV d);
+long five(CS s, long a, long b, long c, long d, long e);
+long six(CS s, long a, long b, long c, long d, long e, long f);
 long g=9;
 int main(){
   T t=mkt(1,2.5,3);
@@ -40,6 +48,12 @@ int main(){
   printf("pp=%d\n", sumpp(pp));
   Nest nest=mknest(5,1.5);
   printf("nest=%f\n", sumnest(nest));
+  DV dv=mkdv(1.5,2.5);
+  printf("dv=%f\n", sumdv(dv));
+  IV iv=mkiv(3,4);
+  printf("iv=%d\n", sumiv(iv));
+  printf("five=%d\n", five(s,1,2,3,4,5));
+  printf("six=%d\n", six(s,1,2,3,4,5,6));
   printf("%f %f %f %f %f %f %f %f %f\n", 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0);
   return 0;
 }
