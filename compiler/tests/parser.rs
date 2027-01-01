@@ -335,3 +335,30 @@ fn lock_takes_a_statement_with_or_without_braces() {
     };
     assert_eq!(body.len(), 1);
 }
+
+#[test]
+fn an_unnamed_union_with_a_declarator_becomes_a_field() {
+    // `union { I64 w; } u;` names a member whose type is the unnamed union. The
+    // fields belong to `u`, and the type gets a name of its own so a field read
+    // through it has a layout to look the field up in.
+    let items = items("class D\n{\n  I64 a;\n  union\n  {\n    I64 w;\n  } u;\n};\n");
+    let mut outer = None;
+    let mut nested = None;
+    for item in &items {
+        if let Item::Class(c) = item {
+            if c.name == "D" {
+                outer = Some(c);
+            }
+            if c.name == "D.u" {
+                nested = Some(c);
+            }
+        }
+    }
+    let d = outer.expect("class D");
+    let names: Vec<&str> = d.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, vec!["a", "u"], "the union's fields belong to u, not to D");
+    assert_eq!(d.fields[1].ty.base, "D.u");
+    let u = nested.expect("the unnamed union type is registered as D.u");
+    assert_eq!(u.fields.len(), 1);
+    assert_eq!(u.fields[0].name, "w");
+}
