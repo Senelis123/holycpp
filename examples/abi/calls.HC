@@ -53,6 +53,10 @@ F64 sumw(W w);
 I64 sumu(U u);
 F64 callholder(Holder h, F64 x);
 F64 twice(F64 x);
+F32 halff(F32 x);
+F32 addf(F32 a, F32 b);
+F32 f9f(F32 a,F32 b,F32 c,F32 d,F32 e,F32 f,F32 g,F32 h,F32 i);
+F32 takef(F32 x);
 
 F64 Twice(F64 x)
 {
@@ -85,5 +89,7 @@ I64 main()
   h.fp=Twice;
   h.tag=5;
   "holder=%f\n", callholder(h,1.5);
+  "halff=%f addf=%f takef=%f\n", halff(3.0), addf(1.5,2.25), takef(2.5);
+  "f9f=%f\n", f9f(1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0);
   return 0;
 }
