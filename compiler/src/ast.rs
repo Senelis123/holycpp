@@ -7,9 +7,87 @@
 
 use crate::token::{Span, Token};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub items: Vec<Item>,
+    /// The signatures of the function pointers this program declares. A call
+    /// through a pointer has nowhere else to find the parameter types, and
+    /// without them it cannot convert an argument the way a direct call does.
+    pub fn_sigs: FnSigs,
+}
+
+impl Program {
+    /// The parameter list of `ty`, when `ty` is a function pointer this program
+    /// declared: `F64 (*p)(F64,F64)` answers `[F64, F64]`.
+    pub fn fn_sig(&self, ty: &Type) -> Option<&FnSig> {
+        self.fn_sigs.get(ty)
+    }
+}
+
+/// The parameter list of a function-pointer type.
+///
+/// A function pointer's parameter list is part of its type, the same way it is in
+/// C: `F64 (*)(F64,F64)` and `F64 (*)(I64)` are different types, and only the
+/// first accepts a float argument without converting it first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FnSig {
+    pub params: Vec<Type>,
+    /// `...` in the signature. The declared parameters still convert; whatever
+    /// follows them does not.
+    pub varargs: bool,
+}
+
+/// The function-pointer signatures of one program, keyed by the declarator that
+/// wrote them.
+///
+/// They live beside the program instead of inside [`Type`] because a `Type` is
+/// worked out in every pass that needs one - a literal's, a cast's, an element's -
+/// and only a declarator has a signature to give. What a later pass still holds is
+/// the declarator's span, which the parser gives the pointer type it declares, so
+/// that is the key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FnSigs {
+    entries: Vec<(Type, FnSig)>,
+}
+
+impl FnSigs {
+    pub fn insert(&mut self, ty: &Type, sig: FnSig) {
+        match self.entries.iter_mut().find(|(t, _)| same_declarator(t, ty)) {
+            Some(slot) => slot.1 = sig,
+            None => self.entries.push((ty.clone(), sig)),
+        }
+    }
+
+    /// The signature of `ty`, when `ty` is a function pointer this program declared.
+    pub fn get(&self, ty: &Type) -> Option<&FnSig> {
+        self.entries
+            .iter()
+            .find(|(t, _)| same_declarator(t, ty))
+            .map(|(_, sig)| sig)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Take every signature `other` holds, which is what merging two files into one
+    /// program has to do as well as concatenating their items.
+    pub fn absorb(&mut self, other: &FnSigs) {
+        for (ty, sig) in &other.entries {
+            self.insert(ty, sig.clone());
+        }
+    }
+}
+
+/// Whether two types name the same declarator. The span of a function-pointer type
+/// is the `(` that opened its declarator, so it is unique even when one statement
+/// declares two of them: `F64 (*a)(F64), (*b)(I64);`.
+fn same_declarator(a: &Type, b: &Type) -> bool {
+    a.span == b.span && a.base == b.base && a.pointers == b.pointers
 }
 
 #[derive(Clone, Debug, PartialEq)]
