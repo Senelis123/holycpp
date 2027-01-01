@@ -76,6 +76,11 @@ pub struct Codegen {
     /// declarator's type: a call through a pointer has nowhere else to find its
     /// parameter types, so a `...` pointer could not build its array.
     fn_sigs: crate::ast::FnSigs,
+    /// The function that runs the file's top-level statements before it starts, when
+    /// there are any and this program has an entry point. HolyC runs top-level code
+    /// when the file is loaded; a standalone program's closest moment is the start of
+    /// its entry function, so that is where the call is put.
+    call_toplevel_in: Option<String>,
     /// Counts the frame temporaries that hold a varargs array, so a call nested in
     /// another call's arguments gets its own and does not overwrite the outer one.
     array_slots: usize,
@@ -155,6 +160,7 @@ impl Codegen {
             stack_extra: 0,
             vararg_fns: std::collections::HashSet::new(),
             fn_sigs: crate::ast::FnSigs::default(),
+            call_toplevel_in: None,
             array_slots: 0,
             returns: std::collections::HashMap::new(),
             prelude_signatures: std::collections::HashMap::new(),
@@ -814,13 +820,65 @@ impl Codegen {
     fn emit(mut self, program: &Program) -> (String, Vec<CodegenError>) {
         let mut text = String::new();
         text.push_str(".intel_syntax noprefix\n.text\n");
+        let toplevel: Vec<Stmt> = program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Stmt(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        let has_toplevel = !toplevel.is_empty();
+        // The entry point, if the program has one: HolyC spells it `Main`, C spells it
+        // `main`, and a file may have either. The call is only put there when there is
+        // something to call: a `call __toplevel` with no such function is an undefined
+        // symbol at link time.
+        self.call_toplevel_in = if !has_toplevel {
+            None
+        } else if program.items.iter().any(|i| matches!(i, Item::Function(f) if f.body.is_some() && f.name == "Main")) {
+            Some("Main".to_string())
+        } else if program.items.iter().any(|i| matches!(i, Item::Function(f) if f.body.is_some() && f.name == "main")) {
+            Some("main".to_string())
+        } else {
+            None
+        };
         for item in &program.items {
-            if let Item::Function(f) = item {
-                if let Some(body) = &f.body {
-                    let asm = self.function(f, body);
-                    text.push_str(&asm);
+            match item {
+                Item::Function(f) => {
+                    if let Some(body) = &f.body {
+                        let asm = self.function(f, body);
+                        text.push_str(&asm);
+                    }
                 }
+                _ => {}
             }
+        }
+        // HolyC runs a file's top-level statements when the file is loaded, and this
+        // backend used to drop them without a word: `I64 g=1; g=5; I64 main(){return g;}`
+        // compiled and returned 1, and `Demo/Graphics/Blot.HC`, which is nothing but
+        // top-level drawing calls, compiled to code that did nothing. They are emitted
+        // as a function of their own, in the order the source wrote them, and the entry
+        // point runs it before `Main`, which is the closest thing to "when the file is
+        // loaded" that a standalone program has.
+        if has_toplevel {
+            let f = Function {
+                name: "__toplevel".to_string(),
+                ret: Type {
+                    base: "U0".to_string(),
+                    pointers: 0,
+                    array: None,
+                    more: Vec::new(),
+                    span: Span::default(),
+                },
+                params: Vec::new(),
+                varargs: false,
+                implicit_params: Vec::new(),
+                body: Some(Stmt::Block(toplevel)),
+                span: Span::default(),
+            };
+            let body = f.body.clone().unwrap_or(Stmt::Block(Vec::new()));
+            let asm = self.function(&f, &body);
+            text.push_str(&asm);
         }
         // A C-ABI entry point so the output can be linked and run. HolyC's own
         // entry conventions come later; this is the smallest honest bridge.
@@ -2220,6 +2278,10 @@ impl Codegen {
         if frame > 0 {
             let _ = writeln!(text, "  sub rsp, {}", frame);
         }
+        if self.call_toplevel_in.as_deref() == Some(f.name.as_str()) {
+            text.push_str("  call __toplevel\n");
+            self.call_toplevel_in = None;
+        }
         text.push_str(&body_text);
         // The label goes first: an explicit `return` jumps here, so anything
         // emitted before it would be skipped on every `return` and only the
@@ -2264,6 +2326,13 @@ impl Codegen {
                 let instruction = crate::token::bare_instruction(name).unwrap_or(name);
                 let _ = writeln!(self.out, "  {}", instruction);
             }
+            // `_extern "Name";` names a symbol the rest of the image provides. It is a
+            // declaration and nothing runs, so its whole meaning is that the name is
+            // not this file's; the parser hands it over as the concatenation of
+            // `_extern` and the name, which the backend would otherwise refuse as text
+            // it cannot build. HolyC writes it at file scope and inside `asm` blocks.
+            Stmt::Expr(Expr::Concat(parts))
+                if matches!(parts.first(), Some(Expr::Ident(n)) if n == "_extern") => {}
             Stmt::Expr(e) => {
                 if let Ok(f) = std::env::var("HOLYC_DEBUG_ASSIGN_FN") {
                     if f == self.current {
