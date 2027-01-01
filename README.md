@@ -247,7 +247,7 @@ tables, and the pointer path only knew a string literal, an address and a functi
 whole table was refused as "a value that is not a constant" - twelve files had no assembly over
 it. Measured: `holycpp files` goes from 350 to 371 compiled and the project's backend refusals
 from 3,099 to 3,081, measured on that commit; resolving a class name by the file that uses
-it later took the refusals to 1,444. Checked that the stored value is the text: `names[1]` prints
+it later took the refusals to 1,132. Checked that the stored value is the text: `names[1]` prints
 `$IB,"<NOT>",BI=1$` and `names[1][0]` is 36, the `$`.
 
 A print with no format takes the value's own: `"" x;` prints an `I64` as its decimal, a float as
@@ -520,16 +520,15 @@ it showed was duplicate class names: fourteen class names are defined in more th
 file (`Unit` is a checkers piece in one app and a soldier in another), and a flat namespace
 can only hold one of each. That is not how TempleOS reads them, because it never compiles
 two programs as one unit: each file means its own definition. So every definition is kept,
-and a member access resolves to the definition the using file wrote, then one from the same
-directory, then the last in the program - the same rule in the semantic pass and in the
-backend, so the two cannot disagree about an offset. Measured on the full mirror: the
-project's semantic errors fall from 1,976 to 239 and its backend refusals from 3,081 to
-1,444, with the field collisions dropping from 903 to 135 (72 semantic, 63 backend). What
-is left of them is the same collision one level down - a name that is an `I32` in one file
-is a class instance in another - and a global named `a` that is a `U8` in one file and a
-class instance in another, which needs the same treatment for globals that classes now get.
-`holycpp files` remains the number to trust for "how much of this corpus compiles", because
-it compiles each file with its own definitions. A constant defined anywhere in
+and a name - a class or a global - resolves to the definition the using file wrote, then
+one from the same directory, then the last in the program: the same rule in the semantic
+pass and in the backend, so the two cannot disagree about an offset. Measured on the full
+mirror: the project's semantic errors fall from 1,976 to 89 and its backend refusals from
+3,081 to 1,132, and the field collisions drop from 903 to 21, all of them semantic - the
+backend now reports none. What is left of them is the collision one level down, a name that
+is an `I32` in one file and a class instance in another, and a function defined twice with
+different parameters. `holycpp files` remains the number to trust for "how much of this
+corpus compiles", because it compiles each file with its own definitions. A constant defined anywhere in
 the tree is visible everywhere, the way `#define RT_I64 10` in a kernel header reaches a
 compiler file that never includes it. A name is shared only when every file that defines
 it agrees, no file declares it as anything of its own, and its body is a literal or a
@@ -542,8 +541,8 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 1,507 globals, 49,447 checked calls and 87,204 checked member accesses, in about seven
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
-the 507 files parse, 239 semantic errors are reported, and the backend refuses
-1,444 constructs. The largest single group in both is no longer the duplicate class names -
+the 507 files parse, 89 semantic errors are reported, and the backend refuses
+1,132 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
