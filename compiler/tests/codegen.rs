@@ -1168,3 +1168,16 @@ fn a_three_byte_class_is_copied_byte_by_byte() {
     assert!(a.contains("mov dl, [rax+2]"), "{}", a);
     assert!(a.contains("mov [rcx+2], dl"), "{}", a);
 }
+
+#[test]
+fn a_class_result_is_passed_to_the_next_call_as_two_words() {
+    // `take(mk(7))` hands a class of nine to sixteen bytes straight to another call.
+    // The result comes back in rax:rdx and both words have to go on the stack, or the
+    // callee reads the second one out of whatever rsi happened to hold: 194 where
+    // gcc says 80, with no error anywhere.
+    let a = asm(
+        "class M\n{\n  I64 x;\n  U8 a;\n  U8 b;\n  U8 c;\n  U8 d;\n};\nM mk(I64 v)\n{\n  M m;\n  return m;\n}\nI64 take(M m)\n{\n  return m.x;\n}\nI64 main()\n{\n  return take(mk(7));\n}\n",
+    );
+    assert!(a.contains("  push rax\n  push rdx\n"), "{}", a);
+    assert!(a.contains("  pop rsi\n  pop rdi\n"), "{}", a);
+}
