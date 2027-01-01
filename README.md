@@ -217,7 +217,7 @@ type, because `halff(3.0)` hands an `F64` expression to an `F32` parameter and s
 float, and a `float` return comes back in `xmm0` as a float and is widened on arrival.
 `examples/abi/lib.c` now carries `halff`, `addf`, `takef` and `f9f` - nine floats, so the ninth
 goes on the stack - and `wide.HC` defines an `F32` function its C twin calls; both ABI programs
-still agree with gcc, fourteen and sixteen lines.
+still agree with gcc, fifteen and sixteen lines.
 
 What is still eight bytes is an `F32` in memory: a local, a global, an array element, a class
 field. The conversion happens where a value crosses a call, so an `F32` handed to C and handed
@@ -232,12 +232,20 @@ became visible the moment an `F32` return had to convert, and gcc read the low f
 double and printed 0.000000 for `Halve(5.0)`. The label now comes first, and the class returns
 that were being skipped with it are fixed too.
 
-One argument conversion is still missing, and it is the same kind of silent answer: an integer
-argument handed to a float parameter. `F32 takef(F32 x); takef(3)` prints 0.000000 where C prints
-9.000000, because the argument is placed by its own type - an integer in an integer register -
-and the callee reads a vector register that was never written. A float argument handed to an
-integer parameter has the mirror of it. The fix is an argument-conversion layer at the call, both
-directions, and it is the next piece of work rather than something to guess at.
+An argument is now converted to the parameter's type at the call, which is what C does there and
+what this backend was not doing. `F32 takef(F32 x); takef(3)` printed 0.000000 where C prints
+9.000000, because the argument was placed by its own type - an integer in an integer register -
+and the callee read a vector register nobody had written; a float handed to an integer parameter
+had the mirror of it. The conversion follows the callee's declaration, so both the register file
+and the value come from the parameter: an integer becomes a double with `cvtsi2sd`, narrowed to a
+float when the parameter is `F32`, and a float becomes an integer with `cvttsd2si`, on the
+register path and on the stack path alike. `examples/abi/calls` prints
+`conv=9.000000 2 8.000000 3.000000` from `takef(3)`, `takeint(1.9)`, `dmix(2,3)` and `addf(1,2)`,
+the same as gcc. A name declared twice with different parameter types gets no conversion at all,
+because guessing which declaration the callee was compiled from would be worse than passing the
+bits as they are. A call through a function pointer has no parameter types to read, so it still
+follows the argument's own type - the one place this conversion cannot happen, and a reason to
+prefer a direct call when the two types differ.
 
 `__DATE__` and `__TIME__` are refused, and that is a decision rather than a gap in the
 backend. They are not builtins in TempleOS: `Kernel/KernelA.HH` defines them as
