@@ -63,24 +63,58 @@ U8 *LexKindName(I64 kind)
   return "eof";
 }
 
-// The words this language already has. A linear scan beats a table here: the list is
-// ten entries long and building a map per lexer would allocate to answer a question
-// with ten possible answers.
+// The words this language already has, the same set the compiler's own lexer calls a
+// keyword. A linear scan beats a table here: the list is forty entries and building a map
+// per lexer would allocate to answer a question with forty possible answers.
 I64 LexIsKeyword(U8 *w)
 {
-  U8 *kw[10];
+  U8 *kw[44];
   I64 i;
-  kw[0] = "if";
-  kw[1] = "else";
-  kw[2] = "while";
-  kw[3] = "for";
-  kw[4] = "return";
-  kw[5] = "class";
-  kw[6] = "U0";
-  kw[7] = "I64";
-  kw[8] = "U8";
-  kw[9] = "break";
-  for (i = 0; i < 10; i++)
+  kw[0] = "I0";
+  kw[1] = "I8";
+  kw[2] = "I16";
+  kw[3] = "I32";
+  kw[4] = "I64";
+  kw[5] = "U0";
+  kw[6] = "U8";
+  kw[7] = "U16";
+  kw[8] = "U32";
+  kw[9] = "U64";
+  kw[10] = "F64";
+  kw[11] = "F32";
+  kw[12] = "Bool";
+  kw[13] = "class";
+  kw[14] = "union";
+  kw[15] = "enum";
+  kw[16] = "public";
+  kw[17] = "extern";
+  kw[18] = "asm";
+  kw[19] = "if";
+  kw[20] = "else";
+  kw[21] = "for";
+  kw[22] = "while";
+  kw[23] = "do";
+  kw[24] = "switch";
+  kw[25] = "case";
+  kw[26] = "default";
+  kw[27] = "break";
+  kw[28] = "continue";
+  kw[29] = "return";
+  kw[30] = "goto";
+  kw[31] = "try";
+  kw[32] = "catch";
+  kw[33] = "sizeof";
+  kw[34] = "mut";
+  kw[35] = "in";
+  kw[36] = "typedef";
+  kw[37] = "static";
+  kw[38] = "TRUE";
+  kw[39] = "true";
+  kw[40] = "FALSE";
+  kw[41] = "false";
+  kw[42] = "NULL";
+  kw[43] = "null";
+  for (i = 0; i < 44; i++)
     if (StrCmp(w, kw[i]) == 0)
       return 1;
   return 0;

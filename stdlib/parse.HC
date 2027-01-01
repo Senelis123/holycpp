@@ -37,6 +37,13 @@
 #define ND_STRING 19
 #define ND_CHAR 20
 #define ND_EMPTY 21
+#define ND_SWITCH 22
+#define ND_DOWHILE 23
+#define ND_CASE 24
+#define ND_BREAK 25
+#define ND_CONTINUE 26
+#define ND_GOTO 27
+#define ND_LABEL 28
 
 class ParseNode
 {
@@ -103,6 +110,20 @@ U8 *NodeKindName(I64 kind)
     return "char";
   if (kind == ND_EMPTY)
     return "empty";
+  if (kind == ND_SWITCH)
+    return "switch";
+  if (kind == ND_DOWHILE)
+    return "dowhile";
+  if (kind == ND_CASE)
+    return "case";
+  if (kind == ND_BREAK)
+    return "break";
+  if (kind == ND_CONTINUE)
+    return "continue";
+  if (kind == ND_GOTO)
+    return "goto";
+  if (kind == ND_LABEL)
+    return "label";
   return "?";
 }
 
@@ -267,7 +288,7 @@ I64 ParsePrimary(Parser *p)
     // name would make `(x)` ambiguous with a parenthesised expression.
     if (p->tok.kind == TK_IDENT || p->tok.kind == TK_KEYWORD) {
       ParseText(p, &p->tok, word, 64);
-      if (ParseIsTypeWord(word)) {
+      if (ParseIsTypeWord(word) || ParseCastLooksUserType(p)) {
         ParseNext(p);
         while (ParseAtOp(p, '*'))
           ParseNext(p);
@@ -417,11 +438,11 @@ I64 ParseRel(Parser *p)
   I64 right;
   I64 op;
   I64 node;
-  index = ParseAdd(p);
+  index = ParseShift(p);
   while (ParseAtOp(p, '<') || ParseAtOp(p, '>')) {
     op = p->src[p->tok.start];
     ParseNext(p);
-    right = ParseAdd(p);
+    right = ParseShift(p);
     node = ParseNew(p, ND_BINARY, op, 0, 0);
     ParseAddChild(p, node, index);
     ParseAddChild(p, node, right);
@@ -583,9 +604,28 @@ I64 ParseAssign(Parser *p)
   return index;
 }
 
+// `cond ? a : b`. It sits above assignment in the grammar, and the middle of it is a full
+// expression, so a nested ternary parses.
+I64 ParseTernary(Parser *p)
+{
+  I64 index;
+  I64 node;
+  index = ParseAssign(p);
+  if (ParseAtOp(p, '?')) {
+    ParseNext(p);
+    node = ParseNew(p, ND_BINARY, '?', 0, 0);
+    ParseAddChild(p, node, index);
+    ParseAddChild(p, node, ParseExpr(p));
+    ParseExpectOp(p, ':', "expected : in a conditional expression");
+    ParseAddChild(p, node, ParseAssign(p));
+    return node;
+  }
+  return index;
+}
+
 I64 ParseExpr(Parser *p)
 {
-  return ParseAssign(p);
+  return ParseTernary(p);
 }
 
 // ---- statements ------------------------------------------------------------------
@@ -646,7 +686,17 @@ I64 ParseDeclIn(Parser *p, I64 need_semi)
         init = ParseNew(p, ND_EXPR, 0, 0, 0);
         ParseNext(p);
         while (!ParseAtOp(p, '}') && !ParseAtKind(p, TK_EOF)) {
-          ParseAddChild(p, init, ParseExpr(p));
+          if (ParseAtOp(p, '{')) {
+            ParseNext(p);
+            while (!ParseAtOp(p, '}') && !ParseAtKind(p, TK_EOF)) {
+              ParseAddChild(p, init, ParseExpr(p));
+              if (!ParseEatOp(p, ','))
+                break;
+            }
+            ParseExpectOp(p, '}', "expected } in an initialiser");
+          } else {
+            ParseAddChild(p, init, ParseExpr(p));
+          }
           if (!ParseEatOp(p, ','))
             break;
         }
@@ -662,6 +712,29 @@ I64 ParseDeclIn(Parser *p, I64 need_semi)
   if (need_semi)
     ParseExpectOp(p, ';', "expected ; after a declaration");
   return decl;
+}
+
+// `(A *)&b`: a user type name followed by a star is a cast, because a parenthesised
+// expression does not have a star right after its first name.
+I64 ParseCastLooksUserType(Parser *p)
+{
+  Lexer save_lx;
+  Token save_tok;
+  I64 is_cast;
+  save_lx = p->lx;
+  save_tok = p->tok;
+  ParseNext(p);
+  is_cast = 0;
+  if (ParseAtOp(p, '*')) {
+    while (ParseAtOp(p, '*'))
+      ParseNext(p);
+    // `(A *)x` is a cast; `(seed * 1664525)` is a product and must not be read as one.
+    if (ParseAtOp(p, ')'))
+      is_cast = 1;
+  }
+  p->lx = save_lx;
+  p->tok = save_tok;
+  return is_cast;
 }
 
 // One parameter: a type, stars, a name and an optional array suffix. The comma that
@@ -694,6 +767,25 @@ I64 ParseParam(Parser *p)
     }
   }
   return decl;
+}
+
+// `again:` is a label: a name and a colon. The parser reads one token at a time, so this
+// looks ahead by saving the lexer and putting it back, the same way the declaration test
+// does.
+I64 ParseLooksLikeLabel(Parser *p)
+{
+  Lexer save_lx;
+  Token save_tok;
+  I64 is_label;
+  if (p->tok.kind != TK_IDENT)
+    return 0;
+  save_lx = p->lx;
+  save_tok = p->tok;
+  ParseNext(p);
+  is_label = ParseAtOp(p, ':');
+  p->lx = save_lx;
+  p->tok = save_tok;
+  return is_label;
 }
 
 // A declaration starts with a type word followed by a name, a star or a name and a `=`.
@@ -793,6 +885,8 @@ I64 ParseStmt(Parser *p)
       if (ParseAtOp(p, ';')) {
         ParseAddChild(p, stmt, ParseNew(p, ND_EMPTY, 0, 0, 0));
         ParseNext(p);
+      } else if (ParseLooksLikeDecl(p)) {
+        ParseAddChild(p, stmt, ParseDeclIn(p, 1));
       } else {
         ParseAddChild(p, stmt, ParseExpr(p));
         while (ParseEatOp(p, ','))
@@ -828,9 +922,83 @@ I64 ParseStmt(Parser *p)
       return stmt;
     }
   }
+  if (ParseLooksLikeLabel(p)) {
+    stmt = ParseNew(p, ND_LABEL, 0, p->tok.start, p->tok.len);
+    ParseNext(p);
+    ParseExpectOp(p, ':', "expected : after a label");
+    ParseAddChild(p, stmt, ParseStmt(p));
+    return stmt;
+  }
   if (p->tok.kind == TK_KEYWORD) {
     U8 word[32];
     ParseText(p, &p->tok, word, 32);
+    if (StrCmp(word, "switch") == 0) {
+      stmt = ParseNew(p, ND_SWITCH, 0, 0, 0);
+      ParseNext(p);
+      ParseExpectOp(p, '(', "expected ( after switch");
+      ParseAddChild(p, stmt, ParseExpr(p));
+      ParseExpectOp(p, ')', "expected ) after the switch value");
+      ParseAddChild(p, stmt, ParseStmt(p));
+      return stmt;
+    }
+    if (StrCmp(word, "do") == 0) {
+      stmt = ParseNew(p, ND_DOWHILE, 0, 0, 0);
+      ParseNext(p);
+      ParseAddChild(p, stmt, ParseStmt(p));
+      if (p->tok.kind == TK_KEYWORD) {
+        ParseText(p, &p->tok, word, 32);
+        if (StrCmp(word, "while") == 0) {
+          ParseNext(p);
+          ParseExpectOp(p, '(', "expected ( after do/while");
+          ParseAddChild(p, stmt, ParseExpr(p));
+          ParseExpectOp(p, ')', "expected ) after the do/while condition");
+          ParseEatOp(p, ';');
+        }
+      }
+      return stmt;
+    }
+    if (StrCmp(word, "case") == 0) {
+      stmt = ParseNew(p, ND_CASE, 0, 0, 0);
+      ParseNext(p);
+      // `case:` with no value is not `default`: HolyC takes one more than the case
+      // before it. The tree keeps it as a case with no value.
+      if (!ParseAtOp(p, ':'))
+        ParseAddChild(p, stmt, ParseExpr(p));
+      // `case 1...5:` is a range, written as `..` and `.` by the lexer.
+      if (ParseAtOp2(p, '.', '.')) {
+        ParseNext(p);
+        ParseEatOp(p, '.');
+        ParseAddChild(p, stmt, ParseExpr(p));
+      }
+      ParseExpectOp(p, ':', "expected : after a case");
+      return stmt;
+    }
+    if (StrCmp(word, "default") == 0) {
+      stmt = ParseNew(p, ND_CASE, 0, 0, 0);
+      ParseNext(p);
+      ParseExpectOp(p, ':', "expected : after default");
+      return stmt;
+    }
+    if (StrCmp(word, "break") == 0) {
+      stmt = ParseNew(p, ND_BREAK, 0, 0, 0);
+      ParseNext(p);
+      ParseEatOp(p, ';');
+      return stmt;
+    }
+    if (StrCmp(word, "continue") == 0) {
+      stmt = ParseNew(p, ND_CONTINUE, 0, 0, 0);
+      ParseNext(p);
+      ParseEatOp(p, ';');
+      return stmt;
+    }
+    if (StrCmp(word, "goto") == 0) {
+      stmt = ParseNew(p, ND_GOTO, 0, 0, 0);
+      ParseNext(p);
+      if (p->tok.kind == TK_IDENT)
+        ParseNext(p);
+      ParseEatOp(p, ';');
+      return stmt;
+    }
     if (StrCmp(word, "class") == 0 || StrCmp(word, "union") == 0 || StrCmp(word, "enum") == 0) {
       stmt = ParseNew(p, ND_DECL, 0, p->tok.start, p->tok.len);
       ParseNext(p);
@@ -918,7 +1086,13 @@ I64 ParseProgram(Parser *p)
     if (p->tok.kind == TK_KEYWORD) {
       U8 word[32];
       ParseText(p, &p->tok, word, 32);
-      if (StrCmp(word, "class") == 0 || StrCmp(word, "union") == 0 || StrCmp(word, "enum") == 0) {
+      if (StrCmp(word, "typedef") == 0) {
+      line = p->tok.line;
+      while (!ParseAtKind(p, TK_EOF) && p->tok.line == line)
+        ParseNext(p);
+      continue;
+    }
+    if (StrCmp(word, "class") == 0 || StrCmp(word, "union") == 0 || StrCmp(word, "enum") == 0) {
         ParseNext(p);
         while (!ParseAtOp(p, '{') && !ParseAtOp(p, ';') && !ParseAtKind(p, TK_EOF))
           ParseNext(p);
@@ -964,7 +1138,19 @@ I64 ParseCountStmts(Parser *p, I64 index)
   I64 child;
   I64 names;
   n = (ParseNode *)RVecGet(&p->nodes, index);
-  if (n->kind == ND_BLOCK || n->kind == ND_IF || n->kind == ND_WHILE || n->kind == ND_FOR) {
+  if (n->kind == ND_FOR) {
+    // The init, condition and step are not statements in the compiler's count; only the
+    // body is. The body is the last child.
+    count = 1;
+    child = n->child;
+    while (child >= 0) {
+      if (((ParseNode *)RVecGet(&p->nodes, child))->next < 0)
+        count = count + ParseCountStmts(p, child);
+      child = ((ParseNode *)RVecGet(&p->nodes, child))->next;
+    }
+    return count;
+  }
+  if (n->kind == ND_BLOCK || n->kind == ND_IF || n->kind == ND_WHILE) {
     count = 1;
     child = n->child;
     while (child >= 0) {
@@ -983,7 +1169,19 @@ I64 ParseCountStmts(Parser *p, I64 index)
       return 1;
     return 1 + 2 * (names - 1);
   }
+  if (n->kind == ND_SWITCH || n->kind == ND_DOWHILE || n->kind == ND_LABEL) {
+    // The statement itself, plus its body: the switch value is not a statement.
+    count = 1;
+    child = n->child;
+    if (n->kind == ND_SWITCH)
+      child = ((ParseNode *)RVecGet(&p->nodes, child))->next;
+    if (child >= 0)
+      count = count + ParseCountStmts(p, child);
+    return count;
+  }
   if (n->kind == ND_RETURN || n->kind == ND_EXPR || n->kind == ND_EMPTY)
+    return 1;
+  if (n->kind == ND_CASE || n->kind == ND_BREAK || n->kind == ND_CONTINUE || n->kind == ND_GOTO)
     return 1;
   return 0;
 }

@@ -186,20 +186,29 @@ it does not know reports the line it stopped on rather than guessing.
 the same file through the HolyC++ parser and compares the function and statement counts.
 
 ```
-81 files agree, 42 differ, 0 skipped
+103 files agree, 20 differ, 0 skipped
 ```
 
-81 of the 123 example files parse to exactly the counts the Rust parser produces, up from
-40 before the second pass. The 42 that do not are the honest measure of the subset, and
-their first errors say what to build next:
+103 of the 123 example files parse to exactly the counts the Rust parser produces, up from
+40 in the first pass and 81 in the second. The 20 that do not are the honest measure of the
+subset, and their first errors say what to build next:
 
 ```
-11 expected ; after an expression      (switch, do/while, labels)
  8 expected a name in a declaration    (function-pointer declarators: I64 (*fp)(I64))
- 4 expected an expression              (nested brace initialisers, casts of user types)
- 4 expected a function name            (a function returning a function pointer)
- 3 expected ) after the condition      (casts and shifts inside a condition)
+ 3 expected a function name            (a function returning a function pointer)
+ 2 expected ) after the parameters     (a function-pointer parameter)
+ 1 expected ; after an expression      (HolyC's ` exponent operator)
+ 1 expected ; in a for                 (a for header this pass still misses)
+ 1 expected ( after switch             (HolyC's `switch [b]` form)
+ 1 expected an expression              (a hole argument: Total(0,,2))
 ```
+
+The third pass added the statement forms and the rest of the expression grammar: `switch`
+with `case`/`case 1...5`/`default`, `do`/`while`, labels, `goto`, `break`, `continue`, the
+conditional operator, casts of a user type written with a star, nested brace initialisers,
+`typedef` lines skipped by line, a declaration as a `for` init (not counted, because the
+compiler's counter does not count it), and the shift level wired into the relational level,
+which had been dead code: `a>>1` did not parse at all until `ParseRel` called `ParseShift`.
 
 What the second pass added, in the order the histogram asked for it: one parameter at a time
 so a comma is not eaten by the declarator list, any number of array suffixes, stars before a
