@@ -113,6 +113,17 @@ is a `U8`, a class argument that arrives after the integer registers are gone, a
 of nine doubles. Both agree with gcc. A check that compares against a compiler rather than a
 remembered number is the only kind that catches a wrong register.
 
+A randomised differential run against gcc found the next one, and it was the kind this project
+exists to catch: a cast to a narrow integer did nothing outside a store. `(U8)540` stayed 540 in
+an argument, in a sum and in a comparison, and only came out 28 when it was assigned to a `U8`
+variable, because the store truncated it. A generated program answered 359 where gcc answered
+341: a value that should have wrapped to 28 stayed 540, and a `>` went the other way.
+`scripts/diffgen.py` writes a small random program twice - once in HolyC, once in C - builds
+both, runs both and compares the exit codes; it keeps any mismatch as a probe. On the first run
+7 of 40 programs disagreed; with the cast fixed, 200 of 200 agree. `examples/castnarrow.HC`
+pins the shapes: `(U8)540` is 28 in an argument, in a sum and in a comparison, `(U16)0x12345`
+is 0x2345, `(I8)-200` is 56 and `(U32)0x1234567890` is 0x34567890.
+
 A direct call to `printf` is not the print statement and is refused: `printf("v=%f\n",d);` stops
 with "unknown name printf in the backend", because the print statement is the only place this
 backend sets `al` and places the variadic arguments. A call it cannot place correctly is a
@@ -130,7 +141,7 @@ register-boundary cases - a class first followed by five integers, which fills t
 register exactly, and the same call with a sixth integer, which pushes the class to memory. All
 of them agree with gcc.
 
-`examples/run.sh` builds, links, runs and checks all one hundred and two examples. Four of them
+`examples/run.sh` builds, links, runs and checks all one hundred and seventeen examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -338,7 +349,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 203 tests and all 116
+(the null-pointer fix further down took them to 359 and 2,932), all 204 tests and all 117
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
