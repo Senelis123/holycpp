@@ -8,6 +8,7 @@
 pub mod ast;
 pub mod codegen;
 pub mod consteval;
+pub mod ct;
 pub mod decode;
 pub mod lexer;
 pub mod parser;
