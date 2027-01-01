@@ -259,7 +259,16 @@ pass whatever happened to be in the registers, which is a silent wrong answer th
 cannot see. A name the mirror declares twice with different parameter lists is left alone,
 because the default then may belong to the other declaration, and the 597 calls that stay
 as they are still pass whatever the registers hold - the wrong answer, not a refusal.
-`examples/defaultarg.HC` and `examples/defaultlater.HC`, gcc-verified at 42.
+
+Two ways out of that were measured and neither is in the tree. Refusing the call out loud,
+one error for every call that leaves an argument out with no default it can use, drops the
+compiled count from 345 to 250 and raises the project's refusals from 2,950 to 3,016,
+because a refusal abandons the call and then the file it sits in. Filling the missing
+argument with a zero instead holds the ladder at 345 and 2,950 but writes 693 zeros where
+the source asked for something else - the same silent wrong answer with a fixed value
+instead of whatever the register held. What is in the tree is the arity the source wrote,
+and this measurement next to it. `examples/defaultarg.HC` and `examples/defaultlater.HC`,
+gcc-verified at 42.
 
 The largest single refusal inside that gap is measurable and mostly not the compiler's: of
 the 63 "this member access needs a type" misses the files report counts, 50 name `DocPut`
