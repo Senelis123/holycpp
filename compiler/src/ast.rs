@@ -164,6 +164,10 @@ pub struct VarDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDef {
     pub name: String,
+    /// `extern class CDoc;` says the name is a type without saying what is in it.
+    /// The name has to reach every file that uses it, and the declaration must
+    /// never stand in for a real definition that has the fields.
+    pub forward: bool,
     /// The file this class came from. See `Function::file`.
     pub file: String,
     /// `class MyMass:CMass` names the class it extends.

@@ -355,6 +355,23 @@ impl Sema {
                 self.symbols.insert(f.name.clone(), Symbol::Function(sig));
             }
             Item::Class(c) => {
+                // A forward declaration names a type and nothing else: it is kept
+                // as a symbol so the name resolves, but never as a variant, so it
+                // cannot stand in for the definition that has the fields.
+                if c.forward {
+                    if !c.name.is_empty() && !self.symbols.contains_key(&c.name) {
+                        self.symbols.insert(
+                            c.name.clone(),
+                            Symbol::Class(ClassInfo {
+                                fields: HashMap::new(),
+                                parent: c.parent.clone(),
+                                span: c.span,
+                                file: c.file.clone(),
+                            }),
+                        );
+                    }
+                    return;
+                }
                 let mut fields = HashMap::new();
                 for field in &c.fields {
                     fields.insert(field.name.clone(), field.ty.clone());

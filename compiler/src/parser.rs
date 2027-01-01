@@ -331,14 +331,23 @@ impl<'a> Parser<'a> {
             self.bump().text
         };
         if self.at(Kind::Semicolon) {
-            // `class Foo;` only says the name is a type; the body comes later.
+            // `extern class CDoc;` only says the name is a type; the body comes
+            // later, in a header this file may never include. The name still has to
+            // travel, because `CDoc *sys_clip_doc;` in a file with no includes has
+            // nothing else to go on, and reading the name as a value made the whole
+            // declaration a multiplication.
             self.bump();
             self.type_names.insert(name.clone());
-            return Item::Directive {
-                name: "class".to_string(),
-                tokens: Vec::new(),
+            return Item::Class(ClassDef {
+                name,
+                file: String::new(),
+                forward: true,
+                parent: None,
+                fields: Vec::new(),
+                is_union,
+                union_groups: Vec::new(),
                 span,
-            };
+            });
         }
         if !self.at(Kind::LBrace) && !self.at(Kind::Colon) {
             // `class Foo *ptr;` - a use of the type, not a definition.
@@ -481,6 +490,7 @@ impl<'a> Parser<'a> {
         let class_item = Item::Class(ClassDef {
             name: name.clone(),
             file: String::new(),
+            forward: false,
             parent,
             fields,
             is_union,
