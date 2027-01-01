@@ -121,6 +121,15 @@ pub struct Function {
     /// `...` in the parameter list. The parser sees it, so it records it here
     /// instead of leaving the checker to guess from an empty last parameter.
     pub varargs: bool,
+    /// The names HolyC binds inside a function declared with `...`.
+    ///
+    /// The caller of a `...` function passes the extra arguments as a count and an
+    /// array of pointers, and the body reads them as `argc` and `argv` without
+    /// declaring anything. They are not parameters the source wrote, so they sit
+    /// beside `params` instead of in it: a call is checked against what was written
+    /// and the body sees what the language binds. Filling in the array is the
+    /// caller's job, which is why this is data and not a rewrite of the signature.
+    pub implicit_params: Vec<Param>,
     pub body: Option<Stmt>,
     pub span: Span,
 }
