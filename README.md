@@ -187,6 +187,14 @@ adding one printed line to the C twin only, with the exit codes still equal (89 
 against 70, 56, 57), turned five of five programs into reported mismatches naming the first
 differing line.
 
+The generated shapes then grew to match the hand-written probes: a `switch` with a `default` and a
+case that falls into it, a `break` that leaves only the inner loop, an array of classes written
+through a pointer, a function pointer held in a class field and called through it, and an `F64`
+expression with several operators, kept inside a bounded range so a later cast to an integer stays
+defined. Over thirty programs the counts are switch-with-default 11, nested break 18, class array
+through a pointer 9, function pointer in a field 11 and float mix 13, and 300 of 300 programs
+agree with gcc on the printed output and the exit code both.
+
 `F32` is the last divergence the ladder knows about, and the corpus says fixing it costs nothing
 there: across the whole mirror the name appears once, in the type-name string table in
 `Compiler/CInit.HC`, and never as a declared type, and `float` does not appear at all. A real
