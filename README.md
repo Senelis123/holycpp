@@ -492,19 +492,22 @@ never pasted next to a string literal, where it would stop being text, and never
 dot, where it names a field rather than a macro. A file also sees the classes written next to it before the rest of the tree, because
 several programs define the same class name differently: `Unit` is a checkers piece in one
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
-that is 507 files, 1,296,925 tokens, 10,460 top-level items, 6,348 functions, 605 classes,
+that is 507 files, 1,296,977 tokens, 10,458 top-level items, 6,347 functions, 605 classes,
 1,309 globals, 40,159 checked calls and 71,868 checked member accesses, in about seven
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. Every one of
 the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
-2,932 constructs; every one of those numbers is printed by the tool rather than claimed
+2,659 constructs. The largest single group in both is still the duplicate class names: five
+field collisions account for 380 of the semantic errors and eight for 523 of the backend
+refusals, and `holycpp files` reports none of them, because each file is compiled with the
+classes written next to it. Every one of those numbers is printed by the tool rather than claimed
 here, and they are re-read from the tool each time this paragraph is touched.
 
 `holycpp files <dir>` answers a different question, one file at a time: how far each file
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
-file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-checked and
-359 compiled to assembly with no refusal at all. The gap between 507 and 359 is where the
+file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
+382 compiled to assembly. The gap between 496 and 382 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
