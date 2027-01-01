@@ -263,7 +263,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 195 tests and all 115
+(the null-pointer fix further down took them to 359 and 2,932), all 195 tests and all 116
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
@@ -377,6 +377,13 @@ the examples did not: `I64 **pp=&p` holds the address of a pointer variable, `**
 value two dereferences away and writing through it writes the variable the inner pointer
 names. `examples/doubleptr.HC`, gcc-verified at 42, pins it next to a pointer difference
 taken through a function that returns its argument.
+
+The integer rules a wrong backend gets silently wrong are pinned by `examples/intsem.HC`,
+gcc-verified at 92: `-7/2` is -3, `-7%2` is -1, `7/-2` is -3, `-8>>1` is -4, `(I64)-2.7`
+truncates toward zero to -2, `0xFFFFFFFFFFFFFFFF/2` is the largest signed value, and a
+`U8` holding 200 plus a `U8` holding 100 is 300 because both are promoted before the add.
+Each answer is one point of the exit code, so a logical shift or an unsigned divide where a
+signed one belongs changes it.
 
 An unnamed union or class that carries a declarator is a member of its own now.
 `class D{I64 a; union{I64 w; U8 b[8];} u;};` was read as an anonymous union whose fields the
