@@ -35,6 +35,7 @@ N16 mkn16(long a, long b);
 long sumn16(N16 n);
 long five(CS s, long a, long b, long c, long d, long e);
 long six(CS s, long a, long b, long c, long d, long e, long f);
+float Halve(float x){ return x/2.0f; }
 long g=9;
 int main(){
   T t=mkt(1,2.5,3);
@@ -64,5 +65,6 @@ int main(){
   printf("five=%d\n", five(s,1,2,3,4,5));
   printf("six=%d\n", six(s,1,2,3,4,5,6));
   printf("%f %f %f %f %f %f %f %f %f\n", 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0);
+  printf("Halve=%f\n", Halve(5.0f));
   return 0;
 }
