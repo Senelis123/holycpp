@@ -316,6 +316,13 @@ global initialiser it cannot represent - the silent wrong answer this compiler r
 So thirty-three files wait on sprite data and the handful of other initialisers that are not
 constants, and `$IB` is the largest piece of work left that is not a host name or a merge
 artifact. The measurement is in this paragraph because the change itself is not in the tree.
+
+That prize cannot be taken from this corpus either: the sprite bytes are not in the mirror's
+text. `$SP,"",BI=1$` in Apps/Logic/Logic.HC:17 and `$SP,"<1>",BI=1$` in Adam/WallPaper.HC:121
+are followed by blank lines and nothing else - `od -c` on both shows the `$SP` line, a newline
+and three more newlines. The payload lives in the file system's document store, not in the
+`.HC` file as text, so `$IB` support would have nothing here to encode. Thirty-three files
+wait on data this mirror does not carry, which is why that work is not started.
 The compiled count stayed at
 340 then, because those files refuse other constructs too; the project's backend refusals
 fell from 2,966 to 2,963.
