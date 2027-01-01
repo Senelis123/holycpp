@@ -644,6 +644,18 @@ impl<'a> Parser<'a> {
             // belongs to a declarator comes next. Without that check, the bare
             // assembly mnemonics HolyC allows in a body (`PUSHFD` then `CLI`)
             // read as a type and a variable.
+            // `interrupt U0 IntMy40()` and `argpop I64 CallStkGrow(...)`: a
+            // function flag in front of a type is a declaration, not an
+            // expression that happens to start with a name.
+            Kind::Ident
+                if matches!(
+                    self.peek_token().text.as_str(),
+                    "interrupt" | "argpop" | "_intern" | "_RET" | "noreg"
+                ) && (matches!(self.peek_at(1), Kind::Ident)
+                    || self.is_type_start(self.peek_at(1))) =>
+            {
+                true
+            }
             Kind::Ident => match self.peek_at(1) {
                 Kind::Ident => {
                     matches!(
@@ -709,6 +721,21 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         while matches!(self.peek(), Kind::Ident) {
+            // HolyC's function flags sit in front of the return type and are not
+            // types themselves: `interrupt U0 IntMy40()` is an interrupt handler,
+            // `argpop I64 CallStkGrow(...)` pops its arguments, and `_intern` and
+            // `_RET` mark a routine the compiler calls. Reading `interrupt` as the
+            // return type left the whole declaration unparsed.
+            let word = self.peek_token().text.clone();
+            if matches!(
+                word.as_str(),
+                "interrupt" | "argpop" | "_intern" | "_RET" | "noreg"
+            ) && (matches!(self.peek_at(1), Kind::Ident)
+                || self.is_type_start(self.peek_at(1)))
+            {
+                self.bump();
+                continue;
+            }
             let mut j = 1;
             while matches!(self.peek_at(j), Kind::Ident) {
                 j += 1;
