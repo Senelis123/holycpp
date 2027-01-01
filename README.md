@@ -541,6 +541,14 @@ file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-ch
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
+`holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
+prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
+507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
+refused and 113,475 unsupported constructs. That is not a worse number than 349, it is a different
+question - a TempleOS file expects the rest of the namespace to be there, which is what `holycpp
+files` supplies - and it is the one that catches a front-end regression, because nothing outside
+the file can explain a name.
+
 Three more silent wrong answers came out of one probe batch. A float returned where the
 function promises an integer was handed over as its bit pattern: `I64 F(F64 v){return v;}`
 put 0x3FF8000000000000 in rax for 1.5 and the caller read 0, so `int_of(42.9)` was 0
