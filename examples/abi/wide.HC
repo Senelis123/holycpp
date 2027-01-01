@@ -89,6 +89,13 @@ I64 six(CS s, I64 a, I64 b, I64 c, I64 d, I64 e, I64 f);
 
 I64 g=9;
 
+// Called from the C twin, so gcc reads the result: a four-byte float comes back
+// in xmm0, not the eight-byte double this backend carries.
+F32 Halve(F32 x)
+{
+  return x/2.0;
+}
+
 I64 main()
 {
   T t=mkt(1,2.5,3);
@@ -122,5 +129,6 @@ I64 main()
   "five=%d\n", five(s,1,2,3,4,5);
   "six=%d\n", six(s,1,2,3,4,5,6);
   "%f %f %f %f %f %f %f %f %f\n", 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0;
+  "Halve=%f\n", Halve(5.0);
   return 0;
 }
