@@ -223,3 +223,38 @@ never declares. `TEXT_COLS`, `TEXT_ROWS`, `argc` and `DocPut` were each checked 
 `grep -a` over all 507 files - eight of the corpus files are CP437 and a plain grep
 skips them as binary, which is how a first version of this count could have been
 wrong.
+
+## The class-size bucket, measured (2027-01-01)
+
+Six files stop at "this function returns a class of N bytes, but the value is M". The
+sizes were measured by putting `I64 ProbeSize() { return sizeof(<class>); }` beside
+the file, in the same directory, so it sees the same tree the file does, and reading
+the immediate out of the assembler.
+
+```
+Demo/Games/Squirt.HC        MySpring PlaceSpring(...)   sizeof(MySpring) = 104 in Demo/Games
+Apps/Strut/Strut.HC         same class name             sizeof(MySpring) = 112 in Apps/Strut
+Adam/Opt/Utils/MakeUtils.HC CDirEntry                   sizeof(CDirEntry) = 128, one definition
+Apps/X-Caliber/*.HC         Ship TargetGet(...)          sizeof(Ship) = 568 in Apps/X-Caliber
+```
+
+`class MySpring` is defined six times with different fields: `Apps/Span/Span.HH`,
+`Apps/Strut/Strut.HC`, `Apps/X-Caliber/X-Caliber.HC`, `Demo/Games/MassSpring.HC`,
+`Demo/Games/Squirt.HC`, `Demo/Templates/ODE1.HC`. In TempleOS that is legal - one
+namespace, one program at a time - and a compiler that lays every class in the tree
+out under one name has to pick a winner.
+
+Two cases do not fit the collision story, and they are the useful part:
+
+- `CDirEntry` has one definition (`Kernel/KernelA.HH:2520`) and its measured size
+  matches the 128 in the refusal, so in `MakeUtils.HC` the *value's* class is the
+  wrong side.
+- `Ship` has one definition and measures 568 bytes in its own directory, while the
+  refusal says the function returns a class of 5192. `Ship` embeds
+  `MyMass p[MASSES_NUM]` and `MySpring s[SPRINGS_NUM]`, so a wrong `MySpring` layout
+  changes `Ship`, but 5192 is the *declared return* side there and 568 is the measured
+  one - the opposite direction from the `MakeUtils` case.
+
+So this bucket is not one bug: a class's size is taken from a layout that does not
+belong to the class the declaration names, in both directions. Start from those two
+files, because they are where the duplicate-name explanation fails.
