@@ -250,6 +250,16 @@ from 3,099 to 3,081, measured on that commit; resolving a class name by the file
 it later took the refusals to 1,118. Checked that the stored value is the text: `names[1]` prints
 `$IB,"<NOT>",BI=1$` and `names[1][0]` is 36, the `$`.
 
+A function's address in a global initialiser is data. `I64 vect[4]={&IntMy40,&IntMy41,&IntMy42,
+&IntMy43};` is how the mirror builds an interrupt vector table, and the pointer slot knew a
+string literal, `&global` and a bare function name but not `&Fn`, so the whole list fell to "a
+value that is not a constant" and then to `__toplevel`, where an initialiser list cannot be
+written: the file lost its assembly over it. Measured on that commit: the project's backend
+refusals go from 1,118 to 1,117, and `holycpp files` stays at 381, because the file that needs
+it also writes `interrupt U0 IntMy40()` and that flag belongs to the front end. Checked with
+gcc: `v[0]==&A && v[1]==&B` holds and the two addresses differ, so `probes/fnaddr.HC` joined
+the sweep, which is 574 pass, 0 refused, and 13 skipped for having no C twin.
+
 A print with no format takes the value's own: `"" x;` prints an `I64` as its decimal, a float as
 `%f`, and a `U8*` as the text it points at. That was refused as a concatenation the backend cannot
 build, which it is not - the empty literal in front is what makes the statement a print, and the
@@ -526,7 +536,7 @@ and a name - a class or a global - resolves to the definition the using file wro
 one from the same directory, then the last in the program: the same rule in the semantic
 pass and in the backend, so the two cannot disagree about an offset. Measured on the full
 mirror: the project's semantic errors fall from 1,976 to 63 and its backend refusals from
-3,081 to 1,118, and the field collisions drop from 903 to 21, all of them semantic - the
+3,081 to 1,117, and the field collisions drop from 903 to 21, all of them semantic - the
 backend now reports none. What is left of them is the collision one level down, a name that
 is an `I32` in one file and a class instance in another, and a function defined twice with
 different parameters. `holycpp files` remains the number to trust for "how much of this
@@ -544,7 +554,7 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
 the 507 files parse, 63 semantic errors are reported, and the backend refuses
-1,118 constructs. The largest single group in both is no longer the duplicate class names -
+1,117 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
