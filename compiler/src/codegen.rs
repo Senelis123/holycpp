@@ -1292,6 +1292,31 @@ impl Codegen {
                         ".Lstr{}",
                         self.intern(text)
                     ))),
+                    // `$IB,"<NOT>",BI=1$` is DolDoc text, and in a pointer slot it is
+                    // the address of that text, exactly as a string literal is. It is
+                    // how the mirror writes its icon tables: `U8 *imgs[N]={NULL,
+                    // $IB,"<NOT>",BI=1$,...}` left twelve files without assembly.
+                    Expr::DolDoc(text) => Some(SlotValue::Label(format!(
+                        ".Lstr{}",
+                        self.intern(text)
+                    ))),
+                    // `"a" "b"` written as one value is one string, and its address is
+                    // the address of the joined text.
+                    Expr::Concat(parts)
+                        if !parts.is_empty()
+                            && parts
+                                .iter()
+                                .all(|p| matches!(p, Expr::Str(_) | Expr::DolDoc(_))) =>
+                    {
+                        let mut joined = String::new();
+                        for part in parts {
+                            match part {
+                                Expr::Str(t) | Expr::DolDoc(t) => joined.push_str(t),
+                                _ => {}
+                            }
+                        }
+                        Some(SlotValue::Label(format!(".Lstr{}", self.intern(&joined))))
+                    }
                     Expr::Unary { op: UnOp::AddrOf, expr } => match expr.as_ref() {
                         Expr::Ident(name) if self.is_global(name) => {
                             Some(SlotValue::Label(symbol(name)))
