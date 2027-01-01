@@ -142,44 +142,19 @@ Everything allocated between the two calls is gone, and the rest of the arena is
 untouched. A parser that allocates a syntax tree per expression and throws it away has
 exactly this shape.
 
-One compiler bug turned up while writing the character-literal branch, and it is worth
-recording because the library works around it. A char literal holding an escaped single
-quote reads as zero:
+One compiler bug turned up while writing the character-literal branch, and it is fixed.
+A char literal holding an escaped single quote read as zero:
 
 ```c
-if (c == '\'')   // compiled as `c == 0`
+if (c == '\'')   // used to compile as `c == 0`
 ```
 
-`'\n'` is 10, `'\t'` is 9, `'\r'` is 13, `'\\'` is 92, `'\"'` is 34, all correct; only
-the escaped quote is wrong. The scanner compares against `LEX_SQUOTE` (39) instead, and
-the C twin compares against `'\''` the way C does, so the two still agree.
-
-## The corpus check
-
-`stdlib/corpus_check.py` runs both lexers over the same file and diffs the token texts:
-the compiler's Rust lexer through `holycpp lex`, and the HolyC++ lexer by embedding the
-file in a generated program and printing every token. The Rust side drops its `Eof`
-token, because the HolyC++ lexer signals the end by returning zero.
-
-```
-ok   ACInit.HC: 850 tokens, the same sequence
-ok   BgtFile.HC: 935 tokens, the same sequence
-ok   CExts.HC: 536 tokens, the same sequence
-ok   DocFile.HC: 2317 tokens, the same sequence
-ok   DocPutS.HC: 1984 tokens, the same sequence
-```
-
-6,622 tokens of real TempleOS code, and the two streams are the same sequence of strings
-in all five files. The same check over the whole example set is 123 more files and 11,400
-tokens, every one identical:
-
-```
-stdlib/corpus_check.py ../corpus/files/*.HC     5 files,   6,622 tokens, all the same
-stdlib/corpus_check.py ../examples/*.HC       123 files,  11,400 tokens, all the same
-``` Getting there found three things the scanner was missing, each one
-visible only because the two streams were compared: a backslash at the end of a line joins
-it to the next (`public U8 *dol_doc_files[] = { "..."\`), `..` is one token, and a
-character constant can hold more than one character (`'$$'`).
+`'\n'` was 10, `'\t'` 9, `'\r'` 13, `'\\'` 92, `'\"'` 34, all correct; only the escaped
+quote was wrong. It was reported to the parser lane with the numbers and fixed in commit
+`a75b091`, "Read the quote character, and print a statement that is one string"; the same
+probe answers 39 now. The scanner still compares against `LEX_SQUOTE` (39) rather than a
+char literal, because a number is what it means there, and the C twin spells it the C way,
+so the two agree either way.
 
 ## The examples
 
