@@ -1098,6 +1098,18 @@ accepts that and hands over the address of a temporary, which is not the bit ind
 meant, so this compiler refuses it and says "the address of a constant is not an address"
 rather than reproducing the slip.
 
+One family of refusals is not a gap at all: a value that only exists when the program runs.
+`Demo/AcctExample/TOS/TOSDistro.HC:21` writes `In(TOS_CFG);`, and `TOS_CFG` is a `#define` in
+`Demo/AcctExample/TOS/TOSCfg.HC:54` that lays a string literal next to `CFG_RAM_DRVS`,
+`CFG_DVD_DRVS`, `CFG_HARD_DRVS` and `CFG_DSK_CACHE`. Those names are not `#define`s either: the
+same file makes them with `DefinePrint(...)` inside a `switch (INS_REG_MACHINE_NUM)`, and
+`INS_REG_MACHINE_NUM` is written into the registry while the program runs, so the switch has no
+answer at compile time and the text the names stand for does not exist yet. The backend says
+"concatenated text is not supported by the backend yet" - eighteen times across the tree, twice
+for that file alone - and that is the honest answer, the same one `TreeCheckers` gets for
+`PopUpRangeI64`. A compiler that guessed a branch of a runtime switch would be inventing the
+program it was handed.
+
 Every one of those 359 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 The script reads the compiler's summary from a file rather than through a pipe: `head -1`
