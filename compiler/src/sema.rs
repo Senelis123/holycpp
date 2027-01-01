@@ -89,6 +89,15 @@ pub struct Sema {
     /// `SpanAnimateStruct` in `Span.HH` and a `U8` elsewhere in the tree, and the
     /// file that reads the name is what decides which one it means.
     global_variants: HashMap<String, Vec<(String, Type)>>,
+    /// Functions declared with no body and no parameters: `U0 CleanUp();` in a
+    /// header says nothing about what a call passes, the way C's empty parameter
+    /// list is "unspecified" rather than "none". Checking such a call against zero
+    /// parameters refused 25 calls in the corpus that the language allows.
+    unprototyped: std::collections::HashSet<String>,
+    /// Every definition of each function name, with its file: many files define
+    /// their own `Init`, and a call in one of them means that file's `Init`, not
+    /// whichever was merged last.
+    function_variants: HashMap<String, Vec<(String, FnSig)>>,
     /// The file the item being checked came from, so a member access can ask for
     /// the class its own file defines before one from elsewhere in the tree.
     current_file: String,
@@ -118,6 +127,8 @@ impl Sema {
             symbols: HashMap::new(),
             class_variants: HashMap::new(),
             global_variants: HashMap::new(),
+            unprototyped: std::collections::HashSet::new(),
+            function_variants: HashMap::new(),
             current_file: String::new(),
             errors: Vec::new(),
             stats: Stats::default(),
@@ -263,6 +274,32 @@ impl Sema {
             .map(|(_, ty)| ty.clone())
     }
 
+    /// The function a call means: the one defined in the same file, else in the
+    /// nearest directory, else the last definition.
+    fn function_for(&self, name: &str) -> Option<FnSig> {
+        let variants = self.function_variants.get(name)?;
+        if variants.len() == 1 {
+            return variants.first().map(|(_, sig)| sig.clone());
+        }
+        let dir = |path: &str| {
+            std::path::Path::new(path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let mine = dir(&self.current_file);
+        variants
+            .iter()
+            .find(|(file, _)| !file.is_empty() && *file == self.current_file)
+            .or_else(|| {
+                variants
+                    .iter()
+                    .find(|(file, _)| !file.is_empty() && dir(file) == mine)
+            })
+            .or_else(|| variants.last())
+            .map(|(_, sig)| sig.clone())
+    }
+
     fn collect(&mut self, item: &Item) {
         match item {
             Item::Function(f) => {
@@ -277,6 +314,13 @@ impl Sema {
                     span: f.span,
                 };
                 self.stats.functions += 1;
+                self.function_variants
+                    .entry(f.name.clone())
+                    .or_default()
+                    .push((f.file.clone(), sig.clone()));
+                if f.body.is_none() && f.params.is_empty() && !f.varargs {
+                    self.unprototyped.insert(f.name.clone());
+                }
                 if let Some(Symbol::Function(existing)) = self.symbols.get(&f.name) {
                     // Two definitions with the same name are only a problem when they
                     // are both definitions, which the parser has already decided.
@@ -545,7 +589,13 @@ impl Sema {
                 }
                 if let Expr::Ident(name) = &**callee {
                     let given = args.iter().filter(|a| !matches!(a, Expr::Missing)).count();
-                    match self.symbols.get(name).cloned() {
+                    // The file's own definition first, but a name that is not a
+                    // function at all still has to be reported as such.
+                    let target = match self.function_for(name) {
+                        Some(sig) => Some(Symbol::Function(sig)),
+                        None => self.symbols.get(name).cloned(),
+                    };
+                    match target {
                         Some(Symbol::Function(sig)) => {
                             self.stats.calls_checked += 1;
                             let mut arities = vec![(sig.params.len(), sig.optional)];
@@ -554,7 +604,9 @@ impl Sema {
                                 given >= params.saturating_sub(*optional) && given <= *params
                             });
                             let required = sig.params.len().saturating_sub(sig.optional);
-                            if !sig.varargs && !fits {
+                            let unspecified = sig.params.is_empty()
+                                && self.unprototyped.contains(name);
+                            if !sig.varargs && !fits && !unspecified {
                                 self.error(
                                     sig.span,
                                     format!(
