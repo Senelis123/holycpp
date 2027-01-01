@@ -223,6 +223,18 @@ eight bytes from the string, so the classic `while(*p++) n++` counted 22 for "ab
 of 3: the postfix expression had no type, and the dereference fell back to a word.
 `examples/floatret.HC`, gcc-verified at 42, holds all three.
 
+That feature was tried and measured, and it is not a small one. Filling the defaults in at
+the call site and turning a bare function name into a call - `DocPut->flags` becoming
+`DocPut(NULL)->flags` - took the compiled count from 345 to 256 and raised the project's
+backend refusals from 2,950 to 3,478. The reason is not the feature but the corpus:
+TempleOS's prototypes and its call sites disagree about how many arguments a call has, and
+this compiler has never checked arity, so a call that leaves arguments out has been
+passing fewer registers all along. Filling the gap makes some of those calls correct and
+refuses the rest, and refusing 89 files is too high a price to pay before the arity of a
+call can be checked on its own. The change was reverted and nothing of it is in the tree;
+what is left is this measurement, which says the next step is an arity check per call
+site, not a wider call.
+
 The largest single refusal inside that gap is measurable and mostly not the compiler's: of
 the 63 "this member access needs a type" misses the files report counts, 50 name `DocPut`
 and 8 name `dc2`. `DocPut` is a function - `extern CDoc *DocPut(CTask *task=NULL);` - and
