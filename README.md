@@ -117,9 +117,13 @@ A call through a function pointer now places its arguments the same way a direct
 and its result has the type its pointer names. `F64 (*p)(F64)=Twice; p(1.5)` had no type at
 all - the return type was read off the pointer only when the target was a class - so the value
 went into an integer register while a `%f` print read `xmm0`, and `"ind=%f\n", p(1.5)` printed
-6.500000 where gcc prints 3.000000. The `calls` program now carries a union passed by value and
-an indirect call with a float argument and a float return, and `wide` a class of two pointers and
-a class nested in a class whose second word is an `F64`; all of them agree with gcc.
+6.500000 where gcc prints 3.000000. The `calls` program now carries a union passed by value, an
+indirect call with a float argument and a float return, and a class holding a function pointer
+that is called through the field; `wide` a class of two pointers, a class nested in a class whose
+second word is an `F64`, a class holding an `F64[2]` and one holding an `I64[2]`, and the two
+register-boundary cases - a class first followed by five integers, which fills the sixth integer
+register exactly, and the same call with a sixth integer, which pushes the class to memory. All
+of them agree with gcc.
 
 `examples/run.sh` builds, links, runs and checks all one hundred and two examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
