@@ -171,6 +171,7 @@ check arith 42
 check defaultarg 42
 check defaultlater 42
 check holearg 42
+check callmember 42
 check castptr 42
 # A class of more than sixteen bytes returned through a function pointer.
 check fnptrret 42
