@@ -11,6 +11,10 @@ typedef struct { unsigned char b[3]; double d; } M;
 typedef struct { unsigned char b[15]; } P15;
 typedef struct { long a; unsigned char b; } N;
 typedef struct { double v; } W;
+typedef union { long a; double b; } U;
+typedef struct { long *p; long *q; } PP;
+typedef struct { long a; } Inner;
+typedef struct { Inner in; double d; } Nest;
 
 long add3(long a, long b, long c){ return a+b+c; }
 long takeint(long a){ return a+1; }
@@ -43,3 +47,9 @@ long mid(long a,long b,long c,long d,long e,long f,long g,CS s,long h){
 }
 W mkw(double v){ W w; w.v=v; return w; }
 double sumw(W w){ return w.v*2.0; }
+long sumu(U u){ return u.a; }
+long sumpp(PP x){ return *x.p + *x.q; }
+PP mkpp(long *p, long *q){ PP x; x.p=p; x.q=q; return x; }
+double sumnest(Nest n){ return (double)n.in.a + n.d; }
+Nest mknest(long a, double d){ Nest n; n.in.a=a; n.d=d; return n; }
+double twice(double x){ return x*2.0; }
