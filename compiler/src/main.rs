@@ -388,7 +388,10 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut search = includes.to_vec();
     search.push(std::path::PathBuf::from(dir));
 
-    let mut merged = ast::Program { items: Vec::new() };
+    let mut merged = ast::Program {
+        items: Vec::new(),
+        fn_sigs: ast::FnSigs::default(),
+    };
     let mut failed = 0usize;
     let mut tokens_total = 0usize;
     // Macros stay inside the file that defines them, which is what the language
@@ -478,6 +481,7 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         tokens_total += tokens.len();
         let (program, errors) = parser::parse_with_types(&tokens, src, &classes);
         if errors.is_empty() {
+            merged.fn_sigs.absorb(&program.fn_sigs);
             merged.items.extend(program.items);
         } else {
             failed += 1;
@@ -613,7 +617,10 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
     // a name defined in a header beside it resolves instead of being refused.
     let mut shared: std::collections::HashMap<String, Vec<token::Token>> =
         std::collections::HashMap::new();
-    let mut prelude = ast::Program { items: Vec::new() };
+    let mut prelude = ast::Program {
+        items: Vec::new(),
+        fn_sigs: ast::FnSigs::default(),
+    };
     if !search.is_empty() {
         let mut files: Vec<String> = Vec::new();
         for dir in search {
@@ -1151,7 +1158,13 @@ fn tree_context(
                 span: token::Span::default(),
             }));
         }
-        preludes.insert(dir.clone(), ast::Program { items });
+        preludes.insert(
+            dir.clone(),
+            ast::Program {
+                items,
+                fn_sigs: ast::FnSigs::default(),
+            },
+        );
     }
     if std::env::var("HOLYC_DEBUG_CONSTANT").is_ok() {
         eprintln!("defineprint constants: {}", constants.len());
@@ -1206,7 +1219,10 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let empty = ast::Program { items: Vec::new() };
+        let empty = ast::Program {
+            items: Vec::new(),
+            fn_sigs: ast::FnSigs::default(),
+        };
         let prelude = preludes.get(&dir).unwrap_or(&empty);
         let (_, sema_errors) = sema::check_with(&program, &[prelude]);
         if !sema_errors.is_empty() {
