@@ -261,7 +261,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 187 tests and all 112
+(the null-pointer fix further down took them to 359 and 2,932), all 187 tests and all 113
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
@@ -344,6 +344,17 @@ the examples did not: `I64 **pp=&p` holds the address of a pointer variable, `**
 value two dereferences away and writing through it writes the variable the inner pointer
 names. `examples/doubleptr.HC`, gcc-verified at 42, pins it next to a pointer difference
 taken through a function that returns its argument.
+
+An unnamed union or class that carries a declarator is a member of its own now.
+`class D{I64 a; union{I64 w; U8 b[8];} u;};` was read as an anonymous union whose fields the
+class takes over, so `d.u` named no field at all and the file was refused with "this member
+access needs a type"; the declarator came back as a top-level declaration instead. The unnamed
+type is registered under a name of its own (`D.u`) and the member points at it, so its fields
+overlap inside the member the way C says they do. The mirror does not move - TempleOS writes
+its anonymous unions without a declarator - but three probes do, and the probe sweep now has
+nothing left to refuse: 573 pass, 0 refusals, and 13 skipped because they have no C twin. The
+ladder stays at 359 compiled, 2,932 refusals and 359 assembled. `examples/anonunion.HC`,
+gcc-verified at 42.
 
 Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
 as a value was taken as its own address, so `*pg` returned the pointer instead of what it
