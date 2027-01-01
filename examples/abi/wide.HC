@@ -53,6 +53,15 @@ class IV
 {
   I64 a[2];
 };
+class Inner16
+{
+  I64 a;
+};
+class N16
+{
+  Inner16 in;
+  I64 b;
+};
 
 T mkt(I64 a, F64 b, I64 c);
 F64 sumt(T t);
@@ -72,6 +81,9 @@ DV mkdv(F64 x, F64 y);
 F64 sumdv(DV d);
 IV mkiv(I64 x, I64 y);
 I64 sumiv(IV d);
+T both(T t, I64 x);
+N16 mkn16(I64 a, I64 b);
+I64 sumn16(N16 n);
 I64 five(CS s, I64 a, I64 b, I64 c, I64 d, I64 e);
 I64 six(CS s, I64 a, I64 b, I64 c, I64 d, I64 e, I64 f);
 
@@ -103,6 +115,10 @@ I64 main()
   "dv=%f\n", sumdv(dv);
   IV iv=mkiv(3,4);
   "iv=%d\n", sumiv(iv);
+  T r=both(t,10);
+  "both=%f\n", sumt(r);
+  N16 n16=mkn16(7,8);
+  "n16=%d\n", sumn16(n16);
   "five=%d\n", five(s,1,2,3,4,5);
   "six=%d\n", six(s,1,2,3,4,5,6);
   "%f %f %f %f %f %f %f %f %f\n", 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0;
