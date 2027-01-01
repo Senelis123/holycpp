@@ -73,6 +73,13 @@ I64 Main()
   ScratchEnd(&sc);
   "used_after_scratch %d\n", MemUsed();
   Check(MemUsed() == 0, 12);
+  big = MemAllocHost(1048576);
+  "host_big %d\n", big != NULL;
+  big[1048575] = 9;
+  "host_last %d\n", big[1048575];
+  MemFreeHost(big);
+  "host_null %d\n", MemAllocHost(0) == NULL;
+  Check(big != NULL, 13);
   if (fails)
     return 1;
   return 42;

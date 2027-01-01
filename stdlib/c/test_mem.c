@@ -37,6 +37,12 @@ static void mem_release(long mark)
   used = mark;
 }
 
+static unsigned char *mem_alloc_host(long bytes)
+{
+  if (bytes < 1) return NULL;
+  return malloc((size_t)bytes);
+}
+
 static int fails;
 static void check(long ok, long id)
 {
@@ -104,6 +110,13 @@ int main(void)
   mem_release(mark);
   printf("used_after_scratch %ld\n", used);
   check(used == 0, 12);
+  big = mem_alloc_host(1048576);
+  printf("host_big %ld\n", big != NULL);
+  big[1048575] = 9;
+  printf("host_last %d\n", big[1048575]);
+  free(big);
+  printf("host_null %ld\n", mem_alloc_host(0) == NULL);
+  check(big != NULL, 13);
   free(pool);
   return fails ? 1 : 42;
 }

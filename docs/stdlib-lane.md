@@ -15,7 +15,7 @@ arithmetic probe.
 
 | File | What it gives you |
 | --- | --- |
-| `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease`, and `Scratch`/`ScratchBegin`/`ScratchEnd` for a region a pass throws away |
+| `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease`, `Scratch`/`ScratchBegin`/`ScratchEnd` for a region a pass throws away, and `MemAllocHost`/`MemFreeHost` for a block from the host allocator |
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree` |
@@ -48,27 +48,17 @@ counter when an allocation does not fit. `MemInit` gives every byte back at once
 is the whole point of an arena: a program that builds a tree, walks it and starts again
 does not need a free list.
 
-There is a second reason, and it is a measured one. A call whose result is assigned is
-compiled with the destination address pushed on the stack before the call, and the push
-is never popped before the call, so `rsp` is 8 off 16-byte alignment at the `call`
-instruction. Functions that do not touch aligned memory do not notice (`r = abs(-7)`
-answers correctly), but glibc's `malloc` does:
-
-```c
-extern U8 *malloc(I64 n);
-I64 Main()
-{
-  U8 *p;
-  p = malloc(16);
-  p[0] = 7;
-  return p[0];
-}
-```
-
-compiles, links, and segfaults on the first store. The generated code is
-`lea rax,[rbp-8]; push rax; ...; call malloc` with `rsp % 16 == 8`. That belongs to the
-backend lane, and it is why this library owns its memory instead of asking the host for
-it: an arena needs no call at all.
+The second reason was a bug, and it is worth writing down because it is fixed. A call
+whose result is assigned used to be compiled with the destination address pushed on the
+stack before the call and never popped, so `rsp` was 8 off 16-byte alignment at the
+`call`. Functions that never touch aligned memory did not notice (`r = abs(-7)` answered
+correctly), but glibc's `malloc` did: `p = malloc(16)` compiled, linked and segfaulted on
+the first store. The generated code was `lea rax,[rbp-8]; push rax; ...; call malloc`
+with `rsp % 16 == 8`. It was reported to the backend lane with that repro and fixed in
+commit `bcd33e9`, "Keep the stack aligned at a call whose result is assigned"; the same
+program now exits with the value it stores, and the library still does not call the host
+allocator, because a fixed pool is the model this language has and it costs no call at
+all.
 
 ## How it is checked
 
@@ -83,7 +73,7 @@ ok   test_lex (79 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
 ok   test_math (39 lines)
-ok   test_mem (20 lines)
+ok   test_mem (23 lines)
 ok   test_rmap (16 lines)
 ok   test_smap (19 lines)
 ok   test_smapr (16 lines)
@@ -119,7 +109,7 @@ ok   test_lex agrees with gcc (79 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
-ok   test_mem agrees with gcc (20 lines)
+ok   test_mem agrees with gcc (23 lines)
 ok   test_rmap agrees with gcc (16 lines)
 ok   test_smap agrees with gcc (19 lines)
 ok   test_smapr agrees with gcc (16 lines)
@@ -129,7 +119,7 @@ ok   test_vec agrees with gcc (24 lines)
 all 11 stdlib tests agree with gcc
 ```
 
-That is 321 lines of agreement across eleven tests. Two of the lines caught
+That is 324 lines of agreement across eleven tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -182,6 +172,9 @@ wrong.
 - Strings are `U8*` and nothing owns them. A `Str` with a length and an arena-backed
   buffer is the next file, and it is the one a parser will want.
 - No file I/O, no formatting beyond `I64ToStr`, no float formatting.
+- `MemAllocHost` and `MemFreeHost` forward to the C ABI's `malloc` and `free` for a block
+  that outgrows the pool, and `test_mem` proves it with a 1 MiB block written at its last
+  byte. There is no `MemAllocHostZeroed`, and no size accounting on host blocks.
 - `Vec` and `Str` leave the old block behind when they grow, and `VecFree`/`StrFree` hand
   every block back at once through `MemRelease`. A per-structure free of the last block
   would need an allocator that remembers its blocks, which this arena deliberately does

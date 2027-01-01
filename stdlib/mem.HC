@@ -121,4 +121,24 @@ U0 ScratchEnd(Scratch *s)
   MemRelease(s->mark);
 }
 
+
+// A block from the host, for a program that outgrows the pool. This is the one place the
+// library leaves itself: the C ABI's malloc and free, declared here and called directly.
+// The pool stays the default, because it needs no call, no header and no host.
+extern U8 *malloc(I64 bytes);
+extern U0 free(U8 *p);
+
+U8 *MemAllocHost(I64 bytes)
+{
+  if (bytes < 1)
+    return NULL;
+  return malloc(bytes);
+}
+
+U0 MemFreeHost(U8 *p)
+{
+  if (p)
+    free(p);
+}
+
 #endif
