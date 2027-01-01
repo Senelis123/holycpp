@@ -997,3 +997,12 @@ fn a_narrow_cast_truncates_wherever_it_stands() {
     let b = asm("I64 main()\n{\n  I64 n=-200;\n  return (I8)n;\n}\n");
     assert!(b.contains("movsx rax, al"), "{}", b);
 }
+
+#[test]
+fn a_u32_minus_an_i64_is_a_64_bit_subtraction() {
+    // The left operand's type is not the expression's type: `u-b` with a U32 and
+    // an I64 is an I64 subtraction in C, and cutting it to 32 bits answered
+    // 4294967196 where -100 was right.
+    let a = asm("I64 main()\n{\n  U32 u=100;\n  I64 b=200;\n  return u - b;\n}\n");
+    assert!(!a.contains("mov eax, eax"), "{}", a);
+}
