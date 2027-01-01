@@ -123,7 +123,7 @@ ok   test_smapr agrees with gcc (16 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 14 stdlib tests agree with gcc
+all 13 stdlib tests agree with gcc
 ```
 
 That is 445 lines of agreement across thirteen twins. Two of the lines caught
@@ -186,21 +186,28 @@ it does not know reports the line it stopped on rather than guessing.
 the same file through the HolyC++ parser and compares the function and statement counts.
 
 ```
-40 files agree, 83 differ, 0 skipped
+81 files agree, 42 differ, 0 skipped
 ```
 
-40 of the 123 example files already parse to exactly the counts the Rust parser produces.
-The 83 that do not are the honest measure of the subset, and their first errors say what to
-build next:
+81 of the 123 example files parse to exactly the counts the Rust parser produces, up from
+40 before the second pass. The 42 that do not are the honest measure of the subset, and
+their first errors say what to build next:
 
 ```
-57 expected ; after a declaration      (classes, typedefs, initialiser lists)
-12 expected ) after the parameters     (parameter shapes: arrays, defaults, ...)
- 9 expected ; after an expression      (statement forms outside the subset)
- 5 expected a function
- 4 expected ) after the condition
- 4 expected a name in a declaration
+11 expected ; after an expression      (switch, do/while, labels)
+ 8 expected a name in a declaration    (function-pointer declarators: I64 (*fp)(I64))
+ 4 expected an expression              (nested brace initialisers, casts of user types)
+ 4 expected a function name            (a function returning a function pointer)
+ 3 expected ) after the condition      (casts and shifts inside a condition)
 ```
+
+What the second pass added, in the order the histogram asked for it: one parameter at a time
+so a comma is not eaten by the declarator list, any number of array suffixes, stars before a
+function name, brace initialisers, three-character compound assignment, casts of the built-in
+types, the shift and bitwise levels of the precedence ladder, prefix `++` and `--`, default
+argument values, `#include` lines skipped by line, and a declaration counted by its
+declarators rather than by its children (the initialiser is a child too, and counting it
+turned `U32 a=4000000000;` into three statements).
 
 One counting rule had to be copied rather than invented: the compiler folds every
 declarator after the first into its own declaration inside a nested block, so `I64 a, b, c;`
