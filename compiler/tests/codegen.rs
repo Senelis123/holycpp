@@ -1109,3 +1109,37 @@ fn a_holyc_main_runs_the_top_level_statements_too() {
     assert!(a.contains("call __toplevel"), "{}", a);
     assert!(a.contains("call Main"), "{}", a);
 }
+
+#[test]
+fn a_class_name_resolves_to_the_definition_the_using_file_wrote() {
+    // A tree defines the same class name in several files - `MyMass` is seven - and
+    // each file means its own. The definition the using file wrote wins, then one
+    // from the same directory, then the last in the program: the same rule the
+    // semantic pass applies, so the two cannot disagree about a field's offset.
+    // The last definition here puts `b` first, so "last wins" would give offset 0 and
+    // the using file's own definition gives 8.
+    use holycpp::ast::Item;
+    let mut using = program("class S\n{\n  I64 a;\n  I64 b;\n};\nI64 Use()\n{\n  S s;\n  s.b=7;\n  return s.b;\n}\n");
+    let mut other = program("class S\n{\n  I64 b;\n  I64 a;\n};\n");
+    for item in &mut using.items {
+        match item {
+            Item::Class(c) => c.file = "dir/using.HC".to_string(),
+            Item::Function(f) => f.file = "dir/using.HC".to_string(),
+            _ => {}
+        }
+    }
+    for item in &mut other.items {
+        if let Item::Class(c) = item {
+            c.file = "dir/zzz.HC".to_string();
+        }
+    }
+    let mut items = using.items;
+    items.extend(other.items);
+    let merged = Program {
+        items,
+        fn_sigs: Default::default(),
+    };
+    let (text, errors) = compile(&merged);
+    assert!(errors.is_empty(), "codegen errors: {:?}", errors);
+    assert!(text.contains("add rax, 8"), "{}", text);
+}
