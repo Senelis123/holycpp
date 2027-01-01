@@ -170,6 +170,13 @@ types spelled out the generator no longer writes a shape the two languages read 
 from here a mismatch it reports is a compiler bug by construction - which is what makes the next
 run worth believing.
 
+The generator now also writes an argument whose type is not the parameter's, which is the shape
+that made a call convert nothing: `ff(11, a3)` hands an integer to an `F64` parameter and
+`fi(f0, 7)` hands a double to an `I64` one, and C converts both at the call. Three hundred
+programs agreed with gcc, then a thousand more on a fresh seed range - 1000 of 1000 - which is the
+layer the conversion work added being hammered by random code rather than by the four hand-written
+shapes in `examples/abi/calls`.
+
 `F32` is the last divergence the ladder knows about, and the corpus says fixing it costs nothing
 there: across the whole mirror the name appears once, in the type-name string table in
 `Compiler/CInit.HC`, and never as a declared type, and `float` does not appear at all. A real
@@ -222,7 +229,15 @@ still agree with gcc, fifteen and sixteen lines.
 What is still eight bytes is an `F32` in memory: a local, a global, an array element, a class
 field. The conversion happens where a value crosses a call, so an `F32` handed to C and handed
 back is right, while a pointer to a HolyC `F32` array is not a `float *` to C. Use `F64` for
-anything whose layout C reads.
+anything whose layout C reads. The size is the first thing that shows: `sizeof` of a class holding
+one `F32` is 8 here and 4 in C, and of a class holding two is 16 against 8. A class `{F32 f; I64 a;}`
+is 16 bytes in both, so the layout matches until the value is read: a C function returning
+`(float)s.f + s.a` answers 3.500000 for `f=1.5, a=2` when its caller is gcc and 2.000000 when its
+caller is this backend, and a C function returning `p->f * 2.0f` answers 3.000000 against
+0.000000, because the four bytes C reads there are the low half of a double. Making that four
+bytes means a conversion at every load and store of an `F32` lvalue, not only at calls; the corpus
+costs nothing (the name appears once in the whole mirror, in a type-name table), but the change is
+a load/store refactor and is not done.
 
 Fixing that uncovered a bug that had been invisible: the return-value move was emitted before the
 `.Lret` label, so every explicit `return` jumped over it and only a function that fell off its own
