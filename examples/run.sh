@@ -41,6 +41,7 @@ check() {
 }
 
 check fib 88
+check anonunion 42
 check arrays 30
 check structs 43
 check switch 159
