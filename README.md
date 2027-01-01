@@ -124,6 +124,19 @@ both, runs both and compares the exit codes; it keeps any mismatch as a probe. O
 pins the shapes: `(U8)540` is 28 in an argument, in a sum and in a comparison, `(U16)0x12345`
 is 0x2345, `(I8)-200` is 56 and `(U32)0x1234567890` is 0x34567890.
 
+The same run found the second one, in the type of an arithmetic expression: `l.or(r)` took the
+left operand's type, so `U32 u; I64 b; u-b` was typed `U32`, the backend cut the result back to
+32 bits, and `u-b` answered 4294967196 where C answers -100. `expr_type` now applies the usual
+arithmetic conversions - a narrower operand converts to the wider one, a type narrower than an
+`int` is promoted to a signed `int` first, and at the same width an unsigned operand makes the
+result unsigned. `examples/mixedwidth.HC` pins the shapes: `u-b` is -100, `b-big` is
+-3999999800, `U8 100 - U16 200` is -100, and `big+b` is 4000000200.
+
+One difference the differential run found is *not* a compiler bug, and the generator now spells
+the type out for it: a bare literal is an `int` in C and an `I64` in HolyC, so `U32 - 938` wraps
+to 4294966376 in one language and gives -920 in the other. `scripts/diffgen.py` writes literals
+as `(I64)938`, compares like with like, and 300 of 300 programs agree.
+
 A direct call to `printf` is not the print statement and is refused: `printf("v=%f\n",d);` stops
 with "unknown name printf in the backend", because the print statement is the only place this
 backend sets `al` and places the variadic arguments. A call it cannot place correctly is a
@@ -141,7 +154,7 @@ register-boundary cases - a class first followed by five integers, which fills t
 register exactly, and the same call with a sixth integer, which pushes the class to memory. All
 of them agree with gcc.
 
-`examples/run.sh` builds, links, runs and checks all one hundred and seventeen examples. Four of them
+`examples/run.sh` builds, links, runs and checks all one hundred and eighteen examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -349,7 +362,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 204 tests and all 117
+(the null-pointer fix further down took them to 359 and 2,932), all 205 tests and all 118
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
