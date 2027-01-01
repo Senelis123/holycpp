@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 193 tests.
+x86-64 backend, with 195 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -263,7 +263,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 193 tests and all 115
+(the null-pointer fix further down took them to 359 and 2,932), all 195 tests and all 115
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
@@ -407,6 +407,13 @@ the pointer-to-function, and the trailing signature is skipped the way the varia
 already skipped it. The mirror does not move (359 compiled, 2,932 refusals, 359 assembled), the
 probe sweep stays at 573 pass and 0 refusals, and `Pick()(21)`, `Apply(Pick(),21)` and
 `I64 (*p)(I64)=Pick()` all answer 42. `examples/fnretptr.HC`, gcc-verified at 42.
+
+Two backend tests pin the class layout to C's rules, because a wrong offset is a silent
+wrong answer nobody looks for: `class_layout_pads_a_field_to_its_alignment` asserts that
+`class A{U8 b; I64 v;};` is 16 bytes with `v` at 8, and `a_field_offset_follows_the_padding`
+asserts that `offset(A.v)` is that same 8. A probe of four classes - a byte before an `I64`,
+a `F64` in the middle, a class nested in a class with a trailing `I64`, and a `U8[3]` before an
+`I64` and a `U16` - agrees with gcc on every `sizeof` and every offset.
 
 Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
 as a value was taken as its own address, so `*pg` returned the pointer instead of what it
