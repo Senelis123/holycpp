@@ -195,6 +195,15 @@ defined. Over thirty programs the counts are switch-with-default 11, nested brea
 through a pointer 9, function pointer in a field 11 and float mix 13, and 300 of 300 programs
 agree with gcc on the printed output and the exit code both.
 
+The first `F64`-heavy run reported four mismatches in thirteen hundred programs, and chasing them
+found a flaw in the generator rather than in the compiler: the `fall` shape declared a local
+`I64 f%d`, which shadows the global `F64 f%d` of the same name, so every later shape that treated
+that name as a float was reading an integer. Renamed to `fs%d`, the same seed ranges - 300 and 1000
+programs - came back clean. The shapes are an `F64` function pointer taking and returning doubles, a
+class of two doubles passed by value into a generated function, a `F64` array summed in a loop with
+an `I64` index, and a `(I64)(F64)(I64)` cast chain; over thirty programs they appear 17, 15, 18 and
+7 times.
+
 The types grew next, because every generated function was `I64` or `F64`: a `U8` return and
 `U8`/`I16` parameters called with arguments deliberately wider than the parameters, a class with a
 byte field next to a 64-bit one, a pointer to a class field written through the pointer, and a
@@ -287,6 +296,12 @@ because guessing which declaration the callee was compiled from would be worse t
 bits as they are. A call through a function pointer has no parameter types to read, so it still
 follows the argument's own type - the one place this conversion cannot happen, and a reason to
 prefer a direct call when the two types differ.
+
+That is not a small hole. `F64 dadd(F64,F64); F64 (*dp)(F64,F64)=dadd; dp(7,1.25)` answers 1.250000
+here and 8.250000 in C, because the `7` goes to an integer register while the callee reads the
+vector one - the direct call of the same function answers 8.250000. Closing it means carrying the
+parameter list of a function-pointer declarator from the parser into the backend, which drops it
+today; it is written down rather than guessed at.
 
 `__DATE__` and `__TIME__` are refused, and that is a decision rather than a gap in the
 backend. They are not builtins in TempleOS: `Kernel/KernelA.HH` defines them as
