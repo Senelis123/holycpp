@@ -5,6 +5,9 @@ typedef struct { unsigned char b[3]; double d; } M;
 typedef struct { unsigned char b[15]; } P15;
 typedef struct { long a; unsigned char b; } N;
 typedef struct { long a; double b; } CS;
+typedef struct { long *p; long *q; } PP;
+typedef struct { long a; } Inner;
+typedef struct { Inner in; double d; } Nest;
 T mkt(long a, double b, long c);
 double sumt(T t);
 P mkp(long *p, long n);
@@ -15,6 +18,10 @@ P15 mkp15(unsigned char v);
 long firstb(P15 p);
 long sumn(N n);
 long mid(long a,long b,long c,long d,long e,long f,long g,CS s,long h);
+PP mkpp(long *p, long *q);
+long sumpp(PP x);
+Nest mknest(long a, double d);
+double sumnest(Nest n);
 long g=9;
 int main(){
   T t=mkt(1,2.5,3);
@@ -29,6 +36,10 @@ int main(){
   printf("n=%d\n", sumn(n));
   CS s; s.a=100; s.b=2.5;
   printf("mid=%d\n", mid(1,2,3,4,5,6,7,s,8));
+  PP pp=mkpp(&g,&g);
+  printf("pp=%d\n", sumpp(pp));
+  Nest nest=mknest(5,1.5);
+  printf("nest=%f\n", sumnest(nest));
   printf("%f %f %f %f %f %f %f %f %f\n", 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0);
   return 0;
 }
