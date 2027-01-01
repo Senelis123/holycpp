@@ -60,6 +60,18 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
+Printing a float printed `0.000000` for as long as this project has printed anything: the
+print statement pushed every argument into the integer registers, so a double reached printf
+in `rsi` while printf read its `%f` out of `xmm0`. `"%f\n",1.5;` prints `1.500000` now. Each
+argument is placed by its type - a float into the next vector register, everything else into
+the next integer one - `al` holds the number of vectors used, a float past `xmm7` goes on the
+stack the way C puts it there, and an odd number of stack arguments gets eight bytes of
+padding so `rsp` stays 16-byte aligned at the call. That padding was the second silent
+failure in the same statement: `"%d %d %d %d %d %d %d %d\n",1,2,3,4,5,6,7,8;` segfaulted,
+because printf reads a double with a 16-byte-aligned move. A probe of mixed, stacked and
+past-`xmm7` arguments now prints exactly what gcc prints for the same program, and two
+backend tests hold the shape.
+
 `examples/run.sh` builds, links, runs and checks all one hundred and two examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
@@ -263,7 +275,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 195 tests and all 116
+(the null-pointer fix further down took them to 359 and 2,932), all 197 tests and all 116
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
