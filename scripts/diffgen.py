@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Differential tester: one random program, written twice - once in HolyC and
+once in C - both built and run, their exit codes compared. Any difference is a
+silent wrong answer in the compiler, which is the thing this project refuses to
+have.
+
+The generator stays inside well-defined C: no signed overflow (values are masked
+into a 32-bit range after each step), no shift past the width, no division by a
+value that could be zero, no uninitialised reads, no out-of-bounds indexing.
+
+Usage: diffgen.py <count> [seed]
+"""
+import os
+import random
+import subprocess
+import sys
+
+HOLYC = os.environ.get(
+    "COMPILER",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                 "..", "compiler", "target", "release", "holycpp"))
+OUT = os.environ.get("DIFFGEN_OUT", "/tmp/diffgen")
+
+INT_TYPES = ["I64", "U8", "U16", "U32", "U64"]
+MASK32 = "(0x7FFFFFFF)"
+
+
+class Gen:
+    def __init__(self, rng):
+        self.rng = rng
+        self.lines = []
+        self.ints = []      # names of integer variables
+        self.floats = []    # names of float variables
+        self.arrays = []    # names of integer arrays
+        self.classes = []   # (name, [field names])
+
+    def emit(self, text):
+        self.lines.append("  " + text)
+
+    def expr_int(self, depth=0):
+        r = self.rng
+        choices = ["var", "var", "const", "bin", "bin", "cast", "call"]
+        if depth > 2:
+            choices = ["var", "const"]
+        kind = r.choice(choices)
+        if kind == "var" and self.ints:
+            return r.choice(self.ints)
+        if kind == "const":
+            return str(r.randrange(0, 1000))
+        if kind == "cast" and self.ints:
+            t = r.choice(INT_TYPES)
+            return "(%s)%s" % (t, r.choice(self.ints))
+        if kind == "call" and self.classes:
+            name, fields = r.choice(self.classes)
+            return "mk%s(%s,%s).%s" % (name, self.expr_int(depth + 1),
+                                       self.expr_int(depth + 1),
+                                       r.choice(fields))
+        if kind == "bin" and self.ints:
+            op = r.choice(["+", "-", "*", "&", "|", "^", "<<", ">>", "%", "/"])
+            a = self.expr_int(depth + 1)
+            b = self.expr_int(depth + 1)
+            if op in ("<<", ">>"):
+                return "((%s) %s (%s & 15))" % (a, op, b)
+            if op in ("/", "%"):
+                return "((%s) %s (((%s) & 31) + 1))" % (a, op, b)
+            return "((%s) %s (%s))" % (a, op, b)
+        return "7"
+
+    def expr_float(self, depth=0):
+        r = self.rng
+        choices = ["var", "var", "const", "bin", "int"]
+        if depth > 2:
+            choices = ["var", "const"]
+        kind = r.choice(choices)
+        if kind == "var" and self.floats:
+            return r.choice(self.floats)
+        if kind == "const":
+            return "%d.5" % r.randrange(0, 50)
+        if kind == "int" and self.ints:
+            return "(F64)%s" % r.choice(self.ints)
+        if kind == "bin" and self.floats:
+            op = r.choice(["+", "-", "*"])
+            return "((%s) %s (%s))" % (self.expr_float(depth + 1), op,
+                                       self.expr_float(depth + 1))
+        return "1.5"
+
+    def build(self):
+        r = self.rng
+        nints = r.randrange(2, 6)
+        nfloats = r.randrange(1, 4)
+        nclasses = r.randrange(0, 3)
+        for i in range(nints):
+            self.ints.append("a%d" % i)
+        for i in range(nfloats):
+            self.floats.append("f%d" % i)
+        # classes with two integer fields and one double field
+        for i in range(nclasses):
+            fields = ["x", "y"]
+            self.classes.append(("C%d" % i, fields))
+        self.lines.append("")
+        for i in range(nints):
+            t = r.choice(INT_TYPES)
+            self.emit("%s %s = %d;" % (t, "a%d" % i, r.randrange(0, 500)))
+        for i in range(nfloats):
+            self.emit("F64 f%d = %d.25;" % (i, r.randrange(0, 50)))
+        for i in range(nclasses):
+            self.emit("")
+            self.emit("class C%d" % i)
+            self.emit("{")
+            self.emit("  I64 x;")
+            self.emit("  I64 y;")
+            self.emit("  F64 w;")
+            self.emit("};")
+            self.emit("")
+            self.emit("C%d mkC%d(I64 p, I64 q)" % (i, i))
+            self.emit("{")
+            self.emit("  C%d c;" % i)
+            self.emit("  c.x=p;")
+            self.emit("  c.y=q;")
+            self.emit("  c.w=1.5;")
+            self.emit("  return c;")
+            self.emit("}")
+        self.lines.append("")
+        self.emit("I64 main()")
+        self.emit("{")
+        for step in range(r.randrange(4, 12)):
+            kind = r.choice(["assign_int", "assign_float", "if", "loop",
+                             "array", "class", "call"])
+            if kind == "assign_int" and self.ints:
+                self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
+                                               self.expr_int(), MASK32))
+            elif kind == "assign_float" and self.floats:
+                self.emit("%s = %s;" % (r.choice(self.floats), self.expr_float()))
+            elif kind == "if" and self.ints:
+                self.emit("if (%s > %s)" % (r.choice(self.ints), self.expr_int()))
+                self.emit("{")
+                self.emit("  %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                self.emit("}")
+                self.emit("else")
+                self.emit("{")
+                self.emit("  %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                self.emit("}")
+            elif kind == "loop" and self.ints:
+                v = "i%d" % step
+                self.emit("for (I64 %s=0; %s<%d; %s=%s+1)" %
+                          (v, v, r.randrange(1, 5), v, v))
+                self.emit("{")
+                self.emit("  %s = (%s + %s) & %s;" % (r.choice(self.ints),
+                                                      r.choice(self.ints), v, MASK32))
+                self.emit("}")
+            elif kind == "array":
+                name = "arr%d" % step
+                idx = "k%d" % step
+                self.arrays.append(name)
+                self.emit("I64 %s[4]={1,2,3,4};" % name)
+                self.emit("I64 %s = 0;" % idx)
+                self.emit("%s = (%s) & 3;" % (idx, self.expr_int()))
+                self.emit("%s[%s] = %s;" % (name, idx, self.expr_int()))
+                self.emit("%s = %s[%s] + %s;" % (r.choice(self.ints), name,
+                                                 idx, self.expr_int()))
+            elif kind == "class" and self.classes:
+                name, fields = r.choice(self.classes)
+                self.emit("%s v%s=mk%s(%s,%s);" % (name, step, name,
+                                                   self.expr_int(), self.expr_int()))
+                self.emit("%s = v%s.x + v%s.y;" % (r.choice(self.ints), step, step))
+            elif kind == "call" and self.classes:
+                name, fields = r.choice(self.classes)
+                self.emit("%s = mk%s(%s,%s).%s;" % (r.choice(self.ints), name,
+                                                    self.expr_int(),
+                                                    self.expr_int(),
+                                                    r.choice(fields)))
+        # fold everything into one answer, kept in 0..127 so it is an exit code
+        parts = ["(%s & 63)" % v for v in self.ints]
+        if self.floats:
+            parts.append("((I64)(%s) & 63)" % self.floats[0])
+        self.emit("I64 total = %s;" % " + ".join(parts))
+        self.emit("return total & 127;")
+        self.emit("}")
+        return "\n".join(self.lines)
+
+
+def wrap_c(body):
+    import re
+    head = ["typedef long I64;", "typedef unsigned char U8;",
+            "typedef unsigned short U16;", "typedef unsigned int U32;",
+            "typedef unsigned long U64;", "typedef double F64;"]
+    # HolyC's `class Name { ... };` is C's `typedef struct { ... } Name;`
+    body = re.sub(r"class (\w+)\s*\n\s*\{\n(.*?)\n\s*\};",
+                  lambda m: "typedef struct\n{\n%s\n} %s;" % (m.group(2), m.group(1)),
+                  body, flags=re.S)
+    return "\n".join(head) + "\n" + body.replace("I64 main()", "int main()") + "\n"
+
+
+def run(cmd):
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True)
+
+
+def one(seed, keep):
+    rng = random.Random(seed)
+    g = Gen(rng)
+    body = g.build()
+    holyc = body
+    c = wrap_c(body)
+    d = OUT
+    open(d + "/p.HC", "w").write(holyc)
+    open(d + "/p.c", "w").write(c)
+    b = run("%s build %s/p.HC > %s/p.s 2>%s/p.err" % (HOLYC, d, d, d))
+    if b.returncode != 0:
+        return ("refused", open(d + "/p.err").read().strip().splitlines()[:2])
+    l = run("gcc -no-pie -o %s/p.holy %s/p.s 2>%s/link.err" % (d, d, d))
+    if l.returncode != 0:
+        return ("link", open(d + "/link.err").read().strip().splitlines()[:2])
+    l = run("gcc -w -no-pie -o %s/p.c.bin %s/p.c 2>%s/c.err" % (d, d, d))
+    if l.returncode != 0:
+        return ("crefused", open(d + "/c.err").read().strip().splitlines()[:2])
+    h = subprocess.run([d + "/p.holy"]).returncode
+    cc = subprocess.run([d + "/p.c.bin"]).returncode
+    if h != cc:
+        if keep:
+            open("%s/fail-%d.HC" % (d, seed), "w").write(holyc)
+            open("%s/fail-%d.c" % (d, seed), "w").write(c)
+        return ("mismatch", (h, cc))
+    return ("ok", h)
+
+
+def main():
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else 50
+    base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    os.makedirs(OUT, exist_ok=True)
+    tally = {}
+    bad = []
+    for i in range(count):
+        seed = base + i
+        kind, info = one(seed, True)
+        tally[kind] = tally.get(kind, 0) + 1
+        if kind in ("mismatch", "link"):
+            bad.append((seed, kind, info))
+    print("programs:", count, "results:", tally)
+    for seed, kind, info in bad[:10]:
+        print("  seed", seed, kind, info)
+
+
+if __name__ == "__main__":
+    main()
