@@ -2824,6 +2824,36 @@ impl Codegen {
         }
     }
 
+    /// The expression a print statement's format comes from: a literal, or - HolyC's
+    /// runtime-format idiom `"" msg,dft;` - the value that follows an empty literal.
+    /// A non-empty literal joined with a value is a real concatenation and stays a
+    /// refusal: the backend would have to build a new string to print.
+    fn print_format(&self, first: &Expr) -> Option<Expr> {
+        match first {
+            Expr::Str(_) => Some(first.clone()),
+            Expr::Concat(parts) => {
+                let mut joined = String::new();
+                let mut runtime: Option<Expr> = None;
+                for part in parts {
+                    match part {
+                        Expr::Str(text) | Expr::DolDoc(text) => joined.push_str(text),
+                        other => {
+                            if runtime.is_some() || !joined.is_empty() {
+                                return None;
+                            }
+                            runtime = Some(other.clone());
+                        }
+                    }
+                }
+                match runtime {
+                    Some(expr) => Some(expr),
+                    None => Some(Expr::Str(joined)),
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// Place a variadic call the way the print statement does: the format string in
     /// `rdi`, then each argument by its type - a float in the next vector register,
     /// everything else in the next integer one, past the registers on the stack -
@@ -4611,8 +4641,14 @@ impl Codegen {
             }
             // `"value %d\n",x;` is HolyC's print statement: a statement that begins
             // with a string literal prints it with the values that follow.
-            Expr::Comma(list) if matches!(list.first(), Some(Expr::Str(_))) => {
-                self.variadic_print_call(list);
+            Expr::Comma(list) if list.first().and_then(|f| self.print_format(f)).is_some() => {
+                // `"" msg,dft;` is HolyC's runtime format: the empty literal in front
+                // is what makes the statement a print, and the value after it is the
+                // format. Anything that joins a non-empty literal with a value is not
+                // a format and is still refused.
+                let mut call = vec![self.print_format(&list[0]).unwrap()];
+                call.extend(list[1..].iter().cloned());
+                self.variadic_print_call(&call);
             }
             // `a, b` runs `a` for its effect and its value is `b`. HolyC uses it
             // in `for` headers and in argument lists, so refusing it cost more
