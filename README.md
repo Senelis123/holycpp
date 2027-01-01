@@ -113,6 +113,11 @@ is a `U8`, a class argument that arrives after the integer registers are gone, a
 of nine doubles. Both agree with gcc. A check that compares against a compiler rather than a
 remembered number is the only kind that catches a wrong register.
 
+A direct call to `printf` is not the print statement and is refused: `printf("v=%f\n",d);` stops
+with "unknown name printf in the backend", because the print statement is the only place this
+backend sets `al` and places the variadic arguments. A call it cannot place correctly is a
+refusal, not a wrong number.
+
 A call through a function pointer now places its arguments the same way a direct call does,
 and its result has the type its pointer names. `F64 (*p)(F64)=Twice; p(1.5)` had no type at
 all - the return type was read off the pointer only when the target was a class - so the value
