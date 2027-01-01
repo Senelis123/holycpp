@@ -262,7 +262,9 @@ fn shared_per_dir(
                 }
             }
             if let Some((_, body)) = best {
-                if share::is_constant_body(body, shared, classes) {
+                if share::is_constant_body(body, shared, classes)
+                    || share::is_compile_time_body(name, body)
+                {
                     map.insert(name.clone(), body.clone());
                 }
             }
@@ -311,7 +313,8 @@ fn select_shared(
             if shared.contains_key(*name) {
                 continue;
             }
-            if share::is_constant_body(body, &shared, classes) {
+            if share::is_constant_body(body, &shared, classes) || share::is_compile_time_body(name, body)
+            {
                 shared.insert((*name).clone(), (*body).clone());
             }
         }
