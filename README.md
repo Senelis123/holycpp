@@ -218,10 +218,14 @@ there: across the whole mirror the name appears once, in the type-name string ta
 four-byte `F32` would change the size of no compiled corpus file. It is still eight bytes here,
 for the reason written down above.
 
-A direct call to `printf` is not the print statement and is refused: `printf("v=%f\n",d);` stops
-with "unknown name printf in the backend", because the print statement is the only place this
-backend sets `al` and places the variadic arguments. A call it cannot place correctly is a
-refusal, not a wrong number.
+A direct call to `printf` used to be refused: `printf("v=%f\n",d);` stopped with "unknown name
+printf in the backend", because the print statement was the only place this backend set `al` and
+placed the variadic arguments. The print statement and a `printf` call are the same thing spelled
+two ways, so the placement now lives in one place and both use it: the format in `rdi`, each
+argument by its type - a float in the next vector register, everything else in the next integer
+one, past the registers on the stack - and `al` counting the vector registers. `examples/abi/calls`
+calls `printf("direct %d %f %d\n", 5, 2.5, 6)` directly and prints the same line gcc does, and the
+print statement next to it still prints the same line gcc prints.
 
 A call through a function pointer now places its arguments the same way a direct call does,
 and its result has the type its pointer names. `F64 (*p)(F64)=Twice; p(1.5)` had no type at
