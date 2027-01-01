@@ -1157,3 +1157,14 @@ fn a_function_address_in_an_initialiser_is_data() {
     assert!(a.contains("  .quad B\n"), "{}", a);
     assert!(!a.contains(".zero 16"), "the slots are filled, not zeroed:\n{}", a);
 }
+
+#[test]
+fn a_three_byte_class_is_copied_byte_by_byte() {
+    // `class T{U8 a,b,c;}` is three bytes, and `arr[1]=arr[2]` stored a whole word:
+    // the five bytes after the element were clobbered, so the next element's first
+    // fields read back as zeros - a silent wrong answer with no error anywhere.
+    // The copy is by the class's size, byte for byte.
+    let a = asm("class T\n{\n  U8 a,b,c;\n};\nU0 Main()\n{\n  T arr[3];\n  arr[1]=arr[2];\n}\n");
+    assert!(a.contains("mov dl, [rax+2]"), "{}", a);
+    assert!(a.contains("mov [rcx+2], dl"), "{}", a);
+}
