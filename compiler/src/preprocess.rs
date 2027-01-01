@@ -56,9 +56,34 @@ pub fn includes_in(src: &str) -> Vec<Include> {
 /// bare name is relative to the including file, and the search path is tried last.
 fn resolve(written: &str, from: &Path, search: &[PathBuf]) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(rest) = written.strip_prefix("::/") {
-        for dir in search {
-            candidates.push(dir.join(rest));
+    // `::/` is TempleOS's root and a leading `/` is the same thing written short;
+    // `~/` is the Home directory under that root. The compiler is not told which
+    // directory plays the root - the tree it was pointed at is often one level
+    // above it - so every ancestor of the file being compiled is tried as the root.
+    // `::/Adam/God/GodExt` in `Adam/MakeAdam.HC` resolves when `TempleOSCD` is the
+    // ancestor that has an `Adam` in it, which is what the corpus means.
+    let absolute = written
+        .strip_prefix("::/")
+        .or_else(|| written.strip_prefix('/'));
+    let home = written.strip_prefix("~/");
+    if let Some(rest) = absolute.or(home) {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        let mut dir = from.parent();
+        while let Some(here) = dir {
+            roots.push(here.to_path_buf());
+            dir = here.parent();
+        }
+        roots.extend(search.iter().cloned());
+        for root in roots {
+            // `~/` is the Home directory. The distributed tree keeps those files at
+            // its root (`HomeLocalize.HC` sits beside `Adam`), while a running
+            // TempleOS keeps them in `Home/`, so both are tried.
+            if home.is_some() {
+                candidates.push(root.join("Home").join(rest));
+                candidates.push(root.join(rest));
+            } else {
+                candidates.push(root.join(rest));
+            }
         }
     } else {
         if let Some(parent) = from.parent() {
