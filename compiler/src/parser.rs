@@ -660,7 +660,17 @@ impl<'a> Parser<'a> {
                 // and then a call, which is exactly what the check above rejects.
                 || (top_level && self.peek_at(2) == Kind::LParen)
                 }
-                Kind::Star => matches!(self.peek_at(2), Kind::Ident),
+                // `CMemberLst **tmpm1,*tmpm2;` is a declaration: the star run is
+                // the pointer depth, and one star or three read the same way. With
+                // only one star accepted, `T **p` parsed as multiplication and the
+                // name reached the backend unknown.
+                Kind::Star => {
+                    let mut ahead = 1;
+                    while self.peek_at(ahead) == Kind::Star {
+                        ahead += 1;
+                    }
+                    matches!(self.peek_at(ahead), Kind::Ident)
+                }
                 _ => false,
             },
             kind => self.is_type_start(kind),
