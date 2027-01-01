@@ -1702,6 +1702,14 @@ impl<'a> Parser<'a> {
             _ => {
                 let expr = self.parse_expr()?;
                 self.eat(Kind::Semicolon);
+                // `"text\n";` on its own is HolyC's print statement with nothing
+                // after the text, and a print is a comma expression that starts with
+                // a string. A bare string was a value nobody used, so the statement
+                // printed nothing at all.
+                let expr = match expr {
+                    Expr::Str(text) => Expr::Comma(vec![Expr::Str(text)]),
+                    other => other,
+                };
                 Some(Stmt::Expr(expr))
             }
         }
@@ -2285,7 +2293,14 @@ fn parse_int(text: &str) -> Option<i64> {
 }
 
 fn parse_char(text: &str) -> i64 {
-    let inner = text.trim_start_matches('\'').trim_end_matches('\'');
+    // One quote at each end, and only one. `trim_end_matches` strips every trailing
+    // quote, which turned `'\''` - the quote character itself - into a lone
+    // backslash, so `if (c=='\'')` compared against 0 and never matched and
+    // `'\''` printed as 0. Fourteen places in the mirror write that literal.
+    let inner = text
+        .strip_prefix('\'')
+        .and_then(|t| t.strip_suffix('\''))
+        .unwrap_or(text);
     let mut chars = inner.chars();
     match chars.next() {
         Some('\\') => match chars.next() {
@@ -2297,6 +2312,12 @@ fn parse_char(text: &str) -> i64 {
             Some('b') => 8,
             Some('f') => 12,
             Some('v') => 11,
+            // The lexer accepts `\xNN`, so the value has to be the byte it names
+            // and not the letter `x`.
+            Some('x') => {
+                let hex: String = chars.take(2).collect();
+                i64::from_str_radix(&hex, 16).unwrap_or(0)
+            }
             Some(other) => other as i64,
             None => 0,
         },
