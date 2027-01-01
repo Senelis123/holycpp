@@ -263,3 +263,29 @@ Two cases do not fit the collision story, and they are the useful part:
 So this bucket is not one bug: a class's size is taken from a layout that does not
 belong to the class the declaration names, in both directions. Start from those two
 files, because they are where the duplicate-name explanation fails.
+
+## Does the parser lose anything? (measured 2027-01-01)
+
+A count of parsed functions says nothing about a definition the parser quietly turned
+into something else, so the check is a comparison instead: for every file in the
+corpus, count the `U0` keywords at column 1 in the token stream (`holycpp lex`) and
+compare with the function count (`holycpp parse`).
+
+```
+507 files compared
+  2 differ, and both are correct: Kernel/KGlbls.HC and Demo/Graphics/WallPaperFish.HC
+    have `U0 (*fp_...)(...)` function-pointer declarations, which are not functions
+    (KGlbls has 2 U0 tokens and 0 functions, WallPaperFish 3 and 2)
+505 agree exactly
+```
+
+So no file in the corpus loses a function definition between the lexer and the tree.
+The first version of this check used a text heuristic - a column-0 line with a
+parenthesis followed by a line holding `{` - and reported 238 files differing, which
+is what a heuristic that cannot see inside a multi-line string does: `CtrlsSlider.HC`
+prints whole functions as template text inside `DocPrint(doc, "...")` strings, and a
+text scan counts them as definitions. The token stream does not make that mistake,
+which is why the check uses it.
+
+That leaves the 140 explained by the buckets above and not by anything the parser
+drops, which is the claim this lane needed to be able to make.
