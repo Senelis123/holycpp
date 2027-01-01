@@ -1181,3 +1181,14 @@ fn a_class_result_is_passed_to_the_next_call_as_two_words() {
     assert!(a.contains("  push rax\n  push rdx\n"), "{}", a);
     assert!(a.contains("  pop rsi\n  pop rdi\n"), "{}", a);
 }
+
+#[test]
+fn a_class_result_through_a_function_pointer_is_two_words() {
+    // `fp(mk(7))`: a call through a pointer whose argument is a class of nine to
+    // sixteen bytes returned by another call. Only the first word travelled, so the
+    // callee read the second out of whatever rsi held: 222 where gcc says 71.
+    let a = asm(
+        "class M\n{\n  I64 x;\n  U8 a;\n  U8 b;\n  U8 c;\n  U8 d;\n};\nM mk(I64 v)\n{\n  M m;\n  return m;\n}\nI64 take(M m)\n{\n  return m.x;\n}\nI64 main()\n{\n  I64 (*fp)(M)=take;\n  return fp(mk(7));\n}\n",
+    );
+    assert!(a.contains("  push rax\n  push rdx\n"), "{}", a);
+}
