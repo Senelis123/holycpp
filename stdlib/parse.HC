@@ -146,6 +146,13 @@ I64 ParseIsTypeWord(U8 *text)
   return 0;
 }
 
+// The node vector is the only storage a parse owns, so freeing it leaves the Parser ready
+// to be initialised again for another file.
+U0 ParseFree(Parser *p)
+{
+  RVecFree(&p->nodes);
+}
+
 U0 ParseInit(Parser *p, U8 *src)
 {
   LexInit(&p->lx, src);
@@ -317,6 +324,31 @@ I64 ParsePrimary(Parser *p)
   return ParseNew(p, ND_EMPTY, 0, 0, 0);
 }
 
+// `ptr(I64 *)` passes a type where a value would go: a type name, its stars, and then the
+// close of the argument list or a comma. It is not a cast, because nothing inside the
+// call follows it, and the cast reader would take the `)` that belongs to the call.
+I64 ParseTypeArgAhead(Parser *p)
+{
+  Lexer lx;
+  Token t;
+  U8 word[64];
+  if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD)
+    return 0;
+  ParseText(p, &p->tok, word, 64);
+  if (!ParseIsTypeWord(word) && !ParseCastLooksUserType(p))
+    return 0;
+  lx = p->lx;
+  t = p->tok;
+  LexNext(&lx, &t);
+  while (t.kind == TK_PUNCT && t.len == 1 && p->src[t.start] == '*')
+    LexNext(&lx, &t);
+  if (t.kind != TK_PUNCT || t.len != 1)
+    return 0;
+  if (p->src[t.start] == ')' || p->src[t.start] == ',')
+    return 1;
+  return 0;
+}
+
 I64 ParseArgs(Parser *p, I64 call)
 {
   if (ParseAtOp(p, ')')) {
@@ -325,10 +357,17 @@ I64 ParseArgs(Parser *p, I64 call)
   }
   while (1) {
     // `Total(0,,2)` leaves the middle argument out; HolyC calls that a hole.
-    if (ParseAtOp(p, ','))
+    if (ParseAtOp(p, ',')) {
       ParseAddChild(p, call, ParseNew(p, ND_EMPTY, 0, 0, 0));
-    else
+    } else if (ParseTypeArgAhead(p)) {
+      // Consume the type and its stars, and leave the `)` for the call to close on.
+      ParseNext(p);
+      while (ParseAtOp(p, '*'))
+        ParseNext(p);
+      ParseAddChild(p, call, ParseNew(p, ND_EMPTY, 0, 0, 0));
+    } else {
       ParseAddChild(p, call, ParseExpr(p));
+    }
     if (!ParseEatOp(p, ','))
       break;
   }
@@ -768,6 +807,61 @@ U0 ParseSkipParens(Parser *p)
   }
 }
 
+// How many names are left before this declarator ends? `I64 i` has two and the type is
+// all but the last. A macro in front of the type makes three
+// (`_extern CMP_TEMPLATES U32 cmp_templates[1];`), and `I64 a,b;` ends at the comma. The
+// scan runs on a copy of the lexer, so nothing is consumed and nothing is decided twice.
+I64 ParseNamesAhead(Parser *p)
+{
+  Lexer lx;
+  Token t;
+  I64 depth;
+  I64 names;
+  I64 ch;
+  lx = p->lx;
+  t = p->tok;
+  depth = 0;
+  names = 0;
+  while (t.kind != TK_EOF) {
+    if (depth == 0 && (t.kind == TK_IDENT || t.kind == TK_KEYWORD)) {
+      // `I64 a[B*20];` has three names in it and one declarator: the names inside the
+      // brackets are the dimension's, not the declaration's.
+      names = names + 1;
+    } else if (t.kind == TK_PUNCT && t.len == 1) {
+      ch = p->src[t.start];
+      if (ch == '(' || ch == '[') {
+        depth = depth + 1;
+      } else if (ch == ')') {
+        if (depth == 0)
+          break;
+        depth = depth - 1;
+      } else if (ch == ']') {
+        depth = depth - 1;
+      } else if (depth == 0 && (ch == ';' || ch == ',' || ch == '=' || ch == '{' || ch == '}')) {
+        break;
+      }
+    }
+    LexNext(&lx, &t);
+  }
+  return names;
+}
+
+// The type of a declaration is every name but the last, so the parser reads one name,
+// then skips the rest of the type. `CDoc *doc_e` is two names and skips one; a macro in
+// front of the type (`_extern CMP_TEMPLATES U32 cmp_templates[1];`) is four and skips
+// three. Stars belong to the declarator and are left for it.
+U0 ParseSkipTypeWords(Parser *p)
+{
+  I64 left;
+  left = ParseNamesAhead(p);
+  while (left > 1) {
+    if (p->tok.kind != TK_IDENT && p->tok.kind != TK_KEYWORD)
+      return;
+    ParseNext(p);
+    left = left - 1;
+  }
+}
+
 // One declarator: stars, a name, and the suffixes that bind tighter than the stars - an
 // array dimension and a parameter list. That is what makes `I64 (*fp)(I64)` a pointer to a
 // function rather than a function returning I64, and the shape the compiler's parser has
@@ -819,6 +913,7 @@ I64 ParseDeclIn(Parser *p, I64 need_semi)
   type_start = p->tok.start;
   type_len = p->tok.len;
   ParseNext(p);
+  ParseSkipTypeWords(p);
   decl = ParseNew(p, ND_DECL, 0, type_start, type_len);
   while (1) {
     ParseDeclaratorOne(p, decl);
@@ -1299,7 +1394,16 @@ I64 ParseProgram(Parser *p)
     if (p->tok.kind == TK_KEYWORD) {
       U8 mod[24];
       ParseText(p, &p->tok, mod, 24);
-      if (StrCmp(mod, "public") == 0 || StrCmp(mod, "extern") == 0 || StrCmp(mod, "import") == 0 || StrCmp(mod, "static") == 0 || StrCmp(mod, "_extern") == 0 || StrCmp(mod, "_public") == 0 || StrCmp(mod, "_intern") == 0) {
+      // `import U8 *Doc2PlainText(CDoc *doc);` says where a function comes from, the
+      // way `#include` does, so the compiler keeps it as a directive and not as a
+      // function. Skipping to the semicolon counts it the same way.
+      if (StrCmp(mod, "import") == 0) {
+        while (!ParseAtOp(p, ';') && !ParseAtKind(p, TK_EOF))
+          ParseNext(p);
+        ParseEatOp(p, ';');
+        continue;
+      }
+      if (StrCmp(mod, "public") == 0 || StrCmp(mod, "extern") == 0 || StrCmp(mod, "static") == 0 || StrCmp(mod, "_extern") == 0 || StrCmp(mod, "_public") == 0 || StrCmp(mod, "_intern") == 0) {
         ParseNext(p);
         continue;
       }
@@ -1393,7 +1497,15 @@ I64 ParseCountStmts(Parser *p, I64 index)
     }
     return count;
   }
-  if (n->kind == ND_BLOCK || n->kind == ND_IF || n->kind == ND_WHILE || n->kind == ND_TRY) {
+  if (n->kind == ND_TRY) {
+    // The compiler reads `try <block>` as the block itself and drops what follows
+    // `catch` after parsing it, so a handler is not in its tree and not in its count.
+    // The handler stays in this tree; only the count follows the compiler.
+    if (n->child < 0)
+      return 0;
+    return ParseCountStmts(p, n->child);
+  }
+  if (n->kind == ND_BLOCK || n->kind == ND_IF || n->kind == ND_WHILE) {
     count = 1;
     child = n->child;
     while (child >= 0) {

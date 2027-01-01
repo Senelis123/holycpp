@@ -20,7 +20,7 @@ count=0
 # Tests whose oracle is not a C twin. The parser is checked against the compiler's own
 # parser by parse_check.py over whole files; a C twin would be a second parser rather
 # than a check on this one.
-twinless="test_parse"
+twinless="test_parse test_parse_shapes"
 
 if [ ! -x "$compiler" ]; then
   echo "no compiler at $compiler - build it first, or set COMPILER"

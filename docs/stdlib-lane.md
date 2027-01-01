@@ -76,6 +76,7 @@ ok   test_map (21 lines)
 ok   test_math (39 lines)
 ok   test_mem (25 lines)
 ok   test_parse (55 lines)
+ok   test_parse_shapes (5 lines)
 ok   test_pvec (14 lines)
 ok   test_rmap (16 lines)
 ok   test_rvec (13 lines)
@@ -84,7 +85,7 @@ ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 14 stdlib tests passed
+all 15 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -115,6 +116,7 @@ ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
 ok   test_mem agrees with gcc (25 lines)
 ok   test_parse: no C twin, checked by parse_check.py against the compiler
+ok   test_parse_shapes: no C twin, checked by parse_check.py against the compiler
 ok   test_pvec agrees with gcc (14 lines)
 ok   test_rmap agrees with gcc (16 lines)
 ok   test_rvec agrees with gcc (13 lines)
@@ -202,26 +204,47 @@ exponent operator, `switch [b]`, hole arguments, a comma list of initialisers wi
 braces, a comma list as a `for` step, and bare assembly instructions (`PUSHFD` on its own
 line with no semicolon) whose list is copied from the compiler's own.
 
-The corpus files are the next honest step. Two of the five now parse to exactly the
+The corpus files are the next honest step. Four of the five now parse to exactly the
 compiler's counts:
 
 ```
+ok   ACInit.HC: 7 functions, 145 statements
+ok   BgtFile.HC: 3 functions, 140 statements
 ok   DocFile.HC: 12 functions, 326 statements
 ok   DocPutS.HC: 9 functions, 328 statements
-FAIL ACInit.HC: compiler 7 functions 145 statements, stdlib 7 functions 147 statements
-FAIL BgtFile.HC: compiler 3 functions 140 statements, stdlib 1 functions 22 statements
-FAIL CExts.HC: compiler 22 functions 5 statements, stdlib 31 functions 0 statements
+FAIL CExts.HC: compiler 22 functions 5 statements, stdlib 22 functions 0 statements
 ```
 
-`DocFile.HC` and `DocPutS.HC` are 326 and 328 statements of real TempleOS code - the
-biggest files in the corpus - and both come out identical to the Rust parser's count. The
-constructs that got them there were `#help_index` directives whose string runs over several
-lines with a backslash, `public`/`import`/`extern`/`_extern` in front of a function, `...`
-in a parameter list, `try`/`catch`, a type passed as an argument (`ptr(I64 *)`), and a brace
-initialiser with no commas between adjacent strings.
+`ACInit.HC`, `BgtFile.HC`, `DocFile.HC` and `DocPutS.HC` are 145, 140, 326 and 328
+statements of real TempleOS code. What got them there:
 
-`ACInit.HC` parses with no errors and counts two statements too many; `BgtFile.HC` and
-`CExts.HC` still stop early, and their first errors name the line.
+- A type of more than one word. `_extern CMP_TEMPLATES U32 cmp_templates[1];` names a macro,
+  a type and a variable, and the parser decides where the type ends by counting the names
+  left before the declarator ends - at a `;`, `,`, `=` or a closing bracket, and only at
+  depth zero, because `I64 a[B*20];` has three names in it and one declarator.
+- `import` is a directive and not a function: `holycpp parse` keeps the line as an item and
+  counts no function, and this parser now does the same.
+- A type where an argument would go: `cnt=*ptr(I64 *)++;`. The cast reader used to take the
+  `)` that closed the call, so the call never ended; an argument that is a type name, its
+  stars and then `)` or `,` is now read as an argument and the `++` lands on the call.
+- The handler after `catch` is parsed and not counted, because the compiler's parser reads
+  `try <block>` as the block and drops the handler it parsed (`parser.rs`, `Kind::KwTry`:
+  `let _ = self.parse_stmt();`), so its counter never sees one. The handler stays in this
+  tree; only the count follows the compiler, which is what took `ACInit.HC` from 147 to 145.
+
+`CExts.HC` is the one file left, and the difference is in the compiler's parser rather than
+in this one. For `_extern CMP_TEMPLATES U32 cmp_templates[1];` it reads `_extern` as a memory
+attribute, wants the type where the macro is, and recovers by reading the line as a
+statement: `holycpp parse` on that single line prints "2 items, 0 functions, 1 statements",
+where a declaration is one item and no statements. This parser reads the declaration, which
+is the shape the file means, so the two counts differ by exactly those five lines. Codegen is
+not affected - `_extern U32 ext[1];` followed by `ext[0]=1;` builds, and the store reaches
+`lea rax, [rip+ext]`.
+
+`tests/test_parse_shapes.HC` is the test that holds the new shapes still: five snippets, each
+parsed on its own, with the counts `holycpp parse` prints for the same text. The first of the
+five, the macro in front of a type, asserts this parser's count rather than the compiler's and
+says why in a comment.
 
 The third pass added the statement forms and the rest of the expression grammar: `switch`
 with `case`/`case 1...5`/`default`, `do`/`while`, labels, `goto`, `break`, `continue`, the
