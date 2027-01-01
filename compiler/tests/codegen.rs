@@ -941,3 +941,17 @@ fn a_print_with_an_odd_stack_argument_keeps_the_stack_aligned() {
     let a = asm("I64 main()\n{\n  \"%d %d %d %d %d %d %d %d\\n\", 1,2,3,4,5,6,7,8;\n  return 0;\n}\n");
     assert!(a.contains("sub rsp, 8"), "{}", a);
 }
+
+#[test]
+fn a_float_parameter_arrives_in_a_vector_register() {
+    // The C ABI passes a double in xmm0, not in rdi.
+    let a = asm("F64 twice(F64 x)\n{\n  return x*2.0;\n}\nI64 main()\n{\n  return (I64)twice(1.5);\n}\n");
+    assert!(a.contains("movq [rbp-8], xmm0"), "{}", a);
+}
+
+#[test]
+fn a_float_call_hands_over_and_reads_back_a_vector_register() {
+    let a = asm("F64 twice(F64 x)\n{\n  return x*2.0;\n}\nI64 main()\n{\n  return (I64)twice(1.5);\n}\n");
+    assert!(a.contains("call twice\n  movq rax, xmm0"), "{}", a);
+    assert!(a.contains("movq xmm0, rax\n  call twice"), "{}", a);
+}
