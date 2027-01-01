@@ -533,3 +533,31 @@ fn a_statement_that_is_one_string_prints_it() {
         other => panic!("expected a print statement, got {:?}", other),
     }
 }
+
+#[test]
+fn a_varargs_function_binds_argc_and_argv() {
+    // HolyC passes the extra arguments of a `...` function as a count and an array,
+    // and the body reads them without declaring anything. 24 of the 507 corpus
+    // files do that, so the names have to be in the tree.
+    let items = items("I64 F(I64 a,...)\n{\n  return argc;\n}\n");
+    let Item::Function(f) = &items[0] else {
+        panic!("expected a function");
+    };
+    assert_eq!(f.params.len(), 1, "the source wrote one parameter");
+    assert!(f.varargs);
+    let names: Vec<&str> = f.implicit_params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, vec!["argc", "argv"]);
+    assert_eq!(f.implicit_params[0].ty.base, "I64");
+    assert_eq!(f.implicit_params[0].ty.pointers, 0);
+    assert_eq!(f.implicit_params[1].ty.base, "I64");
+    assert_eq!(f.implicit_params[1].ty.pointers, 1, "argv[i] is one machine word");
+}
+
+#[test]
+fn a_function_without_dots_binds_nothing_extra() {
+    let items = items("I64 F(I64 a)\n{\n  return a;\n}\n");
+    let Item::Function(f) = &items[0] else {
+        panic!("expected a function");
+    };
+    assert!(f.implicit_params.is_empty());
+}
