@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use holycpp::{ast, codegen, consteval, decode, parser, preprocess, sema, share, token};
+use holycpp::{ast, codegen, consteval, ct, decode, parser, preprocess, sema, share, token};
 
 fn main() -> ExitCode {
     // A long chain of operators is a deep tree, and the backend walks it by recursion:
@@ -656,6 +656,11 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let (tokens, exe_refusals) = preprocess::run_exe(&tokens, ct::Clock::from_env_or_now());
+    if let Some(refusal) = exe_refusals.first() {
+        eprintln!("{}: {}", path, refusal);
+        return ExitCode::from(1);
+    }
     let (program, parse_errors) = parser::parse(&tokens, &src);
     if !parse_errors.is_empty() {
         for e in parse_errors.iter().take(20) {
@@ -1189,6 +1194,8 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // uses, and it is what turns "one file alone" into "one file in its system".
     let (shared, shared_by_dir, preludes, classes) = tree_context(&paths, &search);
     let (mut read, mut parsed, mut checked, mut built) = (0usize, 0usize, 0usize, 0usize);
+    let mut first_exe_failure: Option<String> = None;
+    let clock = ct::Clock::from_env_or_now();
     let mut first_parse_failure: Option<String> = None;
     let mut first_sema_failure: Option<String> = None;
     let mut first_build_failure: Option<String> = None;
@@ -1209,6 +1216,14 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             .unwrap_or_default();
         let map = shared_by_dir.get(&dir).unwrap_or(&shared);
         let tokens = preprocess::expand_defines_with(&tokens, &src, map);
+        // `#exe{...}` runs here, after macro expansion, so a macro body means the
+        // place it was used. A block this compiler cannot run stops the file on
+        // that line: compiling without it is the silent drop this exists to stop.
+        let (tokens, exe_refusals) = preprocess::run_exe(&tokens, clock);
+        if let Some(refusal) = exe_refusals.first() {
+            first_exe_failure.get_or_insert(format!("{}: {}", path, refusal));
+            continue;
+        }
         let (program, errors) = parser::parse_with_types(&tokens, &src, &classes);
         if !errors.is_empty() {
             first_parse_failure.get_or_insert(format!("{}: {}", path, errors[0]));
@@ -1282,6 +1297,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         println!("  blocks a file: {} x{}", text, count);
     }
     for (label, failure) in [
+        ("first compile-time failure", &first_exe_failure),
         ("first parse failure", &first_parse_failure),
         ("first semantic failure", &first_sema_failure),
         ("first backend failure", &first_build_failure),
