@@ -666,6 +666,16 @@ impl<'a> Parser<'a> {
             {
                 true
             }
+            // `SYS_CODE_BP U32 x[1];` is an attribute in front of a built-in type:
+            // the first name is not a type and the second one is, so the statement
+            // is a declaration and not two expressions in a row.
+            Kind::Ident
+                if !self.is_known_type(&self.peek_token().text)
+                    && self.is_type_start(self.peek_at(1))
+                    && matches!(self.peek_at(2), Kind::Ident) =>
+            {
+                true
+            }
             Kind::Ident => match self.peek_at(1) {
                 Kind::Ident => {
                     matches!(
@@ -811,7 +821,13 @@ impl<'a> Parser<'a> {
                     && self
                         .tokens
                         .get(self.pos + 1)
-                        .map(|t| t.kind == Kind::Ident && self.is_known_type(&t.text))
+                        .map(|t| {
+                            // A built-in type keyword is a type this file knows
+                            // without anyone declaring it: `_extern U32 x[1];` puts
+                            // the attribute in front of `U32`, not in front of a name.
+                            self.is_type_start(t.kind)
+                                || (t.kind == Kind::Ident && self.is_known_type(&t.text))
+                        })
                         .unwrap_or(false) =>
             {
                 self.bump();
@@ -831,7 +847,7 @@ impl<'a> Parser<'a> {
                         .tokens
                         .get(self.pos + 1)
                         .map(|t| {
-                            t.kind == Kind::Ident
+                            (t.kind == Kind::Ident || self.is_type_start(t.kind))
                                 && (is_camel(&t.text)
                                     // `SYS_CPU_STRUCTS CCPU *cpu_structs;`: the
                                     // second name is a type whose letters are all
