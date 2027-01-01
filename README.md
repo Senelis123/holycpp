@@ -24,7 +24,7 @@ a toolchain that runs on Windows, Linux, macOS, Android and iOS instead of one 6
 
 `compiler/` is the HolyC++ compiler, started 2026-12-30. Phase 1 is the front end:
 source decoding, the token set, the lexer, the parser, the semantic pass and a first
-x86-64 backend, with 187 tests.
+x86-64 backend, with 189 tests.
 `holycpp lex <file>` prints one token per line with its position; `holycpp parse <file>`
 prints the item, function and statement counts, so a file that parses to nothing is
 visible instead of silent; `holycpp check <file>` runs the semantic pass and prints how
@@ -261,7 +261,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 187 tests and all 113
+(the null-pointer fix further down took them to 359 and 2,932), all 189 tests and all 113
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
@@ -323,6 +323,12 @@ are followed by blank lines and nothing else - `od -c` on both shows the `$SP` l
 and three more newlines. The payload lives in the file system's document store, not in the
 `.HC` file as text, so `$IB` support would have nothing here to encode. Thirty-three files
 wait on data this mirror does not carry, which is why that work is not started.
+
+Two of the fixes above are held by a test as well as by an example: the parser test
+`an_unnamed_union_with_a_declarator_becomes_a_field` reads `class D{I64 a; union{I64 w;} u;};`
+and asserts that `D` has the fields `a` and `u`, that `u`'s type is `D.u`, and that the unnamed
+type is registered under that name; the backend test `a_global_pointer_set_to_null_is_a_zero`
+compiles `M *ode=NULL;` and asserts the slot is written as `.quad 0` rather than refused.
 The compiled count stayed at
 340 then, because those files refuse other constructs too; the project's backend refusals
 fell from 2,966 to 2,963.
