@@ -21,7 +21,7 @@ arithmetic probe.
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree` |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
-| `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), and `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`) |
+| `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`), and `SMapR`, the two together: string keys, record values (`SMapRInit`, `SMapRPut`, `SMapRGet`, `SMapRHas`, `SMapRDel`, `SMapRLen`, `SMapRCap`, `SMapRSize`) |
 | `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals, punctuation, `//` comments, and a line counter |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
@@ -86,10 +86,11 @@ ok   test_math (39 lines)
 ok   test_mem (18 lines)
 ok   test_rmap (16 lines)
 ok   test_smap (19 lines)
+ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 10 stdlib tests passed
+all 11 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -108,6 +109,8 @@ different implementation on purpose:
   over one `malloc`'d block.
 - `test_lex.c` is one switch-driven scanning loop, where the HolyC++ lexer is a set of
   small functions; both tokenize the same HolyC function and print all 79 lines.
+- `test_smapr.c` is a flat list of `strdup`d names with `malloc`d records; the HolyC++
+  table hashes the name and copies the record into its own byte array.
 
 Both programs print one line per answer and the lines must match:
 
@@ -119,13 +122,14 @@ ok   test_math agrees with gcc (39 lines)
 ok   test_mem agrees with gcc (18 lines)
 ok   test_rmap agrees with gcc (16 lines)
 ok   test_smap agrees with gcc (19 lines)
+ok   test_smapr agrees with gcc (16 lines)
 ok   test_sort agrees with gcc (15 lines)
 ok   test_str agrees with gcc (48 lines)
 ok   test_vec agrees with gcc (24 lines)
-all 10 stdlib tests agree with gcc
+all 11 stdlib tests agree with gcc
 ```
 
-That is 303 lines of agreement across ten tests. Two of the lines caught
+That is 319 lines of agreement across eleven tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -156,8 +160,6 @@ wrong.
 
 ## What is not here yet
 
-- A map of strings to records: `SMap` keys are text and `RMap` values are records, but
-  not both in one table yet.
 - The lexer handles single-character operators only: `>=` is two puncts, and there are
   no character literals, no escapes inside strings and no `/* */` comments. A real
   TempleOS token set needs all three.

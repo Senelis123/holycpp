@@ -657,4 +657,193 @@ I64 RMapSize(RMap *m)
   return m->esize;
 }
 
+
+// ---- SMapR: string keys, record values --------------------------------------------
+//
+// The table a symbol table actually is: a name in, a record out. Keys are interned into
+// the arena exactly as SMap does it, and the value is copied by size exactly as RMap
+// does it, so the caller's name buffer and record can both be reused the moment the put
+// returns.
+class SMapR
+{
+  U8 **keys;
+  U8 *vals;
+  U8 *state;
+  I64 cap;
+  I64 len;
+  I64 tomb;
+  I64 esize;
+};
+
+I64 SMapRInit(SMapR *m, I64 want, I64 esize)
+{
+  I64 cap;
+  cap = MapCapFor(want);
+  m->keys = (U8 **)MemAlloc(cap * sizeof(U8 *));
+  m->vals = (U8 *)MemAlloc(cap * esize);
+  m->state = (U8 *)MemAlloc(cap);
+  m->cap = 0;
+  m->len = 0;
+  m->tomb = 0;
+  m->esize = esize;
+  if (esize < 1 || m->keys == NULL || m->vals == NULL || m->state == NULL)
+    return 0;
+  m->cap = cap;
+  return 1;
+}
+
+I64 SMapRSlot(SMapR *m, U8 *key, I64 *found)
+{
+  U64 h;
+  I64 mask;
+  I64 at;
+  I64 i;
+  I64 first_tomb;
+  if (m->cap < 1) {
+    *found = 0;
+    return -1;
+  }
+  mask = m->cap - 1;
+  h = SMapHash(key);
+  at = (I64)(h & (U64)mask);
+  first_tomb = -1;
+  for (i = 0; i < m->cap; i++) {
+    if (m->state[at] == 0) {
+      *found = 0;
+      if (first_tomb >= 0)
+        return first_tomb;
+      return at;
+    }
+    if (m->state[at] == 1 && StrCmp(m->keys[at], key) == 0) {
+      *found = 1;
+      return at;
+    }
+    if (m->state[at] == 2 && first_tomb < 0)
+      first_tomb = at;
+    at = (at + 1) & mask;
+  }
+  *found = 0;
+  return first_tomb;
+}
+
+U0 SMapRCopyIn(SMapR *m, I64 slot, U8 *rec)
+{
+  I64 i;
+  U8 *dst;
+  dst = &m->vals[slot * m->esize];
+  for (i = 0; i < m->esize; i++)
+    dst[i] = rec[i];
+}
+
+I64 SMapRGrow(SMapR *m)
+{
+  SMapR bigger;
+  I64 i;
+  I64 found;
+  I64 slot;
+  if (!SMapRInit(&bigger, m->cap * 2, m->esize))
+    return 0;
+  for (i = 0; i < m->cap; i++) {
+    if (m->state[i] == 1) {
+      slot = SMapRSlot(&bigger, m->keys[i], &found);
+      bigger.keys[slot] = m->keys[i];
+      SMapRCopyIn(&bigger, slot, &m->vals[i * m->esize]);
+      bigger.state[slot] = 1;
+      bigger.len = bigger.len + 1;
+    }
+  }
+  m->keys = bigger.keys;
+  m->vals = bigger.vals;
+  m->state = bigger.state;
+  m->cap = bigger.cap;
+  m->len = bigger.len;
+  m->tomb = 0;
+  return 1;
+}
+
+I64 SMapRPut(SMapR *m, U8 *key, U8 *rec)
+{
+  I64 found;
+  I64 slot;
+  U8 *copy;
+  if (m->cap < 1)
+    return -1;
+  if ((m->len + m->tomb + 1) * 4 >= m->cap * 3) {
+    if (!SMapRGrow(m))
+      return -1;
+  }
+  slot = SMapRSlot(m, key, &found);
+  if (slot < 0)
+    return -1;
+  if (found) {
+    SMapRCopyIn(m, slot, rec);
+    return 0;
+  }
+  copy = SMapKeyCopy(key);
+  if (copy == NULL)
+    return -1;
+  if (m->state[slot] == 2)
+    m->tomb = m->tomb - 1;
+  m->keys[slot] = copy;
+  SMapRCopyIn(m, slot, rec);
+  m->state[slot] = 1;
+  m->len = m->len + 1;
+  return 1;
+}
+
+// A pointer to the stored record, or NULL. A grow invalidates it.
+U8 *SMapRGet(SMapR *m, U8 *key)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return NULL;
+  slot = SMapRSlot(m, key, &found);
+  if (slot < 0 || !found)
+    return NULL;
+  return &m->vals[slot * m->esize];
+}
+
+I64 SMapRHas(SMapR *m, U8 *key)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return 0;
+  slot = SMapRSlot(m, key, &found);
+  if (slot < 0)
+    return 0;
+  return found;
+}
+
+I64 SMapRDel(SMapR *m, U8 *key)
+{
+  I64 found;
+  I64 slot;
+  if (m->cap < 1)
+    return 0;
+  slot = SMapRSlot(m, key, &found);
+  if (slot < 0 || !found)
+    return 0;
+  m->state[slot] = 2;
+  m->len = m->len - 1;
+  m->tomb = m->tomb + 1;
+  return 1;
+}
+
+I64 SMapRLen(SMapR *m)
+{
+  return m->len;
+}
+
+I64 SMapRCap(SMapR *m)
+{
+  return m->cap;
+}
+
+I64 SMapRSize(SMapR *m)
+{
+  return m->esize;
+}
+
 #endif
