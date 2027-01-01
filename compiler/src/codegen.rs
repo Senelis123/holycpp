@@ -1897,7 +1897,9 @@ impl Codegen {
                 .map(|v| v.iter().filter(|b| **b).count())
                 .unwrap_or(0);
             let want_int = words - want_sse;
-            if !spilled && !spilled_sse && reg + want_int <= ARG_REGS.len() && sse + want_sse <= 8 {
+            let int_ok = want_int == 0 || (!spilled && reg + want_int <= ARG_REGS.len());
+            let sse_ok = want_sse == 0 || (!spilled_sse && sse + want_sse <= 8);
+            if int_ok && sse_ok {
                 let mut ir = reg;
                 let mut sr = sse;
                 for w in 0..words {
@@ -1925,8 +1927,12 @@ impl Codegen {
                 // saved frame pointer: return address, saved rbp. A class of two
                 // words takes two of those slots, and reading only the first lost
                 // its second field (`Sum8(...,q)` returned 31 for 41).
-                spilled = true;
-                spilled_sse = true;
+                if !int_ok {
+                    spilled = true;
+                }
+                if !sse_ok {
+                    spilled_sse = true;
+                }
                 for w in 0..words {
                     let _ = writeln!(self.out, "  mov rax, [rbp+{}]", stack_at + 8 * w as i64);
                     let _ = writeln!(self.out, "  mov [rbp{}], rax", off + 8 * w as i32);
@@ -3757,16 +3763,24 @@ impl Codegen {
                             .map(|v| v.iter().filter(|b| **b).count())
                             .unwrap_or(0);
                         let want_int = count - want_sse;
-                        if !spilled
-                            && !spilled_sse
-                            && reg_count + want_int <= ARG_REGS.len()
-                            && sse_count + want_sse <= 8
-                        {
+                        // The two register files run out independently: seven
+                        // integer arguments put the seventh on the stack and leave
+                        // the vector registers free for the doubles that follow,
+                        // which is what C does. An aggregate that needs a register
+                        // from a file with none left goes to memory whole.
+                        let int_ok = want_int == 0
+                            || (!spilled && reg_count + want_int <= ARG_REGS.len());
+                        let sse_ok = want_sse == 0 || (!spilled_sse && sse_count + want_sse <= 8);
+                        if int_ok && sse_ok {
                             reg_count += want_int;
                             sse_count += want_sse;
                         } else {
-                            spilled = true;
-                            spilled_sse = true;
+                            if !int_ok {
+                                spilled = true;
+                            }
+                            if !sse_ok {
+                                spilled_sse = true;
+                            }
                             on_stack[i] = true;
                             stack_words += count;
                         }
