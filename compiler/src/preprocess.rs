@@ -512,6 +512,84 @@ fn conditional(tokens: &[Token], src: &str, defs: &HashMap<String, Vec<Token>>) 
     out
 }
 
+/// Run every `#exe{ ... }` in the stream and replace it with the text it printed.
+///
+/// It runs after macro expansion, which is what makes a macro body mean the use
+/// site: `#define __LINE__ #exe{...}` has to see the line the name was written on,
+/// not the line the header defined it. A block this compiler cannot run is
+/// returned as a refusal and removed, so the file fails on the line that caused it
+/// instead of compiling without it.
+pub fn run_exe(
+    tokens: &[Token],
+    clock: crate::ct::Clock,
+) -> (Vec<Token>, Vec<crate::ct::Refusal>) {
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut refusals = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let is_exe = tokens[i].kind == Kind::Hash
+            && tokens.get(i + 1).map(|t| t.kind) == Some(Kind::Ident)
+            && tokens[i + 1].text == "exe"
+            && tokens.get(i + 2).map(|t| t.kind) == Some(Kind::LBrace);
+        if !is_exe {
+            out.push(tokens[i].clone());
+            i += 1;
+            continue;
+        }
+        let span = tokens[i].span;
+        // The block runs to the brace that closes it.
+        let mut depth = 0i32;
+        let mut j = i + 2;
+        let mut end = None;
+        while j < tokens.len() {
+            match tokens[j].kind {
+                Kind::LBrace => depth += 1,
+                Kind::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(j);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        let Some(end) = end else {
+            refusals.push(crate::ct::Refusal {
+                message: "compile-time block has no closing brace".to_string(),
+                span,
+            });
+            i = tokens.len();
+            continue;
+        };
+        let block = &tokens[i + 3..end];
+        match crate::ct::run(block, clock) {
+            Ok(text) => {
+                if !text.is_empty() {
+                    match crate::lexer::lex(&text) {
+                        Ok(mut printed) => {
+                            // The lexer ends a stream with Eof; a spliced run must
+                            // not end the file early.
+                            if printed.last().map(|t| t.kind) == Some(Kind::Eof) {
+                                printed.pop();
+                            }
+                            out.extend(printed);
+                        }
+                        Err(e) => refusals.push(crate::ct::Refusal {
+                            message: format!("what the block printed does not lex: {}", e.message),
+                            span,
+                        }),
+                    }
+                }
+            }
+            Err(refusal) => refusals.push(refusal),
+        }
+        i = end + 1;
+    }
+    (out, refusals)
+}
+
 /// The same expansion, with macros from elsewhere in the program available.
 pub fn expand_defines_with(
     tokens: &[Token],
