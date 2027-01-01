@@ -123,6 +123,14 @@ pub fn run(block: &[Token], clock: Clock) -> Result<String, Refusal> {
             Kind::Ident if token.text == "StreamPrint" => {
                 i = stream_print(block, i, clock, &mut out)?;
             }
+            Kind::Ident if token.text == "PassTrace" => {
+                // The corpus's own compiler tracing: in TempleOS it prints the
+                // optimizer stages and changes nothing about the program being
+                // built. This is the one directive accepted as a no-op, and the
+                // rule that keeps it honest is that a no-op has to provably change
+                // no program semantics. Its argument is skipped, not evaluated.
+                i = after_call(block, i + 1);
+            }
             Kind::Ident if token.text == "StreamDir" => {
                 // `__DIR__` prints the current source directory. Tier 1 has no
                 // directory stack yet, so it prints nothing rather than a wrong
@@ -387,6 +395,30 @@ fn pad(spec: &str, text: &str) -> String {
     text
 }
 
+/// Skip a call's parenthesised argument list, then its semicolon. Used where a
+/// name is a no-op: the arguments are not evaluated, so nothing in them can have
+/// an effect.
+fn after_call(block: &[Token], mut i: usize) -> usize {
+    if block.get(i).map(|t| t.kind) == Some(Kind::LParen) {
+        let mut depth = 0usize;
+        while i < block.len() {
+            match block[i].kind {
+                Kind::LParen => depth += 1,
+                Kind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    after_semicolon(block, i)
+}
+
 fn after_semicolon(block: &[Token], mut i: usize) -> usize {
     while block.get(i).map(|t| t.kind) == Some(Kind::Semicolon) {
         i += 1;
@@ -445,6 +477,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(printed, "11/14/23 22:13:20");
+    }
+
+    #[test]
+    fn a_pass_trace_call_is_a_no_op() {
+        let printed = run(
+            &block("PassTrace(0b10000000000);StreamPrint(\"x\");"),
+            Clock::pinned(0.0),
+        )
+        .unwrap();
+        assert_eq!(printed, "x");
     }
 
     #[test]
