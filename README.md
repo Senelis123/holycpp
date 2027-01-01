@@ -72,8 +72,16 @@ the two together, same program on both sides: `sumcs(mkcs(4,7.5))` answers 11, `
 answers 3.5, `mkss`/`sumss` answers 3.75, `mkii`/`sumii` answers 7, and the earlier probe's
 `dmix(2,1.5)` and `add3(1,2,3)` still answer what gcc answers. Before this the same probe
 answered 9 for 11 - and it answered 11 by luck whenever `xmm0` happened to hold the right
-number, which is how its first version looked like a pass. The corpus does not move: 359
-compiled, 2,932 refusals, 116/116 examples, 573 probes.
+number, which is how its first version looked like a pass. The two register files run out
+independently, which is a second silent failure this probe set caught: seven integer arguments
+put the seventh on the stack, and the doubles that follow still go in `xmm0` and `xmm1` - the
+first version pushed everything onto the stack once the integer registers were gone and
+`mix(1,2,3,4,5,6,7,1.5,2.5)` answered 28 where gcc answers 293. The wider set that pins all of
+this against gcc: a twenty-four byte class passed and returned through memory, a sixteen byte
+class holding a pointer, a class whose first field is a `U8[3]` and whose second is an `F64`,
+nine doubles in one call (the ninth past `xmm7` on the stack), a varargs print with nine
+doubles, and the seven-integer-plus-two-double mix. Every one answers what gcc answers. The
+corpus does not move: 359 compiled, 2,932 refusals, 116/116 examples, 573 probes.
 
 `examples/switch.HC` classifies numbers through a switch and sums the answers: the binary
 exits with 159. `examples/floats.HC` halves a float, compares it, adds to it and casts the
@@ -105,7 +113,12 @@ four-byte slot with eight-byte arithmetic made `F32 a; a=1.5; if (a==1.5)` false
 negated as an integer instead of by its sign bit, `I64 a[3]=1,2,3;` storing only the last
 value in the first element, and `s++` on a `U8 *` moving eight bytes and truncating the
 pointer to a byte - which walked off the end of every string. `F32` is now eight bytes,
-which is not the C ABI's `F32`; use `F64` for anything that has to match C.
+which is not the C ABI's `F32`; use `F64` for anything that has to match C. That divergence is
+measured: a C function `float halff(float x)` returns 1.500000 for `halff(3.0)` when the caller
+is gcc and 0.000000 when the caller is this backend, because four bytes of a double's bits in
+`xmm0` are not a `float`. Inside one program it is consistent, which is why the eight-byte
+`F32` was the right trade; across the C boundary it is not, and it is written down here rather
+than papered over.
 
 `__DATE__` and `__TIME__` are refused, and that is a decision rather than a gap in the
 backend. They are not builtins in TempleOS: `Kernel/KernelA.HH` defines them as
@@ -298,7 +311,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 201 tests and all 116
+(the null-pointer fix further down took them to 359 and 2,932), all 202 tests and all 116
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
