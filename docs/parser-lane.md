@@ -425,3 +425,37 @@ use site), splice the printed text, and surface a refusal as a compile error. Th
 existing `expand_defines_with` returns tokens only, so the refusal needs a channel
 before the wiring is honest - which is exactly the decision the design says not to
 skip.
+
+## `#exe` tier 1, second slice: the wiring (2027-01-01)
+
+`#exe{...}` now runs, after macro expansion, in both `holycpp files` and `holycpp
+build`. `preprocess::run_exe` finds a block, runs it with `ct::run`, and splices the
+text it printed in place of the block. A block this compiler cannot run is reported
+with its line and stops the file.
+
+Measured cost of the honesty, and it is a cost:
+
+```
+before wiring   507 read, 507 parsed, 507 type-checked, 368 compiled
+after wiring    507 read, 495 parsed, 495 type-checked, 361 compiled
+```
+
+Twelve files stop, and every one of them used to compile with its `#exe` block
+silently dropped. By what the block needs:
+
+```
+3  `if` over globals     KMain.HC, BlkDev/DskAddDev.HC, KStart16.HC
+3  `Cd`                  SerialDev/MakeSerialDev.HC, Mem/MakeMem.HC, BlkDev/MakeBlkDev.HC
+3  `Option`              KTask.HC, KExcept.HC, Demo/GlblVars.HC
+1  `PassTrace`           Demo/TimeIns.HC
+1  arithmetic in a format DefineStr.HC: `StreamPrint("...%0.1f\n", (Now-Str2Date("8/1/2003"))/ToF64(1<<32)/CDATE_YEAR_DAYS)`
+```
+
+That is the right trade under the rule this lane works to - a file that compiles with
+code removed is a wrong program, and the block that set a kernel global or changed the
+include directory was not decorative - but it is a number that went down, so it is
+written down here rather than left for someone to find.
+
+`PassTrace` is the one of the five that changes nothing about the program: it turns on
+the TempleOS compiler's own tracing. If a later decision wants the count back, that is
+the block to accept as a documented no-op, and it is worth exactly one file.
