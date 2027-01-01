@@ -106,11 +106,33 @@ impl Clock {
     }
 }
 
+/// What a `#exe` block can know about the source it sits in. `__FILE__` and
+/// `__LINE__` are defined in the corpus's `KernelA.HH` as
+/// `Fs->last_cc->lex_include_stk->full_name` and `->line_num`, so a block that
+/// reads those fields is reading the file being compiled and the line it is on.
+/// The block is expanded at the place the name was used, so the line is the use
+/// site's, which is what TempleOS answers too.
+pub struct Context {
+    pub clock: Clock,
+    pub file: String,
+    pub line: u32,
+}
+
+impl Context {
+    pub fn new(clock: Clock, file: impl Into<String>, line: u32) -> Self {
+        Context {
+            clock,
+            file: file.into(),
+            line,
+        }
+    }
+}
+
 /// Run one `#exe` block and answer the text it printed.
 ///
 /// The block is the tokens between the braces, so the caller decides where it
 /// starts and ends. An empty block prints nothing.
-pub fn run(block: &[Token], clock: Clock) -> Result<String, Refusal> {
+pub fn run(block: &[Token], ctx: &Context) -> Result<String, Refusal> {
     let mut out = String::new();
     let mut i = 0;
     while i < block.len() {
@@ -121,7 +143,7 @@ pub fn run(block: &[Token], clock: Clock) -> Result<String, Refusal> {
                 i += 1;
             }
             Kind::Ident if token.text == "StreamPrint" => {
-                i = stream_print(block, i, clock, &mut out)?;
+                i = stream_print(block, i, ctx, &mut out)?;
             }
             Kind::Ident if token.text == "PassTrace" => {
                 // The corpus's own compiler tracing: in TempleOS it prints the
@@ -155,7 +177,7 @@ pub fn run(block: &[Token], clock: Clock) -> Result<String, Refusal> {
 fn stream_print(
     block: &[Token],
     start: usize,
-    clock: Clock,
+    ctx: &Context,
     out: &mut String,
 ) -> Result<usize, Refusal> {
     let mut i = start + 1;
@@ -168,7 +190,7 @@ fn stream_print(
     i += 1;
     let mut args: Vec<Value> = Vec::new();
     loop {
-        let (value, next) = expression(block, i, clock)?;
+        let (value, next) = expression(block, i, ctx)?;
         args.push(value);
         i = next;
         match block.get(i).map(|t| t.kind) {
@@ -195,9 +217,32 @@ fn stream_print(
     Ok(after_semicolon(block, i))
 }
 
+/// `Fs->last_cc->lex_include_stk->line_num` and `->full_name`: the two facts about
+/// the source that a compile-time block can read out of the compiler.
+fn source_field(block: &[Token], i: usize, ctx: &Context) -> Result<(Value, usize), Refusal> {
+    let mut j = i + 1;
+    let mut field = String::new();
+    while j + 1 < block.len() {
+        if block[j].kind == Kind::Arrow || block[j].kind == Kind::Dot {
+            field = block[j + 1].text.clone();
+            j += 2;
+        } else {
+            break;
+        }
+    }
+    match field.as_str() {
+        "line_num" => Ok((Value::Int(ctx.line as i64), j)),
+        "full_name" => Ok((Value::Str(ctx.file.clone()), j)),
+        other => Err(Refusal::new(
+            format!("compile-time source field `{}` is not supported yet", other),
+            block[i].span,
+        )),
+    }
+}
+
 /// One expression: a literal, `Now`, or a name this evaluator knows. Nothing else,
 /// and it says which name it could not read.
-fn expression(block: &[Token], i: usize, clock: Clock) -> Result<(Value, usize), Refusal> {
+fn expression(block: &[Token], i: usize, ctx: &Context) -> Result<(Value, usize), Refusal> {
     let Some(token) = block.get(i) else {
         return Err(Refusal::new("compile-time expression ends early", Span::default()));
     };
@@ -208,7 +253,11 @@ fn expression(block: &[Token], i: usize, clock: Clock) -> Result<(Value, usize),
             i + 1,
         )),
         Kind::Str => Ok((Value::Str(unescape(&token.text)), i + 1)),
-        Kind::Ident if token.text == "Now" => Ok((Value::Float(clock.now()), i + 1)),
+        Kind::Ident if token.text == "Now" => Ok((Value::Float(ctx.clock.now()), i + 1)),
+        // `__FILE__` and `__LINE__` in the corpus are field reads on the compiler's
+        // own state. The two fields a compile-time block asks for are answered from
+        // the context: the file being compiled and the line the block is on.
+        Kind::Ident if token.text == "Fs" => source_field(block, i, ctx),
         _ => Err(Refusal::new(
             format!("compile-time expression `{}` is not supported yet", token.text),
             token.span,
@@ -438,12 +487,12 @@ mod tests {
 
     #[test]
     fn an_empty_block_prints_nothing() {
-        assert_eq!(run(&block(""), Clock::pinned(0.0)).unwrap(), "");
+        assert_eq!(run(&block(""), &Context::new(Clock::pinned(0.0), "", 0)).unwrap(), "");
     }
 
     #[test]
     fn a_literal_is_printed() {
-        let printed = run(&block("StreamPrint(\"hi\\n\");"), Clock::pinned(0.0)).unwrap();
+        let printed = run(&block("StreamPrint(\"hi\\n\");"), &Context::new(Clock::pinned(0.0), "", 0)).unwrap();
         assert_eq!(printed, "hi\n");
     }
 
@@ -451,7 +500,7 @@ mod tests {
     fn a_number_and_a_string_are_formatted() {
         let printed = run(
             &block("StreamPrint(\"%d of %s\\n\",7,\"nine\");"),
-            Clock::pinned(0.0),
+            &Context::new(Clock::pinned(0.0), "", 0),
         )
         .unwrap();
         assert_eq!(printed, "7 of nine\n");
@@ -462,7 +511,7 @@ mod tests {
         // 86_400 seconds is 1 Unix day, and a TempleOS CDate counts from year 0.
         let printed = run(
             &block("StreamPrint(\"%0.1f\",Now);"),
-            Clock::pinned(86_400.0),
+            &Context::new(Clock::pinned(86_400.0), "", 0),
         )
         .unwrap();
         assert_eq!(printed, "719529.0");
@@ -473,17 +522,27 @@ mod tests {
         // 1700000000 is 2023-11-14 22:13:20 UTC.
         let printed = run(
             &block("StreamPrint(\"%D %T\",Now,Now);"),
-            Clock::pinned(1_700_000_000.0),
+            &Context::new(Clock::pinned(1_700_000_000.0), "", 0),
         )
         .unwrap();
         assert_eq!(printed, "11/14/23 22:13:20");
     }
 
     #[test]
+    fn the_source_fields_answer_with_the_use_site() {
+        let printed = run(
+            &block("StreamPrint(\"%d %s\",Fs->last_cc->lex_include_stk->line_num,Fs->last_cc->lex_include_stk->full_name);"),
+            &Context::new(Clock::pinned(0.0), "/a/b.HC", 7),
+        )
+        .unwrap();
+        assert_eq!(printed, "7 /a/b.HC");
+    }
+
+    #[test]
     fn a_pass_trace_call_is_a_no_op() {
         let printed = run(
             &block("PassTrace(0b10000000000);StreamPrint(\"x\");"),
-            Clock::pinned(0.0),
+            &Context::new(Clock::pinned(0.0), "", 0),
         )
         .unwrap();
         assert_eq!(printed, "x");
@@ -491,13 +550,16 @@ mod tests {
 
     #[test]
     fn a_character_constant_is_printed_as_text() {
-        let printed = run(&block("StreamPrint(\"%C\",65);"), Clock::pinned(0.0)).unwrap();
+        let printed = run(&block("StreamPrint(\"%C\",65);"), &Context::new(Clock::pinned(0.0), "", 0)).unwrap();
         assert_eq!(printed, "A");
     }
 
     #[test]
     fn a_construct_outside_the_subset_is_refused_with_its_place() {
-        let refusal = run(&block("Option(OPTf_GLBLS_ON_DATA_HEAP,ON);"), Clock::pinned(0.0))
+        let refusal = run(
+            &block("Option(OPTf_GLBLS_ON_DATA_HEAP,ON);"),
+            &Context::new(Clock::pinned(0.0), "", 0),
+        )
             .expect_err("a compiler switch is not tier 1");
         assert!(refusal.message.contains("Option"), "{}", refusal.message);
         assert_eq!(refusal.span.start.line, 1);

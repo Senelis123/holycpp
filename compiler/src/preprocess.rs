@@ -522,6 +522,7 @@ fn conditional(tokens: &[Token], src: &str, defs: &HashMap<String, Vec<Token>>) 
 pub fn run_exe(
     tokens: &[Token],
     clock: crate::ct::Clock,
+    file: &str,
 ) -> (Vec<Token>, Vec<crate::ct::Refusal>) {
     let mut out = Vec::with_capacity(tokens.len());
     let mut refusals = Vec::new();
@@ -564,7 +565,10 @@ pub fn run_exe(
             continue;
         };
         let block = &tokens[i + 3..end];
-        match crate::ct::run(block, clock) {
+        // The block is expanded where the name was used, so its span is the use
+        // site's line: that is what `__LINE__` answers.
+        let ctx = crate::ct::Context::new(clock, file, span.start.line);
+        match crate::ct::run(block, &ctx) {
             Ok(text) => {
                 if !text.is_empty() {
                     match crate::lexer::lex(&text) {

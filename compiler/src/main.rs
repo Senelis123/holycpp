@@ -659,7 +659,7 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let (tokens, exe_refusals) = preprocess::run_exe(&tokens, ct::Clock::from_env_or_now());
+    let (tokens, exe_refusals) = preprocess::run_exe(&tokens, ct::Clock::from_env_or_now(), path);
     if let Some(refusal) = exe_refusals.first() {
         eprintln!("{}: {}", path, refusal);
         return ExitCode::from(1);
@@ -1222,7 +1222,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         // `#exe{...}` runs here, after macro expansion, so a macro body means the
         // place it was used. A block this compiler cannot run stops the file on
         // that line: compiling without it is the silent drop this exists to stop.
-        let (tokens, exe_refusals) = preprocess::run_exe(&tokens, clock);
+        let (tokens, exe_refusals) = preprocess::run_exe(&tokens, clock, path);
         if let Some(refusal) = exe_refusals.first() {
             first_exe_failure.get_or_insert(format!("{}: {}", path, refusal));
             continue;

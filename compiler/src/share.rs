@@ -14,13 +14,14 @@ use crate::token;
 /// makes `__LINE__` and `__FILE__` mean the use site rather than the header. So a
 /// header's `#exe` macro reaches a file that does not include it, exactly like a
 /// header's constant does.
-/// Only `__DATE__` and `__TIME__` are shared this way. They are the two predefined
-/// macros whose value cannot depend on where the name is used, so a body that runs at
-/// the use site gives the same answer as one that ran in the header. `__LINE__`,
-/// `__FILE__` and `__DIR__` do depend on the use site, and sharing those only moves
-/// their refusal earlier without changing which files fail.
+/// The predefined macros a `#exe` body is shared for. `__DATE__` and `__TIME__` do
+/// not depend on the use site at all; `__FILE__` and `__LINE__` do, and the body
+/// answers from the compile-time context (`Fs->last_cc->lex_include_stk->full_name`
+/// and `->line_num`), so a shared body still means the place the name was used.
+/// `__CMD_LINE__` reads the compiler's flags, which this compiler does not carry,
+/// and `__DIR__` is already answered when the file is lexed.
 pub fn is_compile_time_body(name: &str, body: &[token::Token]) -> bool {
-    (name == "__DATE__" || name == "__TIME__")
+    matches!(name, "__DATE__" | "__TIME__" | "__FILE__" | "__LINE__")
         && body.first().map(|t| t.kind) == Some(token::Kind::Hash)
         && body.get(1).map(|t| t.text.as_str()) == Some("exe")
 }
