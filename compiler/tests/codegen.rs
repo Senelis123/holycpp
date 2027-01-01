@@ -969,3 +969,13 @@ fn a_class_with_a_float_field_comes_back_split_too() {
     let a = asm("class CS\n{\n  I64 a;\n  F64 b;\n};\nCS mkcs();\nI64 main()\n{\n  CS s=mkcs();\n  return s.a;\n}\n");
     assert!(a.contains("movq rdx, xmm0"), "{}", a);
 }
+
+#[test]
+fn running_out_of_integer_registers_leaves_the_vector_ones_free() {
+    // Seven integer arguments put the seventh on the stack; the doubles that
+    // follow still go in xmm0 and xmm1, the way C passes them.
+    let a = asm("F64 mix(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,F64 x,F64 y);\nI64 main()\n{\n  return (I64)mix(1,2,3,4,5,6,7,1.5,2.5);\n}\n");
+    assert!(a.contains("movq xmm0, rax"), "{}", a);
+    assert!(a.contains("movq xmm1, rax"), "{}", a);
+    assert!(a.contains("sub rsp, 8"), "{}", a);
+}
