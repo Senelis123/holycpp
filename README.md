@@ -218,6 +218,21 @@ there: across the whole mirror the name appears once, in the type-name string ta
 four-byte `F32` would change the size of no compiled corpus file. It is still eight bytes here,
 for the reason written down above.
 
+A `sizeof` in a global initialiser was refused as "a value that is not a constant", even for a
+primitive: `I64 g = sizeof(I64);` stopped the whole file while the same expression worked inside a
+function, because the constant folder knows values and has no layouts or typedefs to measure a type
+with. The `sizeof` is now folded to its number before the fold runs, so `sizeof(U8)+3` and a
+`sizeof` nested in a bigger constant expression fold too, and the number is the same one the
+function-level `sizeof` gives. That took `holycpp files` from 359 to 368 compiled and the project's
+backend refusals from 2,932 to 2,911.
+
+A `U64` converted to a double came out negative above 2^63. `(F64)(U64)0xFFFFFFFFFFFFFFDE` answered
+-34.000000 where C answers 18446744073709551616.000000, because `cvtsi2sd` reads a signed value; the
+differential generator found it in a program that folded a `U64` into an `F64` and printed it. The
+unsigned form - halve, convert, double back - is emitted for a `U64` source in a cast, in an
+argument conversion and beside a double in an arithmetic expression, and `(F64)0x8000000000000000`
+now answers 9223372036854775808.000000 the way gcc does.
+
 A call whose result is assigned left the stack eight bytes off 16-byte alignment at the call,
 which nothing noticed until a stdlib lane linked a real `malloc`: the assignment pushes the
 destination address, the call's padding was computed from the argument count alone, and the padding
