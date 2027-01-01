@@ -479,7 +479,17 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         let (program, errors) = parser::parse_with_types(&tokens, src, &classes);
         if errors.is_empty() {
             merged.fn_sigs.absorb(&program.fn_sigs);
-            merged.items.extend(program.items);
+            // The file a class and a function came from, before the merge loses it:
+            // two files can define `class MyMass` with different fields, and the
+            // file a function belongs to is what says which one it means.
+            merged.items.extend(program.items.into_iter().map(|mut item| {
+                match &mut item {
+                    ast::Item::Class(c) => c.file = path.clone(),
+                    ast::Item::Function(f) => f.file = path.clone(),
+                    _ => {}
+                }
+                item
+            }));
         } else {
             failed += 1;
             eprintln!("{}: {}", path, errors[0]);

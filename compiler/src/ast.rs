@@ -116,6 +116,11 @@ pub enum Item {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Function {
     pub name: String,
+    /// The file this function came from, filled in when a whole tree is merged
+    /// into one program. Two files can define the same class name with different
+    /// fields, and the file a function belongs to is what decides which one it
+    /// means.
+    pub file: String,
     pub ret: Type,
     pub params: Vec<Param>,
     /// `...` in the parameter list. The parser sees it, so it records it here
@@ -154,6 +159,8 @@ pub struct VarDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDef {
     pub name: String,
+    /// The file this class came from. See `Function::file`.
+    pub file: String,
     /// `class MyMass:CMass` names the class it extends.
     pub parent: Option<String>,
     pub fields: Vec<VarDecl>,

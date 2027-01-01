@@ -480,6 +480,7 @@ impl<'a> Parser<'a> {
         self.eat(Kind::RBrace);
         let class_item = Item::Class(ClassDef {
             name: name.clone(),
+            file: String::new(),
             parent,
             fields,
             is_union,
@@ -931,6 +932,7 @@ impl<'a> Parser<'a> {
                     };
                     items.push(Item::Function(Function {
                         name: fp_name,
+                        file: String::new(),
                         ret: fp_ty,
                         params,
                         varargs,
@@ -1072,6 +1074,7 @@ impl<'a> Parser<'a> {
                 };
                 items.push(Item::Function(Function {
                     name,
+                    file: String::new(),
                     ret: ty.clone(),
                     params,
                     varargs,

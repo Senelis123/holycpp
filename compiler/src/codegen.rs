@@ -863,6 +863,7 @@ impl Codegen {
         if has_toplevel {
             let f = Function {
                 name: "__toplevel".to_string(),
+                file: String::new(),
                 ret: Type {
                     base: "U0".to_string(),
                     pointers: 0,
