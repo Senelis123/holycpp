@@ -57,6 +57,7 @@ F32 halff(F32 x);
 F32 addf(F32 a, F32 b);
 F32 f9f(F32 a,F32 b,F32 c,F32 d,F32 e,F32 f,F32 g,F32 h,F32 i);
 F32 takef(F32 x);
+I64 *alloclong(I64 v);
 
 F64 Twice(F64 x)
 {
@@ -94,6 +95,11 @@ I64 main()
   // A direct `printf` call, not the print statement: the same placement, spelled
   // out, and refused until now.
   printf("direct %d %f %d\n", 5, 2.5, 6);
+  // A call whose result is assigned, through glibc's malloc: rsp has to be
+  // 16-byte aligned at the call even though the destination is on the stack.
+  I64 *ap;
+  ap = alloclong(7);
+  "alloc=%d\n", ap[0];
   // The C ABI converts an argument to the parameter's type at the call.
   "conv=%f %d %f %f\n", takef(3), takeint(1.9), dmix(2,3), addf(1,2);
   return 0;
