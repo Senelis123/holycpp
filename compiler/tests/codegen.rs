@@ -955,3 +955,17 @@ fn a_float_call_hands_over_and_reads_back_a_vector_register() {
     assert!(a.contains("call twice\n  movq rax, xmm0"), "{}", a);
     assert!(a.contains("movq xmm0, rax\n  call twice"), "{}", a);
 }
+
+#[test]
+fn a_class_with_a_float_field_is_split_across_the_two_register_files() {
+    // `class CS{I64 a; F64 b;};` is one INTEGER eightbyte and one SSE eightbyte
+    // in C: word 0 in rdi, word 1 in xmm0.
+    let a = asm("class CS\n{\n  I64 a;\n  F64 b;\n};\nI64 sumcs(CS s);\nI64 main()\n{\n  CS s;\n  s.a=4;\n  s.b=5.5;\n  return sumcs(s);\n}\n");
+    assert!(a.contains("movq xmm0, rax\n  pop rdi\n  call sumcs"), "{}", a);
+}
+
+#[test]
+fn a_class_with_a_float_field_comes_back_split_too() {
+    let a = asm("class CS\n{\n  I64 a;\n  F64 b;\n};\nCS mkcs();\nI64 main()\n{\n  CS s=mkcs();\n  return s.a;\n}\n");
+    assert!(a.contains("movq rdx, xmm0"), "{}", a);
+}
