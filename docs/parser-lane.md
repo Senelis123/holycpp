@@ -305,9 +305,21 @@ is inside:
 ```
  4  empty                        `#exe{}` in DocFile.HC, CMain.HC x2, CMisc.HC
  6  compiler switches            `Option(OPTf_GLBLS_ON_DATA_HEAP,ON)`, `PassTrace(0)`
+ 6  working directory            `Cd(__DIR__);` and `Cd("..");` in the three Make*.HC files
 23  StreamPrint                  the six predefined macros and DefineStr.HC
  7  code over globals            `if (!kernel_cfg->mount_ide_auto_hd_let) kernel_cfg->mount_ide_auto_hd_let='C';`
 ```
+
+None of the 40 blocks contains `for`, `while`, `do`, `switch`, `goto` or `return`, which
+is what makes a small statement set honest rather than optimistic. The format
+specifiers the blocks actually print are `%d` (14), `%s` (4), `%X` (2), `%0.1f` (1),
+`%D` (1), `%T` (1) and `%C` (1).
+
+`Cd` is the one the first draft of this design missed: those six blocks change the
+compiler's working directory before the `#include` lines that follow, so the
+preprocessor's include search has to honour a compile-time `Cd`, not just a search
+path. That belongs in tier 1 beside `StreamPrint`, because without it the three
+`Make*.HC` files resolve their includes from the wrong directory.
 
 The six predefined macros are all of the `StreamPrint` kind, in `Kernel/KernelA.HH`:
 
@@ -384,3 +396,32 @@ does **not** fix `Demo/Directives.HC` on its own: that file does not include
 `is_constant_body` excludes a body that is not a constant. So `#exe` support needs a
 decision beside it: either a `#exe` macro is shared as a body that runs per use, or
 that file is refused for a reason worth writing down.
+
+## `#exe` tier 1, first slice: the evaluator (2027-01-01)
+
+`src/ct.rs` holds the compile-time evaluator, with the tier-1 subset and a refusal for
+everything else:
+
+- `ct::run(block, clock) -> Result<String, Refusal>` - the text a block printed, or a
+  refusal carrying the line it came from.
+- Values are `Int`, `Float` and `Str`. Expressions are literals and `Now`; anything
+  else is refused by name.
+- `StreamPrint` formats `%d`, `%s`, `%X` and `%f` with the widths and precisions the
+  corpus uses, `StreamDir` prints nothing for now, and `%D`, `%T`, `%C` are refused
+  rather than guessed: those are TempleOS's own date formats, defined in the corpus's
+  `StrPrint`, and the honest order is to read that definition before printing a date.
+- The clock is passed in (`Clock::pinned(seconds)`) so a build can be reproduced and a
+  test can assert exact text. `Now` is a `CDate`; tier 1 uses days from the Unix epoch
+  and says so in the code, because TempleOS counts from year 0 and matching that is
+  part of the date-format work, not of the clock.
+
+Six tests, all on exact text: an empty block prints nothing, a literal prints, `%d` and
+`%s` with two arguments, `Now` reading the pinned clock, `Option(...)` refused with its
+line, `%D` refused rather than guessed.
+
+Not wired yet, and that is the next slice: the preprocessor has to recognise
+`#exe{...}` before the parser, run it at the point of use (so a macro body means the
+use site), splice the printed text, and surface a refusal as a compile error. The
+existing `expand_defines_with` returns tokens only, so the refusal needs a channel
+before the wiring is honest - which is exactly the decision the design says not to
+skip.
