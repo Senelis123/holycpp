@@ -1296,6 +1296,11 @@ impl Codegen {
             Expr::Assign { lhs, .. } => self.expr_type(lhs),
             Expr::Ternary { then, .. } => self.expr_type(then),
             Expr::Comma(list) => list.last().and_then(|e| self.expr_type(e)),
+            // `*p++` is a dereference of the value the increment produced, and that
+            // value has the operand's type: without this the pointee width was
+            // unknown, so a `U8 *` was read eight bytes at a time and the loop walked
+            // past the end of the string.
+            Expr::Postfix { expr, .. } => self.expr_type(expr),
             Expr::Bool(_) => Some(Type::named("Bool", Span::default())),
             Expr::Call { callee, .. } => match &**callee {
                 Expr::Ident(name) => self
@@ -1771,10 +1776,18 @@ impl Codegen {
                                     match value {
                                         SlotValue::Num(v) => match width {
                                             8 => {
+                                                // `mov qword ptr [mem], imm64` is not an
+                                                // instruction: x86 takes at most a
+                                                // sign-extended 32-bit immediate into
+                                                // memory, so a wide value goes through a
+                                                // register. A local float array
+                                                // initialiser hit this and the assembler
+                                                // refused the whole file.
                                                 let _ = writeln!(
                                                     self.out,
-                                                    "  mov qword ptr [rbp{}], {}",
-                                                    at, v
+                                                    "  movabs rax, {}
+  mov [rbp{}], rax",
+                                                    v, at
                                                 );
                                             }
                                             4 => {
@@ -1950,6 +1963,23 @@ impl Codegen {
                         }
                     } else {
                         self.expr(v);
+                        // A float returned where the function promises an integer is
+                        // converted, not reinterpreted: the raw bits of 1.5 came back
+                        // as 0x3FF8000000000000 and the caller read 0. The other
+                        // direction is the same rule.
+                        let expr_is_float = self
+                            .expr_type(v)
+                            .map(|t| matches!(t.base.as_str(), "F64" | "F32"))
+                            .unwrap_or(false);
+                        let ret_is_float = ret
+                            .as_ref()
+                            .map(|t| matches!(t.base.as_str(), "F64" | "F32"))
+                            .unwrap_or(false);
+                        if expr_is_float && !ret_is_float {
+                            self.out.push_str("  movq xmm0, rax\n  cvttsd2si rax, xmm0\n");
+                        } else if !expr_is_float && ret_is_float {
+                            self.out.push_str("  cvtsi2sd xmm0, rax\n  movq rax, xmm0\n");
+                        }
                         // A narrow return type cuts the value to its own width:
                         // `U8 F() {return -1;}` left -1 in rax, so the caller compared
                         // -1 against 255 and answered no.
