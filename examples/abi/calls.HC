@@ -29,6 +29,11 @@ union U
   I64 a;
   F64 b;
 };
+class Holder
+{
+  F64 (*fp)(F64);
+  I64 tag;
+};
 
 I64 add3(I64 a, I64 b, I64 c);
 I64 takeint(I64 a);
@@ -46,6 +51,7 @@ I64 sumii(II s);
 W mkw(F64 v);
 F64 sumw(W w);
 I64 sumu(U u);
+F64 callholder(Holder h, F64 x);
 F64 twice(F64 x);
 
 F64 Twice(F64 x)
@@ -75,5 +81,9 @@ I64 main()
   "u=%d\n", sumu(u);
   F64 (*fp)(F64)=Twice;
   "ind=%f\n", fp(1.5);
+  Holder h;
+  h.fp=Twice;
+  h.tag=5;
+  "holder=%f\n", callholder(h,1.5);
   return 0;
 }
