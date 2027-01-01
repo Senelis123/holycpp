@@ -1,0 +1,45 @@
+/* The C side of the ABI check: compiled by gcc, called from a HolyC program
+   and from an identical C program. Whatever the two callers print must match,
+   which makes gcc itself the oracle for the calling convention. */
+typedef struct { long a; double b; } CS;
+typedef struct { double a; long b; } SI;
+typedef struct { double a; double b; } SS;
+typedef struct { long a; long b; } II;
+typedef struct { long a; double b; long c; } T;
+typedef struct { long *p; long n; } P;
+typedef struct { unsigned char b[3]; double d; } M;
+typedef struct { unsigned char b[15]; } P15;
+typedef struct { long a; unsigned char b; } N;
+typedef struct { double v; } W;
+
+long add3(long a, long b, long c){ return a+b+c; }
+long takeint(long a){ return a+1; }
+double dmix(long a, double b){ return a + b*2; }
+double f9(double a,double b,double c,double d,double e,double f,double g,double h,double i){
+  return a+b+c+d+e+f+g+h+i;
+}
+double mix(long a,long b,long c,long d,long e,long f,long g,double x,double y){
+  return (double)(a+b+c+d+e+f+g) + x*10.0 + y*100.0;
+}
+CS mkcs(long a, double b){ CS s; s.a=a; s.b=b; return s; }
+long sumcs(CS s){ return s.a + (long)s.b; }
+SI mksi(double a, long b){ SI s; s.a=a; s.b=b; return s; }
+double sumsi(SI s){ return s.a + (double)s.b; }
+SS mkss(double a, double b){ SS s; s.a=a; s.b=b; return s; }
+double sumss(SS s){ return s.a + s.b; }
+II mkii(long a, long b){ II s; s.a=a; s.b=b; return s; }
+long sumii(II s){ return s.a + s.b; }
+T mkt(long a, double b, long c){ T t; t.a=a; t.b=b; t.c=c; return t; }
+double sumt(T t){ return t.a + t.b + t.c; }
+P mkp(long *p, long n){ P q; q.p=p; q.n=n; return q; }
+long sump(P q){ return *q.p + q.n; }
+M mkm(unsigned char b, double d){ M m; m.b[0]=b; m.b[1]=0; m.b[2]=0; m.d=d; return m; }
+double summ(M m){ return m.b[0] + m.d; }
+P15 mkp15(unsigned char v){ P15 p; int i; for(i=0;i<15;i++) p.b[i]=v; return p; }
+long firstb(P15 p){ return p.b[0] + p.b[14]; }
+long sumn(N n){ return n.a + n.b; }
+long mid(long a,long b,long c,long d,long e,long f,long g,CS s,long h){
+  return a+b+c+d+e+f+g + s.a + (long)s.b + h;
+}
+W mkw(double v){ W w; w.v=v; return w; }
+double sumw(W w){ return w.v*2.0; }
