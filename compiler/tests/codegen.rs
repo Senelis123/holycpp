@@ -1145,3 +1145,15 @@ fn a_class_name_resolves_to_the_definition_the_using_file_wrote() {
     assert!(errors.is_empty(), "codegen errors: {:?}", errors);
     assert!(text.contains("add rax, 8"), "{}", text);
 }
+
+#[test]
+fn a_function_address_in_an_initialiser_is_data() {
+    // `&Fn` in a global initialiser is the address of code, which is what the slot
+    // wants. `Demo/Lectures/PCIInterrupts.HC` builds its interrupt vector table this
+    // way, and refusing the address sent the whole list to `__toplevel`, where an
+    // initialiser list cannot be written: the file lost its assembly over it.
+    let a = asm("U0 A()\n{\n}\nU0 B()\n{\n}\nI64 v[2]={&A,&B};\nU0 Main()\n{\n}\n");
+    assert!(a.contains("  .quad A\n"), "{}", a);
+    assert!(a.contains("  .quad B\n"), "{}", a);
+    assert!(!a.contains(".zero 16"), "the slots are filled, not zeroed:\n{}", a);
+}
