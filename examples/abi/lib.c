@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 /* The C side of the ABI check: compiled by gcc, called from a HolyC program
    and from an identical C program. Whatever the two callers print must match,
    which makes gcc itself the oracle for the calling convention. */
@@ -82,3 +84,8 @@ float f9f(float a,float b,float c,float d,float e,float f,float g,float h,float 
   return a+b+c+d+e+f+g+h+i;
 }
 float takef(float x){ return x*3.0f; }
+
+/* A pointer returned through glibc's malloc: the call that first showed rsp was
+   eight bytes off 16 at a call whose result is assigned, which faults inside
+   malloc's aligned move. */
+long *alloclong(long v){ long *p = (long *)malloc(sizeof(long)); *p = v; return p; }
