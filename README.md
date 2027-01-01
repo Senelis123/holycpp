@@ -255,7 +255,10 @@ and the probe sweep stays at 565 pass. What changes is the code a short call emi
 parameters it did not name used to pass whatever happened to be in the registers, which is
 a silent wrong answer the compiler cannot see. A name the mirror declares twice with
 different parameter lists is left alone, because the default then may belong to the other
-declaration. `examples/defaultarg.HC`, gcc-verified at 42.
+declaration. The 599 calls that are left as they are still pass whatever the registers
+hold, which is the wrong answer and not a refusal: a probe that declares `I64 b=B`
+before `#define B 40` and calls `Add(0)` exits 1 instead of 42. `examples/defaultarg.HC`,
+gcc-verified at 42.
 
 The largest single refusal inside that gap is measurable and mostly not the compiler's: of
 the 63 "this member access needs a type" misses the files report counts, 50 name `DocPut`
