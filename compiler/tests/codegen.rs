@@ -569,12 +569,14 @@ fn a_global_initialiser_is_data_and_not_zeros() {
 }
 
 #[test]
-fn a_global_initialiser_the_backend_cannot_write_is_refused() {
-    let (_, errors) = compile(&program("I64 n=5;\nI64 m=n;\nI64 main(){ return m; }\n"));
-    assert!(
-        !errors.is_empty(),
-        "a value that is not a constant has to be refused, not written as zero"
-    );
+fn a_global_initialiser_that_is_not_data_runs_when_the_file_loads() {
+    // `I64 m=n;` reads another global, so it is not data. HolyC runs it when the file
+    // is loaded: the storage starts as zeros and `__toplevel` makes the assignment,
+    // which is why this is not a refusal and not a silent zero either.
+    let a = asm("I64 n=5;\nI64 m=n;\nI64 main(){ return m; }\n");
+    assert!(a.contains(".globl __toplevel"), "{}", a);
+    assert!(a.contains("call __toplevel"), "{}", a);
+    assert!(a.contains("mov rax, [rip+n]"), "{}", a);
 }
 
 #[test]
