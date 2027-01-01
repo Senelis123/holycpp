@@ -15,7 +15,7 @@ arithmetic probe.
 
 | File | What it gives you |
 | --- | --- |
-| `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease` |
+| `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease`, and `Scratch`/`ScratchBegin`/`ScratchEnd` for a region a pass throws away |
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree` |
@@ -83,7 +83,7 @@ ok   test_lex (79 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
 ok   test_math (39 lines)
-ok   test_mem (18 lines)
+ok   test_mem (20 lines)
 ok   test_rmap (16 lines)
 ok   test_smap (19 lines)
 ok   test_smapr (16 lines)
@@ -119,7 +119,7 @@ ok   test_lex agrees with gcc (79 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
-ok   test_mem agrees with gcc (18 lines)
+ok   test_mem agrees with gcc (20 lines)
 ok   test_rmap agrees with gcc (16 lines)
 ok   test_smap agrees with gcc (19 lines)
 ok   test_smapr agrees with gcc (16 lines)
@@ -129,11 +129,24 @@ ok   test_vec agrees with gcc (24 lines)
 all 11 stdlib tests agree with gcc
 ```
 
-That is 319 lines of agreement across eleven tests. Two of the lines caught
+That is 321 lines of agreement across eleven tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
 call first and print second rather than leaning on argument order.
+
+A pass that needs a temporary region says so:
+
+```c
+Scratch sc;
+ScratchBegin(&sc);
+... build whatever the pass needs ...
+ScratchEnd(&sc);
+```
+
+Everything allocated between the two calls is gone, and the rest of the arena is
+untouched. A parser that allocates a syntax tree per expression and throws it away has
+exactly this shape.
 
 ## The examples
 

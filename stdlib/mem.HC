@@ -102,4 +102,23 @@ U0 MemRelease(I64 mark)
   hc_mem_used = mark;
 }
 
+
+// A scratch region: a pass that builds temporary structures and throws them away says so
+// with two calls instead of carrying a mark around. Nesting is one region per variable,
+// which is the rule the arena has always had.
+class Scratch
+{
+  I64 mark;
+};
+
+U0 ScratchBegin(Scratch *s)
+{
+  s->mark = MemMark();
+}
+
+U0 ScratchEnd(Scratch *s)
+{
+  MemRelease(s->mark);
+}
+
 #endif

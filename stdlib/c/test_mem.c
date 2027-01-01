@@ -98,6 +98,12 @@ int main(void)
   mem_release(-5);
   printf("release_negative %ld\n", used);
   check(used == 0, 11);
+  mark = mem_mark();
+  a = mem_alloc(50);
+  printf("used_in_scratch %ld\n", used);
+  mem_release(mark);
+  printf("used_after_scratch %ld\n", used);
+  check(used == 0, 12);
   free(pool);
   return fails ? 1 : 42;
 }

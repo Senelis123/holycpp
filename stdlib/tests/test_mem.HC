@@ -15,6 +15,7 @@ I64 Main()
 {
   U8 *a, *b, *c, *big;
   I64 i, zeros, distinct, mark;
+  Scratch sc;
   MemInit();
   "used0 %d\n", MemUsed();
   a = MemAlloc(1);
@@ -66,6 +67,12 @@ I64 Main()
   MemRelease(-5);
   "release_negative %d\n", MemUsed();
   Check(MemUsed() == 0, 11);
+  ScratchBegin(&sc);
+  a = MemAlloc(50);
+  "used_in_scratch %d\n", MemUsed();
+  ScratchEnd(&sc);
+  "used_after_scratch %d\n", MemUsed();
+  Check(MemUsed() == 0, 12);
   if (fails)
     return 1;
   return 42;
