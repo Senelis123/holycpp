@@ -1078,3 +1078,34 @@ fn a_concatenated_literal_is_one_address() {
     assert!(a.contains(".byte 97"), "{}", a);
     assert!(a.contains(".byte 98"), "{}", a);
 }
+
+#[test]
+fn a_files_top_level_statements_run_before_the_entry() {
+    // HolyC runs a file's top-level statements when the file is loaded, and this
+    // backend used to drop them without a word: `I64 g=1; g=5; I64 main(){return g;}`
+    // compiled and returned 1. They are a function of their own, and the entry point
+    // calls it before its body.
+    let a = asm("I64 g=1;\ng=5;\nI64 main()\n{\n  return g;\n}\n");
+    assert!(a.contains(".globl __toplevel"), "{}", a);
+    let entry = a.find("main:").unwrap_or(0);
+    let call = a.find("call __toplevel").unwrap_or(0);
+    assert!(call > entry, "the entry must call __toplevel first: {}", a);
+}
+
+#[test]
+fn a_file_without_top_level_statements_gets_no_toplevel_function() {
+    // A `call __toplevel` with no such function is an undefined symbol at link time,
+    // so the function and the call are both only there when there is something in it.
+    let a = asm("I64 main()\n{\n  return 0;\n}\n");
+    assert!(!a.contains("__toplevel"), "{}", a);
+}
+
+#[test]
+fn a_holyc_main_runs_the_top_level_statements_too() {
+    // `Main` is reached through the C entry point this backend writes, and the call
+    // to the top-level code is inside `Main`, so both spellings behave the same.
+    let a = asm("I64 g=1;\ng=5;\nU0 Main()\n{\n}\n");
+    assert!(a.contains(".globl Main"), "{}", a);
+    assert!(a.contains("call __toplevel"), "{}", a);
+    assert!(a.contains("call Main"), "{}", a);
+}
