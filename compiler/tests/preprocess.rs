@@ -286,7 +286,7 @@ fn a_compile_time_block_is_replaced_by_what_it_printed() {
     let tokens = lex(src).expect("lex");
     let expanded = holycpp::preprocess::expand_defines(&tokens, src);
     let (out, refusals) =
-        holycpp::preprocess::run_exe(&expanded, holycpp::ct::Clock::pinned(0.0));
+        holycpp::preprocess::run_exe(&expanded, holycpp::ct::Clock::pinned(0.0), "test.HC");
     assert!(refusals.is_empty(), "{:?}", refusals);
     let texts: Vec<&str> = out.iter().map(|t| t.text.as_str()).collect();
     assert!(!texts.contains(&"exe"), "{:?}", texts);
@@ -298,7 +298,7 @@ fn a_compile_time_block_it_cannot_run_is_refused_with_its_line() {
     let src = "U0 F()\n{\n  #exe{Option(OPTf_GLBLS_ON_DATA_HEAP,ON);}\n}\n";
     let tokens = lex(src).expect("lex");
     let (_, refusals) =
-        holycpp::preprocess::run_exe(&tokens, holycpp::ct::Clock::pinned(0.0));
+        holycpp::preprocess::run_exe(&tokens, holycpp::ct::Clock::pinned(0.0), "test.HC");
     assert_eq!(refusals.len(), 1, "{:?}", refusals);
     assert_eq!(refusals[0].span.start.line, 3);
     assert!(refusals[0].message.contains("Option"), "{}", refusals[0].message);
