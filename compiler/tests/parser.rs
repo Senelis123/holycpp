@@ -362,3 +362,27 @@ fn an_unnamed_union_with_a_declarator_becomes_a_field() {
     assert_eq!(u.fields.len(), 1);
     assert_eq!(u.fields[0].name, "w");
 }
+
+#[test]
+fn a_statement_that_assigns_to_a_name_that_is_also_a_class() {
+    // `I64 C;` declares a variable while `C` names a class; `C=2;` is an
+    // assignment, not a declaration of type C.
+    let items = items("class C\n{\n  I64 v;\n};\nI64 main()\n{\n  I64 C;\n  C=2;\n  return C+40;\n}\n");
+    let mut main = None;
+    for item in &items {
+        if let Item::Function(f) = item {
+            if f.name == "main" {
+                main = Some(f);
+            }
+        }
+    }
+    let f = main.expect("main");
+    let body = f.body.as_ref().expect("body");
+    let stmts = match body {
+        Stmt::Block(items) => items,
+        other => panic!("body is not a block: {:?}", other),
+    };
+    assert_eq!(stmts.len(), 3, "{:?}", stmts);
+    assert!(matches!(stmts[0], Stmt::Decl(_)));
+    assert!(matches!(stmts[1], Stmt::Expr(_)), "the second statement is an assignment");
+}
