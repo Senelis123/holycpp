@@ -62,12 +62,18 @@ a HolyC program against gcc-compiled C, same shapes on both sides: `dmix(2,1.5)`
 change every shape that carries a scalar float answers what gcc answers. The corpus does not
 move: 359 compiled, 2,932 refusals, 116/116 examples, 573 probes.
 
-What is still not the C ABI: a class with a float field, passed or returned by value.
-`class CS{I64 a; F64 b;};` is one INTEGER eightbyte and one SSE eightbyte in C, and this backend
-hands over both words in integer registers. Measured: after a call that leaves 5.0 in `xmm0`,
-gcc answers 11 for `sumcs(mkcs(4,7.5))` and this backend answers 9 - and it answers 11 by luck
-when `xmm0` happens to hold the right number, which is how the first version of that probe
-looked like a pass. Splitting a class by eightbyte is the next piece of this.
+A class with a float field is now split the way C splits it: one word per register file.
+`class CS{I64 a; F64 b;};` is an INTEGER eightbyte and an SSE eightbyte, so `CS` arrives as
+`rdi` plus `xmm0`, comes back the same way, and `class SI{F64 a; I64 b;};` the other way round.
+The classification walks the class layout eightbyte by eightbyte - a word whose fields are all
+floats goes in a vector register, a word with anything else in it in an integer one - on the
+caller side, the callee side, the return, and the stack spill. Measured against gcc by linking
+the two together, same program on both sides: `sumcs(mkcs(4,7.5))` answers 11, `mksi`/`sumsi`
+answers 3.5, `mkss`/`sumss` answers 3.75, `mkii`/`sumii` answers 7, and the earlier probe's
+`dmix(2,1.5)` and `add3(1,2,3)` still answer what gcc answers. Before this the same probe
+answered 9 for 11 - and it answered 11 by luck whenever `xmm0` happened to hold the right
+number, which is how its first version looked like a pass. The corpus does not move: 359
+compiled, 2,932 refusals, 116/116 examples, 573 probes.
 
 `examples/switch.HC` classifies numbers through a switch and sums the answers: the binary
 exits with 159. `examples/floats.HC` halves a float, compares it, adds to it and casts the
@@ -292,7 +298,7 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 199 tests and all 116
+(the null-pointer fix further down took them to 359 and 2,932), all 201 tests and all 116
 examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
 pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
