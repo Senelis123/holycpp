@@ -169,6 +169,19 @@ class Gen:
             self.emit("  t = t + (I64)c.w;")
             self.emit("  return t & %s;" % MASK32)
             self.emit("}")
+        # A class holding a function pointer, called through the field: the shape
+        # the ABI probe covers by hand.
+        self.lines.append("")
+        self.emit("class H")
+        self.emit("{")
+        self.emit("  I64 (*fp)(I64);")
+        self.emit("  I64 tag;")
+        self.emit("};")
+        self.lines.append("")
+        self.emit("I64 Twice(I64 x)")
+        self.emit("{")
+        self.emit("  return (x * 2) & %s;" % MASK32)
+        self.emit("}")
         self.lines.append("")
         self.emit("I64 main()")
         self.emit("{")
@@ -180,7 +193,8 @@ class Gen:
                              "ptrfield", "sizeof", "udiv", "chain",
                              "fncall", "fncall", "recursion", "recursion",
                              "fptr", "classarray", "deepnest", "conv",
-                             "conv"])
+                             "conv", "switchdefault", "nestedbreak",
+                             "classarrayptr", "classfptr", "floatmix"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -360,6 +374,69 @@ class Gen:
                 else:
                     self.emit("%s = fi(%s, 1.5);" % (r.choice(self.ints),
                                                      self.expr_int()))
+            elif kind == "switchdefault" and self.ints:
+                # a `default` and a case that falls into it
+                self.emit("switch ((I64)%s %% 3)" % r.choice(self.ints))
+                self.emit("{")
+                self.emit("  case 0:")
+                self.emit("    %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                self.emit("    break;")
+                self.emit("  case 1:")
+                self.emit("    %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                self.emit("  default:")
+                self.emit("    %s = (%s + 1) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("}")
+            elif kind == "nestedbreak" and self.ints:
+                # `break` leaving the inner loop only
+                a = r.choice(self.ints)
+                self.emit("for (I64 nb%d=0; nb%d<3; nb%d=nb%d+1)" %
+                          (step, step, step, step))
+                self.emit("{")
+                self.emit("  for (I64 nc%d=0; nc%d<3; nc%d=nc%d+1)" %
+                          (step, step, step, step))
+                self.emit("  {")
+                self.emit("    if (nc%d == 1)" % step)
+                self.emit("    {")
+                self.emit("      break;")
+                self.emit("    }")
+                self.emit("    %s = (%s + nc%d) & %s;" % (a, a, step, MASK32))
+                self.emit("  }")
+                self.emit("}")
+            elif kind == "classarrayptr" and self.classes:
+                # an array of classes written through a pointer
+                name, fields = self.classes[0]
+                self.emit("%s ca%d[3];" % (name, step))
+                self.emit("%s *cap%d = ca%d;" % (name, step, step))
+                self.emit("for (I64 ci%d=0; ci%d<3; ci%d=ci%d+1)" %
+                          (step, step, step, step))
+                self.emit("{")
+                self.emit("  cap%d[ci%d].x = (I64)ci%d + %s;" %
+                          (step, step, step, r.choice(self.ints)))
+                self.emit("  cap%d[ci%d].y = cap%d[ci%d].x * 2;" %
+                          (step, step, step, step))
+                self.emit("}")
+                self.emit("%s = (ca%d[0].x + ca%d[2].y) & %s;" %
+                          (r.choice(self.ints), step, step, MASK32))
+            elif kind == "classfptr":
+                # a function pointer held in a class field and called through it
+                self.emit("H fh%d;" % step)
+                self.emit("fh%d.fp = Twice;" % step)
+                self.emit("fh%d.tag = %d;" % (step, r.randrange(0, 50)))
+                self.emit("%s = (fh%d.fp(%s) + fh%d.tag) & %s;" %
+                          (r.choice(self.ints), step, r.randrange(0, 40), step, MASK32))
+            elif kind == "floatmix" and self.floats:
+                # `F64` arithmetic with several operators, kept in a bounded range
+                f = r.choice(self.floats)
+                self.emit("%s = (%s + 1.5) * 2.0 - 0.5 / 1.25;" % (f, f))
+                self.emit("if (%s > 1000.0)" % f)
+                self.emit("{")
+                self.emit("  %s = %s - 1000.0;" % (f, f))
+                self.emit("}")
+                if self.ints:
+                    self.emit("%s = %s + (F64)(%s & 15);" %
+                              (r.choice(self.floats), f, r.choice(self.ints)))
             elif kind == "conv" and self.floats and self.ints:
                 # An argument whose type is not the parameter's: C converts it at
                 # the call, so a double handed to an `I64` parameter arrives
