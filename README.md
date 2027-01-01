@@ -231,7 +231,10 @@ A `U64` converted to a double came out negative above 2^63. `(F64)(U64)0xFFFFFFF
 differential generator found it in a program that folded a `U64` into an `F64` and printed it. The
 unsigned form - halve, convert, double back - is emitted for a `U64` source in a cast, in an
 argument conversion and beside a double in an arithmetic expression, and `(F64)0x8000000000000000`
-now answers 9223372036854775808.000000 the way gcc does.
+now answers 9223372036854775808.000000 the way gcc does. An argument conversion needs the same rule
+as a cast, or the callee receives a signed reading of an unsigned value: `F64 tof(F64 x); U64
+a=0xFFFFFFFFFFFFFFDE; tof(a)` answers 36893488147419103232.000000, which is what gcc answers for the
+same program.
 
 A call whose result is assigned left the stack eight bytes off 16-byte alignment at the call,
 which nothing noticed until a stdlib lane linked a real `malloc`: the assignment pushes the
