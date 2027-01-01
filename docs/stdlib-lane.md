@@ -215,19 +215,20 @@ exponent operator, `switch [b]`, hole arguments, a comma list of initialisers wi
 braces, a comma list as a `for` step, and bare assembly instructions (`PUSHFD` on its own
 line with no semicolon) whose list is copied from the compiler's own.
 
-The corpus files are the next honest step. Four of the five now parse to exactly the
+The corpus files are the next honest step, and all five of them now parse to exactly the
 compiler's counts:
 
 ```
 ok   ACInit.HC: 7 functions, 145 statements
 ok   BgtFile.HC: 3 functions, 140 statements
+ok   CExts.HC: 22 functions, 0 statements
 ok   DocFile.HC: 12 functions, 326 statements
 ok   DocPutS.HC: 9 functions, 328 statements
-FAIL CExts.HC: compiler 22 functions 5 statements, stdlib 22 functions 0 statements
+5 files agree, 0 differ, 0 skipped
 ```
 
-`ACInit.HC`, `BgtFile.HC`, `DocFile.HC` and `DocPutS.HC` are 145, 140, 326 and 328
-statements of real TempleOS code. What got them there:
+Those are 145, 140, 0, 326 and 328 statements of real TempleOS code, and every one of the
+five now counts the same on both sides. What got them there:
 
 - A type of more than one word. `_extern CMP_TEMPLATES U32 cmp_templates[1];` names a macro,
   a type and a variable, and the parser decides where the type ends by counting the names
@@ -243,14 +244,15 @@ statements of real TempleOS code. What got them there:
   `let _ = self.parse_stmt();`), so its counter never sees one. The handler stays in this
   tree; only the count follows the compiler, which is what took `ACInit.HC` from 147 to 145.
 
-`CExts.HC` is the one file left, and the difference is in the compiler's parser rather than
-in this one. For `_extern CMP_TEMPLATES U32 cmp_templates[1];` it reads `_extern` as a memory
-attribute, wants the type where the macro is, and recovers by reading the line as a
-statement: `holycpp parse` on that single line prints "2 items, 0 functions, 1 statements",
-where a declaration is one item and no statements. This parser reads the declaration, which
-is the shape the file means, so the two counts differ by exactly those five lines. Codegen is
-not affected - `_extern U32 ext[1];` followed by `ext[0]=1;` builds, and the store reaches
-`lea rax, [rip+ext]`.
+`CExts.HC` was the last hold-out and the gap was in the compiler's parser, not in this one:
+a run of attributes in front of a built-in type (`_extern CMP_TEMPLATES U32 x[1];`,
+`SYS_CODE_BP U32 **x;`) was not read as an attribute run, so the line fell into recovery and
+became a statement item - `holycpp parse` on that one line said "2 items, 0 functions,
+1 statements" where a declaration is one item and no statements. It was reported with the
+boundary measured line by line (an Ident type after the attribute worked, a built-in type did
+not) and fixed in the compiler in `1ed1345`, "Read an attribute in front of a built-in type",
+and `8fefa08`, "Read a run of attributes before a built-in type". `CExts.HC` now counts 22
+functions and 0 statements on both sides, and this parser needed no change for it.
 
 `tests/test_parse_shapes.HC` is the test that holds the new shapes still: five snippets, each
 parsed on its own, with the counts `holycpp parse` prints for the same text. The first of the
