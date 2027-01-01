@@ -309,6 +309,13 @@ is `$IB` sprite data, which needs DolDoc to run at compile time. In `holycpp fil
 initialiser blocks nine of the 507 files by itself, and the shape is an array of pointers
 holding sprites next to plain nulls:
 `U8 *imgs[GT_ENTRIES_NUM]={NULL,NULL,NULL,$IB,"<NOT>",BI=1$,...}`, Apps/Logic/Logic.HC:72.
+
+The size of that prize is measurable without taking it: a build that wrote a zero into every
+global initialiser it cannot represent - the silent wrong answer this compiler refuses - takes
+`holycpp files` from 359 compiled files to 392 and the project's refusals from 2,932 to 2,892.
+So thirty-three files wait on sprite data and the handful of other initialisers that are not
+constants, and `$IB` is the largest piece of work left that is not a host name or a merge
+artifact. The measurement is in this paragraph because the change itself is not in the tree.
 The compiled count stayed at
 340 then, because those files refuse other constructs too; the project's backend refusals
 fell from 2,966 to 2,963.
