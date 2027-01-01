@@ -123,3 +123,27 @@ build the array. Recorded here, not started.
 declares them at all, so nothing the front end does will make those files compile.
 Stubbing them would be inventing a declaration, which is the one thing this corpus
 exists to prevent.
+
+## 2027-01-01 (third step): the quote character, and a statement that is one string
+
+Two bugs from the same probing, both in the front end, both measured the same way.
+
+`'\''` read as zero. `parse_char` stripped every trailing quote with
+`trim_end_matches`, so the literal `'\''` became a lone backslash and its value fell
+through to 0. `if (c=='\'')` therefore never matched and `"q=%d\n",'\'';` printed 0.
+Fourteen lines in the mirror write that literal (`DocHighlight.HC`, `PsalmodyMain.HC`,
+`ACDictGen.HC` among them). One quote is stripped at each end now, and `\xNN` - which
+the lexer already accepted - reads as the byte it names instead of the letter `x`.
+A test pins 39, 92, 10, 97 and 65 for `'\''`, `'\\'`, `'\n'`, `'a'` and `'\x41'`.
+
+`"text\n";` on its own printed nothing. The parser left a statement that is a single
+string as a bare string value, and the backend reads a print as a comma expression
+that starts with a string, so the value was computed and thrown away. A statement
+that is one string is now that comma expression with one element. Probed with
+`U0 Main() { if (1) { "yes\n"; } "end\n"; }`, which printed nothing before and prints
+both lines now.
+
+Measured: corpus unchanged at `507 read, 507 parsed, 507 type-checked, 367 compiled`
+(the two bugs do not decide whether a file compiles), tests 212 -> 214. Printing and
+a comparison are the two things a language has to get right before anything else is
+worth measuring, so they are worth a fix that moves no corpus number.
