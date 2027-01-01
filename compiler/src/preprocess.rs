@@ -542,10 +542,18 @@ pub fn expand_defines_with(
         // a macro after a dot rewrites the field's name and the file stops
         // compiling, which is one reason sharing macros across the tree broke
         // fifty files the first time it was tried.
-        let after_member = matches!(
-            out.last().map(|t: &Token| t.kind),
-            Some(Kind::Dot) | Some(Kind::Arrow)
-        );
+        //
+        // A dot that is the second half of `...` is not a member access. HolyC
+        // writes a case range as `case A...B:`, and both ends are constants: the
+        // upper bound used to be read as a field name and left unexpanded, so
+        // `case IET_REL_I0...IET_IMM_I64:` reached the backend as a name no
+        // declaration answers. `s.flags` still is a field, because the dot in
+        // front of it does not follow another dot.
+        let after_member = match out.last().map(|t: &Token| t.kind) {
+            Some(Kind::Arrow) => true,
+            Some(Kind::Dot) => out.len() < 2 || out[out.len() - 2].kind != Kind::DotDot,
+            _ => false,
+        };
         // HolyC joins a run of string literals into one, and a number in the middle
         // of such a run is not text. A constant from another file landing there
         // (`"A" CFG_DBG_DISTRO "B"` with 9 elsewhere) would turn a string into a
