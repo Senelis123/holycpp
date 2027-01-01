@@ -175,6 +175,14 @@ writes `#include "SpriteEd"`. That
 matters because a TempleOS file is a fragment: without its headers, a compiler sees names
 it has no way to resolve, and the honest answer is to say so.
 
+A leading `/` was tried as the image's root rather than this machine's, so that
+`/Kernel/KernelA.HH` would also be looked for under the directory of the file that
+includes it. It finds 21 more headers - the reports of a missing one drop from 66 to 45 -
+and the rest of the kernel comes with them: the compiled count falls from 345 to 344, the
+semantic errors rise from 1,973 to 1,976 and the project's backend refusals from 2,950 to
+3,137. So a leading slash is still joined as an absolute path and the header is reported
+missing, and this measurement is the reason.
+
 `holycpp project <dir>` treats a whole tree as one program, which is close to how
 TempleOS is built: its source is one namespace, and most files carry no `#include` at all
 because they expect everything else to be present. It is an approximation, and the place
