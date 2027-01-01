@@ -304,7 +304,11 @@ fifty-two files had globals the backend was zeroing. A pointer slot now takes an
 as well as a number - a string literal, `&global`, or a function's name - so
 `U8 *names[]={"one","two"}` and `I64 (*fn)(I64)=Twice` are data the assembler resolves,
 and `examples/globptr.HC` exits 237 built either way. What is still refused in that class
-is `$IB` sprite data, which needs DolDoc to run at compile time. The compiled count stayed at
+is `$IB` sprite data, which needs DolDoc to run at compile time. In `holycpp files` that one
+initialiser blocks nine of the 507 files by itself, and the shape is an array of pointers
+holding sprites next to plain nulls:
+`U8 *imgs[GT_ENTRIES_NUM]={NULL,NULL,NULL,$IB,"<NOT>",BI=1$,...}`, Apps/Logic/Logic.HC:72.
+The compiled count stayed at
 340 then, because those files refuse other constructs too; the project's backend refusals
 fell from 2,966 to 2,963.
 
