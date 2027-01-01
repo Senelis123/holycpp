@@ -39,8 +39,9 @@ enum ArgConv {
     None,
     /// A float narrowed to a four-byte `F32` parameter.
     Narrow,
-    /// An integer converted to a floating parameter; the flag narrows it to `F32`.
-    IntToFloat(bool),
+    /// An integer converted to a floating parameter: the first flag narrows it to
+    /// `F32`, the second converts a `U64` the unsigned way.
+    IntToFloat(bool, bool),
     /// A float truncated to an integer parameter.
     FloatToInt,
 }
@@ -924,6 +925,26 @@ impl Codegen {
         self.out.push_str(
             "  mov rcx, rax\n  shr rcx, 1\n  and rax, 1\n  or rcx, rax\n  cvtsi2sd xmm0, rcx\n  addsd xmm0, xmm0\n",
         );
+        let _ = writeln!(self.out, ".Ldone{}:", n);
+    }
+
+    /// An integer in rax as a double in `dest`: the unsigned way when the source is a
+    /// `U64` whose top bit may be set. The argument-conversion path needs the same
+    /// rule the cast does, or an argument is converted as if it were signed.
+    fn int_to_double_in(&mut self, dest: &str, unsigned64: bool) {
+        if !unsigned64 {
+            let _ = writeln!(self.out, "  cvtsi2sd {}, rax", dest);
+            return;
+        }
+        let n = self.label;
+        self.label += 1;
+        let _ = writeln!(self.out, "  test rax, rax\n  js .Lneg{}", n);
+        let _ = writeln!(self.out, "  cvtsi2sd {}, rax", dest);
+        let _ = writeln!(self.out, "  jmp .Ldone{}", n);
+        let _ = writeln!(self.out, ".Lneg{}:", n);
+        self.out
+            .push_str("  mov rcx, rax\n  shr rcx, 1\n  and rax, 1\n  or rcx, rax\n");
+        let _ = writeln!(self.out, "  cvtsi2sd {}, rcx\n  addsd {}, {}", dest, dest, dest);
         let _ = writeln!(self.out, ".Ldone{}:", n);
     }
 
@@ -4238,7 +4259,10 @@ impl Codegen {
                                     ArgConv::None
                                 }
                             } else {
-                                ArgConv::IntToFloat(Self::is_f32(p))
+                                ArgConv::IntToFloat(
+                                    Self::is_f32(p),
+                                    arg_ty[i].as_ref().map(Self::is_u64).unwrap_or(false),
+                                )
                             }
                         } else if Self::is_int_scalar(p) && af {
                             ArgConv::FloatToInt
@@ -4249,7 +4273,7 @@ impl Codegen {
                     .collect();
                 let sse_scalar: Vec<bool> = (0..args.len())
                     .map(|i| match conv[i] {
-                        ArgConv::IntToFloat(_) => true,
+                        ArgConv::IntToFloat(..) => true,
                         ArgConv::FloatToInt => false,
                         _ => arg_ty[i]
                             .as_ref()
@@ -4347,8 +4371,8 @@ impl Codegen {
                             ArgConv::Narrow => self.out.push_str(
                                 "  movq xmm15, rax\n  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n  push rax\n",
                             ),
-                            ArgConv::IntToFloat(narrow) => {
-                                self.out.push_str("  cvtsi2sd xmm15, rax\n");
+                            ArgConv::IntToFloat(narrow, unsigned64) => {
+                                self.int_to_double_in("xmm15", unsigned64);
                                 if narrow {
                                     self.out
                                         .push_str("  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n");
@@ -4439,8 +4463,9 @@ impl Codegen {
                                     dest, dest, dest
                                 );
                             }
-                            ArgConv::IntToFloat(narrow) => {
-                                let _ = writeln!(self.out, "  pop rax\n  cvtsi2sd {}, rax", dest);
+                            ArgConv::IntToFloat(narrow, unsigned64) => {
+                                self.out.push_str("  pop rax\n");
+                                self.int_to_double_in(dest, unsigned64);
                                 if narrow {
                                     let _ = writeln!(self.out, "  cvtsd2ss {}, {}", dest, dest);
                                 }
