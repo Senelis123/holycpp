@@ -30,6 +30,21 @@ impl std::fmt::Display for CodegenError {
     }
 }
 
+/// How an argument's value has to change to become the parameter's type. The C ABI
+/// converts at the call, so an integer handed to a float parameter travels as a
+/// float and a float handed to an integer parameter travels as an integer; the
+/// alternative is a value the callee reads from a register nobody wrote.
+#[derive(Clone, Copy, PartialEq)]
+enum ArgConv {
+    None,
+    /// A float narrowed to a four-byte `F32` parameter.
+    Narrow,
+    /// An integer converted to a floating parameter; the flag narrows it to `F32`.
+    IntToFloat(bool),
+    /// A float truncated to an integer parameter.
+    FloatToInt,
+}
+
 pub struct Codegen {
     out: String,
     errors: Vec<CodegenError>,
@@ -1359,6 +1374,46 @@ impl Codegen {
     /// out of a call and widened on the way back in, at every boundary.
     fn is_f32(ty: &Type) -> bool {
         ty.pointers == 0 && ty.array.is_none() && ty.base == "F32"
+    }
+
+    /// A parameter that is a floating scalar, whatever the argument is.
+    fn ty_is_float(ty: &Type) -> bool {
+        ty.pointers == 0 && ty.array.is_none() && (ty.base == "F64" || ty.base == "F32")
+    }
+
+    /// A parameter that is an integer scalar.
+    fn is_int_scalar(ty: &Type) -> bool {
+        ty.pointers == 0
+            && ty.array.is_none()
+            && matches!(
+                ty.base.as_str(),
+                "I0" | "I8" | "I16" | "I32" | "I64" | "U0" | "U8" | "U16" | "U32" | "U64" | "Bool"
+            )
+    }
+
+    /// The type a call's argument has to become: the callee's parameter type when
+    /// every declaration of the name agrees about it, and nothing when they do not.
+    /// A name declared twice with different types gets no conversion, because
+    /// guessing which declaration the callee was compiled from is worse than
+    /// passing the bits as they are.
+    fn param_type(&self, name: &str, index: usize) -> Option<Type> {
+        let chosen = self
+            .signatures
+            .get(name)
+            .or_else(|| self.prelude_signatures.get(name))
+            .and_then(|p| p.get(index))?
+            .ty
+            .clone();
+        for params in self.signature_alts.get(name).into_iter().flatten() {
+            if let Some(p) = params.get(index) {
+                if Self::ty_is_float(&p.ty) != Self::ty_is_float(&chosen)
+                    || Self::is_int_scalar(&p.ty) != Self::is_int_scalar(&chosen)
+                {
+                    return None;
+                }
+            }
+        }
+        Some(chosen)
     }
 
     fn expr_type(&self, expr: &Expr) -> Option<Type> {
@@ -3960,28 +4015,57 @@ impl Codegen {
                 // goes on the stack, and so does everything after it. A class in
                 // memory never takes a register and never ends that run.
                 let arg_ty: Vec<Option<Type>> = args.iter().map(|a| self.expr_type(a)).collect();
-                let sse_scalar: Vec<bool> = arg_ty
-                    .iter()
-                    .map(|t| t.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false))
+                // The C ABI converts an argument to the parameter's type at the
+                // call, so both the register file and the value follow the
+                // callee's declaration where there is one: `takef(3)` hands over a
+                // float, `takeint(1.5)` hands over 1, and `halff(3.0)` hands an
+                // `F64` expression to an `F32` parameter as a four-byte float.
+                let pty: Vec<Option<Type>> =
+                    (0..args.len()).map(|i| self.param_type(name, i)).collect();
+                let conv: Vec<ArgConv> = (0..args.len())
+                    .map(|i| {
+                        if mem[i].is_some() || words[i] != 1 {
+                            return ArgConv::None;
+                        }
+                        let p = match &pty[i] {
+                            Some(p) => p,
+                            None => return ArgConv::None,
+                        };
+                        let af = arg_ty[i]
+                            .as_ref()
+                            .map(|t| self.is_sse_scalar(t))
+                            .unwrap_or(false);
+                        if Self::ty_is_float(p) {
+                            if af {
+                                if Self::is_f32(p) {
+                                    ArgConv::Narrow
+                                } else {
+                                    ArgConv::None
+                                }
+                            } else {
+                                ArgConv::IntToFloat(Self::is_f32(p))
+                            }
+                        } else if Self::is_int_scalar(p) && af {
+                            ArgConv::FloatToInt
+                        } else {
+                            ArgConv::None
+                        }
+                    })
+                    .collect();
+                let sse_scalar: Vec<bool> = (0..args.len())
+                    .map(|i| match conv[i] {
+                        ArgConv::IntToFloat(_) => true,
+                        ArgConv::FloatToInt => false,
+                        _ => arg_ty[i]
+                            .as_ref()
+                            .map(|t| self.is_sse_scalar(t))
+                            .unwrap_or(false),
+                    })
                     .collect();
                 let class_words: Vec<Option<Vec<bool>>> = arg_ty
                     .iter()
                     .map(|t| t.as_ref().and_then(|t| self.class_sse_words(t)))
                     .collect();
-                // An `F32` parameter is a four-byte float at the C ABI, and the
-                // narrowing follows the callee's declaration rather than the
-                // argument's own type: `halff(3.0)` hands an `F64` expression to an
-                // `F32` parameter and still has to give it a float.
-                let sse_narrow: Vec<bool> = match self
-                    .signatures
-                    .get(name)
-                    .or_else(|| self.prelude_signatures.get(name))
-                {
-                    Some(ps) => (0..args.len())
-                        .map(|i| ps.get(i).map(|p| Self::is_f32(&p.ty)).unwrap_or(false))
-                        .collect(),
-                    None => vec![false; args.len()],
-                };
                 let mut reg_count = if ret_mem.is_some() { 1 } else { 0 };
                 let mut sse_count = 0usize;
                 let mut spilled = false;
@@ -4059,12 +4143,30 @@ impl Codegen {
                         }
                         self.out.push_str("  push qword ptr [rax+8]\n");
                         self.out.push_str("  push qword ptr [rax]\n");
-                    } else if sse_narrow[i] {
-                        // A stack `F32` is a four-byte float in an eight-byte slot.
+                    } else if conv[i] != ArgConv::None {
+                        // A converted argument on the stack still occupies a full
+                        // eight-byte slot: a double, an integer, or a four-byte
+                        // float in the low half of it.
                         self.expr(arg);
-                        self.out.push_str(
-                            "  movq xmm15, rax\n  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n  push rax\n",
-                        );
+                        match conv[i] {
+                            ArgConv::Narrow => self.out.push_str(
+                                "  movq xmm15, rax\n  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n  push rax\n",
+                            ),
+                            ArgConv::IntToFloat(narrow) => {
+                                self.out.push_str("  cvtsi2sd xmm15, rax\n");
+                                if narrow {
+                                    self.out
+                                        .push_str("  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n");
+                                } else {
+                                    self.out.push_str("  movq rax, xmm15\n");
+                                }
+                                self.out.push_str("  push rax\n");
+                            }
+                            ArgConv::FloatToInt => self.out.push_str(
+                                "  movq xmm15, rax\n  cvttsd2si rax, xmm15\n  push rax\n",
+                            ),
+                            ArgConv::None => {}
+                        }
                     } else {
                         self.expr(arg);
                         self.out.push_str("  push rax\n");
@@ -4099,7 +4201,7 @@ impl Codegen {
                 // call cannot clobber one already computed: a float lands in the next
                 // xmm register, an integer in the next integer one.
                 let mut pops: Vec<String> = Vec::new();
-                let mut nar: Vec<bool> = Vec::new();
+                let mut pconv: Vec<ArgConv> = Vec::new();
                 let mut ir = if ret_mem.is_some() { 1 } else { 0 };
                 let mut sr = 0usize;
                 for i in 0..args.len() {
@@ -4108,7 +4210,7 @@ impl Codegen {
                     }
                     if sse_scalar[i] {
                         pops.push(format!("xmm{}", sr));
-                        nar.push(sse_narrow[i]);
+                        pconv.push(conv[i]);
                         sr += 1;
                     } else {
                         for w in 0..words[i] {
@@ -4118,11 +4220,11 @@ impl Codegen {
                                 .unwrap_or(false);
                             if is_sse {
                                 pops.push(format!("xmm{}", sr));
-                                nar.push(false);
+                                pconv.push(ArgConv::None);
                                 sr += 1;
                             } else {
                                 pops.push(ARG_REGS[ir].to_string());
-                                nar.push(false);
+                                pconv.push(if w == 0 { conv[i] } else { ArgConv::None });
                                 ir += 1;
                             }
                         }
@@ -4130,18 +4232,41 @@ impl Codegen {
                 }
                 for (k, dest) in pops.iter().enumerate().rev() {
                     if dest.starts_with("xmm") {
-                        if nar[k] {
-                            // C wants a four-byte float in the register for an `F32`.
-                            let _ = writeln!(
-                                self.out,
-                                "  pop rax\n  movq {}, rax\n  cvtsd2ss {}, {}",
-                                dest, dest, dest
-                            );
-                        } else {
-                            let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                        match pconv[k] {
+                            ArgConv::None => {
+                                let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                            }
+                            ArgConv::Narrow => {
+                                // C wants a four-byte float for an `F32` parameter.
+                                let _ = writeln!(
+                                    self.out,
+                                    "  pop rax\n  movq {}, rax\n  cvtsd2ss {}, {}",
+                                    dest, dest, dest
+                                );
+                            }
+                            ArgConv::IntToFloat(narrow) => {
+                                let _ = writeln!(self.out, "  pop rax\n  cvtsi2sd {}, rax", dest);
+                                if narrow {
+                                    let _ = writeln!(self.out, "  cvtsd2ss {}, {}", dest, dest);
+                                }
+                            }
+                            ArgConv::FloatToInt => {
+                                let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                            }
                         }
                     } else {
-                        let _ = writeln!(self.out, "  pop {}", dest);
+                        match pconv[k] {
+                            ArgConv::FloatToInt => {
+                                let _ = writeln!(
+                                    self.out,
+                                    "  pop rax\n  movq xmm15, rax\n  cvttsd2si {}, xmm15",
+                                    dest
+                                );
+                            }
+                            _ => {
+                                let _ = writeln!(self.out, "  pop {}", dest);
+                            }
+                        }
                     }
                 }
                 if ret_mem.is_some() {
