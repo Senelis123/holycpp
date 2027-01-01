@@ -51,6 +51,7 @@ pub struct Codegen {
     /// another file has that file's macros expanded in it, so it is the copy to use
     /// when this file's own prototype still names a macro it never defined.
     prelude_signatures: std::collections::HashMap<String, Vec<crate::ast::Param>>,
+    signature_conflict: std::collections::HashSet<String>,
     /// Every function's parameters, so an argument the caller left out - HolyC
     /// writes `FileFind("~/x",,FUF_JUST_DIRS)` - can be given the default the
     /// declaration carries instead of a zero.
@@ -119,6 +120,7 @@ impl Codegen {
             globals: std::collections::HashMap::new(),
             returns: std::collections::HashMap::new(),
             prelude_signatures: std::collections::HashMap::new(),
+            signature_conflict: std::collections::HashSet::new(),
             signatures: std::collections::HashMap::new(),
             typedefs: std::collections::HashMap::new(),
             constants: std::collections::HashMap::new(),
@@ -528,6 +530,15 @@ impl Codegen {
     fn collect_signatures(&mut self, program: &Program) {
         for item in &program.items {
             if let Item::Function(f) = item {
+                if let Some(existing) = self.signatures.get(&f.name) {
+                    // Two files can declare the same name with different parameter
+                    // lists. Filling an argument then pastes a default that may
+                    // belong to the other declaration, so such a name is left
+                    // exactly as its call wrote it.
+                    if existing.len() != f.params.len() {
+                        self.signature_conflict.insert(f.name.clone());
+                    }
+                }
                 self.signatures.insert(f.name.clone(), f.params.clone());
             }
         }
@@ -3257,6 +3268,8 @@ impl Codegen {
                 // source wrote it; a trailing argument left out is a different
                 // question, measured in the README and not done here.
                 let mut filled: Vec<Expr> = args.clone();
+                let mut trailing_filled = 0usize;
+                let mut trailing_kept = 0usize;
                 if let Expr::Ident(name) = &**callee {
                     if let Some(params) = self.signatures.get(name).cloned() {
                         for (index, arg) in args.iter().enumerate() {
@@ -3277,7 +3290,40 @@ impl Codegen {
                                 filled[index] = value;
                             }
                         }
+                        // A trailing argument the caller leaves out takes the
+                        // declaration's default as well, but only up to the first
+                        // default that cannot be pasted here: past that the arity
+                        // stays exactly as the source wrote it.
+                        if params.len() > filled.len() && !self.signature_conflict.contains(name) {
+                            for index in filled.len()..params.len() {
+                                let own = params.get(index).and_then(|p| p.default.clone());
+                                let from_prelude = self
+                                    .prelude_signatures
+                                    .get(name)
+                                    .and_then(|p| p.get(index))
+                                    .and_then(|p| p.default.clone());
+                                let chosen = match own {
+                                    Some(value) if self.default_usable(&value) => Some(value),
+                                    _ => from_prelude.filter(|value| self.default_usable(value)),
+                                };
+                                match chosen {
+                                    Some(value) => {
+                                        filled.push(value);
+                                        trailing_filled += 1;
+                                    }
+                                    None => {
+                                        trailing_kept += 1;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
+                if std::env::var("HOLYC_DEBUG_TRAILING").is_ok()
+                    && (trailing_filled > 0 || trailing_kept > 0)
+                {
+                    eprintln!("TRAILING {} filled {} kept", trailing_filled, trailing_kept);
                 }
                 let args = &filled;
                 // `ToI64(x)`, `ToF64(x)` and the rest are HolyC's casts written as
