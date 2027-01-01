@@ -261,9 +261,9 @@ the default comes from the first one whose expression this compilation can paste
 mirror that fills 8,894 trailing arguments and stops at 597 defaults that no declaration of
 that function can resolve here, leaving those calls at the arity the source wrote. The
 compiled count stayed 345 and the project's refusals stayed 2,950 when that was measured
-(the null-pointer fix further down took them to 359 and 2,932), all 187 tests and all 109
-examples pass, 359 files still assemble with 0 refused, and the probe sweep stays at 565
-pass. What changes is the code a short call emits: the parameters it did not name used to
+(the null-pointer fix further down took them to 359 and 2,932), all 187 tests and all 110
+examples pass, 359 files still assemble with 0 refused, and the probe sweep stayed at 565
+pass at the time (567 after the class-string fix below). What changes is the code a short call emits: the parameters it did not name used to
 pass whatever happened to be in the registers, which is a silent wrong answer the compiler
 cannot see. A name the mirror declares twice with different parameter lists is left alone,
 because the default then may belong to the other declaration, and the 597 calls that stay
@@ -321,6 +321,14 @@ not the silent wrong answer the path exists to avoid. Measured: the compiled cou
 345 to 359, the project's backend refusals from 2,950 to 2,932, the assembled files from 345
 to 359 with none refused, and the tests, the examples and the probe sweep are unchanged.
 `examples/globalnull.HC`, gcc-verified at 42.
+
+A global class instance takes its text the same way a table of rows does. `class N{U8 name[8];
+I64 v;}; N gn={"abc",5};` was refused as a value that is not a constant, because the row walk
+that writes a string into a byte field ran only for an array of classes, not for one instance
+of one. On the mirror nothing moves - no file uses that shape - but two of the hand-written
+probes did, so the probe sweep goes from 565 pass and 8 refusals to 567 and 6, and the
+ladder stays at 359 compiled, 2,932 refusals, 359 assembled. `examples/classstr.HC`,
+gcc-verified at 42.
 
 Two silent wrong answers turned up while proving the pointer shapes. A global pointer used
 as a value was taken as its own address, so `*pg` returned the pointer instead of what it
