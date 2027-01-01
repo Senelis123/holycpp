@@ -24,6 +24,11 @@ class W
 {
   F64 v;
 };
+union U
+{
+  I64 a;
+  F64 b;
+};
 
 I64 add3(I64 a, I64 b, I64 c);
 I64 takeint(I64 a);
@@ -40,6 +45,13 @@ II mkii(I64 a, I64 b);
 I64 sumii(II s);
 W mkw(F64 v);
 F64 sumw(W w);
+I64 sumu(U u);
+F64 twice(F64 x);
+
+F64 Twice(F64 x)
+{
+  return x*2.0;
+}
 
 I64 main()
 {
@@ -58,5 +70,10 @@ I64 main()
   "ii=%d\n", sumii(ii);
   W w=mkw(3.25);
   "w=%f\n", sumw(w);
+  U u;
+  u.a=7;
+  "u=%d\n", sumu(u);
+  F64 (*fp)(F64)=Twice;
+  "ind=%f\n", fp(1.5);
   return 0;
 }
