@@ -123,6 +123,7 @@ check grid 138
 check globdata 170
 # Values at file scope: a scalar, a byte array and a two-dimension array.
 check globalinit 203
+check globalnull 42
 # A global that holds an address: a string literal, &g, a function's name, and an
 # index into an array of pointers.
 check globptr 237
