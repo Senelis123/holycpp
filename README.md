@@ -241,6 +241,14 @@ That took `holycpp files` from 380 to 382 compiled and the project's backend ref
 2,659, measured on that commit; the include resolution that landed after it moved the ladder
 again, and the counts further down are the ones to trust.
 
+A `$...$` DolDoc command is a string, and in a global initialiser it is the address of that
+text. `U8 *imgs[GT_ENTRIES_NUM]={NULL,$IB,"<NOT>",BI=1$,...}` is how the mirror writes its icon
+tables, and the pointer path only knew a string literal, an address and a function name, so the
+whole table was refused as "a value that is not a constant" - twelve files had no assembly over
+it. Measured: `holycpp files` goes from 350 to 371 compiled and the project's backend refusals
+from 3,099 to 3,081. Checked that the stored value is the text: `names[1]` prints
+`$IB,"<NOT>",BI=1$` and `names[1][0]` is 36, the `$`.
+
 A print with no format takes the value's own: `"" x;` prints an `I64` as its decimal, a float as
 `%f`, and a `U8*` as the text it points at. That was refused as a concatenation the backend cannot
 build, which it is not - the empty literal in front is what makes the statement a print, and the
@@ -529,7 +537,7 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
 the 507 files parse, 1,976 semantic errors are reported, and the backend refuses
-3,099 constructs. The largest single group in both is still the duplicate class names: five
+3,081 constructs. The largest single group in both is still the duplicate class names: five
 field collisions account for 380 of the semantic errors and six for 439 of the backend
 refusals, and `holycpp files` reports none of them, because each file is compiled with the
 classes written next to it. Every one of those numbers is printed by the tool rather than claimed
@@ -539,7 +547,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
-350 compiled to assembly. The gap between 496 and 350 is where the
+371 compiled to assembly. The gap between 496 and 371 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
