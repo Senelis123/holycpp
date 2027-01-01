@@ -669,10 +669,18 @@ impl<'a> Parser<'a> {
             // `SYS_CODE_BP U32 x[1];` is an attribute in front of a built-in type:
             // the first name is not a type and the second one is, so the statement
             // is a declaration and not two expressions in a row.
+            // An attribute run in front of a type. The run can be one name
+            // (`_extern CMP_TEMPLATES U32 x;` has `_extern` skipped already) or two
+            // (`A_B B_C U32 x[1];`), and what follows the type can be a name or a
+            // star (`SYS_CODE_BP U32 *x;`). Each shape used to fall through to the
+            // expression parser and leave a stray statement behind.
             Kind::Ident
                 if !self.is_known_type(&self.peek_token().text)
-                    && self.is_type_start(self.peek_at(1))
-                    && matches!(self.peek_at(2), Kind::Ident) =>
+                    && ((self.is_type_start(self.peek_at(1))
+                        && matches!(self.peek_at(2), Kind::Ident | Kind::Star))
+                        || (matches!(self.peek_at(1), Kind::Ident)
+                            && self.is_type_start(self.peek_at(2))
+                            && matches!(self.peek_at(3), Kind::Ident | Kind::Star))) =>
             {
                 true
             }
