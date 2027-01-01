@@ -1513,10 +1513,15 @@ impl Codegen {
                     // pointer's target. Without it a class the call returned had no
                     // type, and `t[1]=f(7)` was refused as "a class of 24 bytes cannot
                     // be assigned from a single value".
+                    // A call through a variable is a call through a function
+                    // pointer, and the declaration `Big (*f)(I64)` gives the return
+                    // type as the pointer's target. That used to be read only when
+                    // the target was a class, so `F64 (*p)(F64)` had no type at all:
+                    // the result was placed in an integer register and a `%f` print
+                    // of it read whatever happened to be left in xmm0.
                     .or_else(|| {
                         let t = self.expr_type(&Expr::Ident(name.clone()))?;
-                        if t.pointers == 1 && t.array.is_none() && self.class_size(&t.base).is_some()
-                        {
+                        if t.pointers == 1 && t.array.is_none() {
                             Some(Type {
                                 pointers: 0,
                                 ..t
@@ -3599,20 +3604,60 @@ impl Codegen {
                             })
                         });
                     let ret_slot = ret_mem.map(|size| self.mem_temp(size));
+                    // The two register files are counted apart here as they are in a
+                    // direct call: a float takes the next xmm register whatever the
+                    // integer registers are doing.
+                    let arg_ty: Vec<Option<Type>> =
+                        args.iter().map(|a| self.expr_type(a)).collect();
+                    let sse_scalar: Vec<bool> = arg_ty
+                        .iter()
+                        .map(|t| t.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false))
+                        .collect();
+                    let class_words: Vec<Option<Vec<bool>>> = arg_ty
+                        .iter()
+                        .map(|t| t.as_ref().and_then(|t| self.class_sse_words(t)))
+                        .collect();
                     let mut n = if ret_mem.is_some() { 1 } else { 0 };
+                    let mut sse_count = 0usize;
                     let mut spilled = false;
+                    let mut spilled_sse = false;
                     let mut on_stack = vec![false; args.len()];
                     let mut stack_words = 0usize;
                     for (i, count) in words.iter().enumerate() {
                         if let Some(size) = mem[i] {
                             on_stack[i] = true;
                             stack_words += ((size + 7) / 8) as usize;
-                        } else if !spilled && n + count <= INDIRECT_REGS.len() {
-                            n += count;
+                        } else if sse_scalar[i] {
+                            if !spilled_sse && sse_count < 8 {
+                                sse_count += 1;
+                            } else {
+                                spilled_sse = true;
+                                on_stack[i] = true;
+                                stack_words += 1;
+                            }
                         } else {
-                            spilled = true;
-                            on_stack[i] = true;
-                            stack_words += count;
+                            let want_sse = class_words[i]
+                                .as_ref()
+                                .map(|v| v.iter().filter(|b| **b).count())
+                                .unwrap_or(0);
+                            let want_int = count - want_sse;
+                            let int_ok = want_int == 0
+                                || (!spilled && n + want_int <= INDIRECT_REGS.len());
+                            let sse_ok =
+                                want_sse == 0 || (!spilled_sse && sse_count + want_sse <= 8);
+                            if int_ok && sse_ok {
+                                n += want_int;
+                                sse_count += want_sse;
+                            } else {
+                                if !int_ok {
+                                    spilled = true;
+                                }
+                                if !sse_ok {
+                                    spilled_sse = true;
+                                }
+                                on_stack[i] = true;
+                                stack_words += count;
+                            }
                         }
                     }
                     // The address waits in a frame slot: a stack argument now sits
@@ -3671,10 +3716,66 @@ impl Codegen {
                             self.out.push_str("  push rax\n");
                         }
                     }
-                    for reg in INDIRECT_REGS.iter().enumerate().take(n).rev() {
-                        let _ = writeln!(self.out, "  pop {}", reg.1);
+                    let mut pops: Vec<String> = Vec::new();
+                    let mut ir = if ret_mem.is_some() { 1 } else { 0 };
+                    let mut sr = 0usize;
+                    for i in 0..args.len() {
+                        if on_stack[i] {
+                            continue;
+                        }
+                        if sse_scalar[i] {
+                            pops.push(format!("xmm{}", sr));
+                            sr += 1;
+                        } else {
+                            for w in 0..words[i] {
+                                let is_sse = class_words[i]
+                                    .as_ref()
+                                    .map(|v| v.get(w).copied().unwrap_or(false))
+                                    .unwrap_or(false);
+                                if is_sse {
+                                    pops.push(format!("xmm{}", sr));
+                                    sr += 1;
+                                } else {
+                                    pops.push(INDIRECT_REGS[ir].to_string());
+                                    ir += 1;
+                                }
+                            }
+                        }
+                    }
+                    for dest in pops.iter().rev() {
+                        if dest.starts_with("xmm") {
+                            let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", dest);
+                        } else {
+                            let _ = writeln!(self.out, "  pop {}", dest);
+                        }
+                    }
+                    if ret_mem.is_some() {
+                        self.out.push_str("  pop rdi\n");
                     }
                     let _ = writeln!(self.out, "  mov r11, [rbp{}]\n  call r11", slot);
+                    let ret_ty = self
+                        .expr_type(callee)
+                        .filter(|t| t.pointers == 1 && t.array.is_none())
+                        .map(|t| Type {
+                            pointers: 0,
+                            ..t
+                        });
+                    if ret_ty.as_ref().map(|t| self.is_sse_scalar(t)).unwrap_or(false) {
+                        self.out.push_str("  movq rax, xmm0\n");
+                    } else if let Some(sw) = ret_ty.as_ref().and_then(|t| self.class_sse_words(t)) {
+                        if sw.len() == 2 {
+                            match (sw[0], sw[1]) {
+                                (false, true) => self.out.push_str("  movq rdx, xmm0\n"),
+                                (true, false) => {
+                                    self.out.push_str("  movq rdx, rax\n  movq rax, xmm0\n")
+                                }
+                                (true, true) => {
+                                    self.out.push_str("  movq rdx, xmm1\n  movq rax, xmm0\n")
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
                     if stack_words > 0 {
                         let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
                     }
