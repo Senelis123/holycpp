@@ -21,7 +21,7 @@ HOLYC = os.environ.get(
                  "..", "compiler", "target", "release", "holycpp"))
 OUT = os.environ.get("DIFFGEN_OUT", "/tmp/diffgen")
 
-INT_TYPES = ["I64", "U8", "U16", "U32", "U64"]
+INT_TYPES = ["I64", "U8", "U16", "U32", "U64", "I8", "I16", "I32"]
 MASK32 = "(0x7FFFFFFF)"
 
 
@@ -131,7 +131,8 @@ class Gen:
             kind = r.choice(["assign_int", "assign_float", "if", "loop",
                              "array", "class", "call", "ptr", "while",
                              "dowhile", "switch", "string", "nested",
-                             "mixed"])
+                             "mixed", "fall", "nestedloop", "ptrptr",
+                             "ptrfield", "sizeof", "udiv", "chain"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -233,6 +234,65 @@ class Gen:
                 self.emit("%s = ((%s)%s %s (%s)%s) & %s;" %
                           (r.choice(self.ints), a, r.choice(self.ints), op, b,
                            r.choice(self.ints), MASK32))
+            elif kind == "fall":
+                v = "f%d" % step
+                self.emit("I64 %s = %s & 3;" % (v, self.expr_int()))
+                self.emit("switch (%s)" % v)
+                self.emit("{")
+                self.emit("  case 0:")
+                self.emit("    %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                self.emit("  case 1:")
+                self.emit("    %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                self.emit("    break;")
+                self.emit("  default:")
+                self.emit("    %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                self.emit("}")
+            elif kind == "nestedloop":
+                a = "n%d" % step
+                b = "m%d" % step
+                self.emit("I64 %s = 0;" % a)
+                self.emit("for (I64 %s=0; %s<3; %s=%s+1)" % (a, a, a, a))
+                self.emit("{")
+                self.emit("  for (I64 %s=0; %s<3; %s=%s+1)" % (b, b, b, b))
+                self.emit("  {")
+                self.emit("    if (%s == 1) continue;" % b)
+                self.emit("    if (%s == 2) break;" % a)
+                self.emit("    %s = (%s + %s) & %s;" % (r.choice(self.ints),
+                                                         r.choice(self.ints), b, MASK32))
+                self.emit("  }")
+                self.emit("}")
+            elif kind == "ptrptr":
+                v = "v%d" % step
+                self.emit("I64 %s = %s & 1023;" % (v, self.expr_int()))
+                self.emit("I64 *p%d = &%s;" % (step, v))
+                self.emit("I64 **q%d = &p%d;" % (step, step))
+                self.emit("%s = (%s) + (**q%d) + (*(*q%d));" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step))
+            elif kind == "ptrfield" and self.classes:
+                name, fields = r.choice(self.classes)
+                self.emit("%s cv%d;" % (name, step))
+                self.emit("%s *cp%d = &cv%d;" % (name, step, step))
+                self.emit("cp%d->x = %s;" % (step, self.expr_int()))
+                self.emit("cp%d->y = cp%d->x + %s;" % (step, step, self.expr_int()))
+                self.emit("%s = cv%d.x + cv%d.y;" % (r.choice(self.ints), step, step))
+            elif kind == "sizeof":
+                name, fields = r.choice(self.classes) if self.classes else (None, None)
+                if name is not None and r.random() < 0.5:
+                    self.emit("%s = %s + (I64)sizeof(%s);" % (r.choice(self.ints),
+                                                              r.choice(self.ints), name))
+                else:
+                    t = r.choice(["I64", "U8", "U16", "U32", "U64", "F64"])
+                    self.emit("%s = %s + (I64)sizeof(%s);" % (r.choice(self.ints),
+                                                              r.choice(self.ints), t))
+            elif kind == "udiv":
+                op = r.choice(["/", "%"])
+                self.emit("%s = ((U64)%s %s ((U64)(%s & 31) + 1)) & %s;" %
+                          (r.choice(self.ints), self.expr_int(), op,
+                           self.expr_int(), MASK32))
+            elif kind == "chain":
+                self.emit("%s = (((I64)%s < (I64)%s) < (I64)%s) + %s;" %
+                          (r.choice(self.ints), r.choice(self.ints),
+                           self.expr_int(), self.expr_int(), self.expr_int()))
         # fold everything into one answer, kept in 0..127 so it is an exit code
         parts = ["(%s & 63)" % v for v in self.ints]
         if self.floats:
@@ -247,7 +307,9 @@ def wrap_c(body):
     import re
     head = ["typedef long I64;", "typedef unsigned char U8;",
             "typedef unsigned short U16;", "typedef unsigned int U32;",
-            "typedef unsigned long U64;", "typedef double F64;"]
+            "typedef unsigned long U64;", "typedef double F64;",
+            "typedef signed char I8;", "typedef short I16;",
+            "typedef int I32;"]
     # HolyC's `class Name { ... };` is C's `typedef struct { ... } Name;`
     body = re.sub(r"class (\w+)\s*\n\s*\{\n(.*?)\n\s*\};",
                   lambda m: "typedef struct\n{\n%s\n} %s;" % (m.group(2), m.group(1)),
