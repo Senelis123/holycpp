@@ -63,6 +63,10 @@ pub struct ClassInfo {
     pub fields: HashMap<String, Type>,
     pub parent: Option<String>,
     pub span: Span,
+    /// The file this class was defined in. Six classes in the corpus share the
+    /// name `MySpring` and two share `MyMass`, with different fields, so a class
+    /// name alone does not say what a field access means.
+    pub file: String,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +82,12 @@ pub struct Sema {
     /// file's own definition replaces them instead of colliding with them.
     from_prelude: std::collections::HashSet<String>,
     symbols: HashMap<String, Symbol>,
+    /// Every definition of each class name, kept instead of collapsed: the file a
+    /// function belongs to decides which one its member access means.
+    class_variants: HashMap<String, Vec<ClassInfo>>,
+    /// The file the item being checked came from, so a member access can ask for
+    /// the class its own file defines before one from elsewhere in the tree.
+    current_file: String,
     errors: Vec<SemaError>,
     stats: Stats,
     /// Loop depth and switch depth, so `break` and `case` can be placed.
@@ -102,6 +112,8 @@ impl Sema {
     pub fn new() -> Self {
         Sema {
             symbols: HashMap::new(),
+            class_variants: HashMap::new(),
+            current_file: String::new(),
             errors: Vec::new(),
             stats: Stats::default(),
             loops: 0,
@@ -160,6 +172,7 @@ impl Sema {
                 Item::Function(f) => {
                     if let Some(body) = &f.body {
                         self.current = f.span;
+                        self.current_file = f.file.clone();
                         // The parameters the source wrote, then the names HolyC
                         // binds for `...`: a body that reads `argc` is reading a
                         // declared name, not an unresolved one.
@@ -187,6 +200,36 @@ impl Sema {
     }
 
     // ---- pass one: what the file defines ---------------------------------
+
+    /// The class a member access means: the one defined in the same file, else the
+    /// one in the nearest directory, else any of them. TempleOS has one namespace
+    /// and no cross-file rule, and in practice a file that uses `MyMass` means the
+    /// `MyMass` written beside it, so the using file wins.
+    fn class_for(&self, name: &str) -> Option<ClassInfo> {
+        let variants = self.class_variants.get(name)?;
+        if variants.len() == 1 {
+            return variants.first().cloned();
+        }
+        let dir = |path: &str| {
+            std::path::Path::new(path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let mine = dir(&self.current_file);
+        variants
+            .iter()
+            .find(|c| !c.file.is_empty() && c.file == self.current_file)
+            .or_else(|| {
+                variants
+                    .iter()
+                    .find(|c| !c.file.is_empty() && dir(&c.file) == mine)
+            })
+            // With no file to go on, the last definition still wins, which is what
+            // the single-symbol table did before the variants were kept.
+            .or_else(|| variants.last())
+            .cloned()
+    }
 
     fn collect(&mut self, item: &Item) {
         match item {
@@ -242,14 +285,17 @@ impl Sema {
                 }
                 self.stats.classes += 1;
                 if !c.name.is_empty() {
-                    self.symbols.insert(
-                        c.name.clone(),
-                        Symbol::Class(ClassInfo {
-                            fields,
-                            parent: c.parent.clone(),
-                            span: c.span,
-                        }),
-                    );
+                    let info = ClassInfo {
+                        fields,
+                        parent: c.parent.clone(),
+                        span: c.span,
+                        file: c.file.clone(),
+                    };
+                    self.class_variants
+                        .entry(c.name.clone())
+                        .or_default()
+                        .push(info.clone());
+                    self.symbols.insert(c.name.clone(), Symbol::Class(info));
                 }
             }
             Item::Enum(e) => {
@@ -528,7 +574,7 @@ impl Sema {
                 };
                 if let Some(t) = base_type {
                     if t.pointers == 0 {
-                        if let Some(Symbol::Class(info)) = self.symbols.get(&t.base).cloned() {
+                        if let Some(info) = self.class_for(&t.base) {
                             self.stats.members_checked += 1;
                             // `class MyMass:CMass` inherits the parent's fields, so a
                             // miss here is only a miss once the parents are asked too.
@@ -542,14 +588,7 @@ impl Sema {
                                 if depth > 16 {
                                     break;
                                 }
-                                current = class
-                                    .parent
-                                    .as_ref()
-                                    .and_then(|p| self.symbols.get(p).cloned())
-                                    .and_then(|s| match s {
-                                        Symbol::Class(c) => Some(c),
-                                        _ => None,
-                                    });
+                                current = class.parent.as_ref().and_then(|p| self.class_for(p));
                             }
                             self.error(info.span, format!("{} has no field {}", t.base, name));
                             return None;

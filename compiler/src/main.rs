@@ -1066,7 +1066,7 @@ fn tree_context(
             // and that was hiding the kernel's `CTextGlbls text` from `CharDemo.HC`
             // beside it, which then reported `U32 has no field font`.
             tree_items.extend(program.items.iter().filter_map(|item| {
-                let kept = match item {
+                let mut kept = match item {
                     ast::Item::Class(_) | ast::Item::Decl(_) => Some(item.clone()),
                     ast::Item::Function(f) => Some(ast::Item::Function(ast::Function {
                         body: None,
@@ -1074,6 +1074,15 @@ fn tree_context(
                     })),
                     _ => None,
                 };
+                // The prelude keeps the file each item came from, so a file that
+                // defines its own `MyMass` is not handed a header's `MyMass`.
+                if let Some(item) = kept.as_mut() {
+                    match item {
+                        ast::Item::Class(c) => c.file = path.clone(),
+                        ast::Item::Function(f) => f.file = path.clone(),
+                        _ => {}
+                    }
+                }
                 kept.map(|item| (dir.clone(), is_header, item))
             }));
         }
