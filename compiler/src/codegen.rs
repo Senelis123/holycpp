@@ -3690,21 +3690,68 @@ impl Codegen {
             // with a string literal prints it with the values that follow.
             Expr::Comma(list) if matches!(list.first(), Some(Expr::Str(_))) => {
                 const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
-                for arg in list.iter().skip(ARG_REGS.len()).rev() {
+                // The C ABI hands a double over in xmm0..xmm7, not in an integer
+                // register, and printf reads a `%f` from there. A print that put
+                // 1.5 in rsi printed 0.000000, so each argument is placed by its
+                // type: a float goes in the next vector register, everything else
+                // in the next integer one, and `al` counts the vectors used.
+                let mut dest: Vec<Option<String>> = Vec::new();
+                let mut ints = 0usize;
+                let mut floats = 0usize;
+                for arg in list.iter() {
+                    let is_float = !matches!(arg, Expr::Str(_))
+                        && matches!(self.expr_type(arg), Some(t)
+                            if t.pointers == 0 && t.array.is_none()
+                                && (t.base == "F64" || t.base == "F32"));
+                    if is_float {
+                        // Past xmm7 a float goes on the stack, the way C does
+                        // it; it does not fall back to an integer register.
+                        if floats < 8 {
+                            dest.push(Some(format!("xmm{}", floats)));
+                            floats += 1;
+                        } else {
+                            dest.push(None);
+                        }
+                    } else if ints < ARG_REGS.len() {
+                        dest.push(Some(ARG_REGS[ints].to_string()));
+                        ints += 1;
+                    } else {
+                        dest.push(None);
+                    }
+                }
+                let on_stack: Vec<usize> =
+                    (0..list.len()).filter(|i| dest[*i].is_none()).collect();
+                let pad = on_stack.len() % 2;
+                if pad == 1 {
+                    // Keep rsp 16-byte aligned at the call: printf reads a
+                    // double with a 16-byte-aligned move and faults otherwise.
+                    self.out.push_str("  sub rsp, 8\n");
+                }
+                for &i in on_stack.iter().rev() {
+                    self.expr(&list[i]);
+                    self.out.push_str("  push rax\n");
+                }
+                for (i, arg) in list.iter().enumerate() {
+                    if dest[i].is_none() {
+                        continue;
+                    }
                     self.expr(arg);
                     self.out.push_str("  push rax\n");
                 }
-                for arg in list.iter().take(ARG_REGS.len()) {
-                    self.expr(arg);
-                    self.out.push_str("  push rax\n");
+                for i in (0..list.len()).rev() {
+                    match &dest[i] {
+                        Some(reg) if reg.starts_with("xmm") => {
+                            let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", reg);
+                        }
+                        Some(reg) => {
+                            let _ = writeln!(self.out, "  pop {}", reg);
+                        }
+                        None => {}
+                    }
                 }
-                for reg in ARG_REGS.iter().take(list.len().min(ARG_REGS.len())).rev() {
-                    let _ = writeln!(self.out, "  pop {}", reg);
-                }
-                self.out.push_str("  mov al, 0\n  call printf\n");
-                let extra = list.len().saturating_sub(ARG_REGS.len());
-                if extra > 0 {
-                    let _ = writeln!(self.out, "  add rsp, {}", extra * 8);
+                let _ = writeln!(self.out, "  mov al, {}\n  call printf", floats);
+                if !on_stack.is_empty() || pad == 1 {
+                    let _ = writeln!(self.out, "  add rsp, {}", 8 * (on_stack.len() + pad));
                 }
             }
             // `a, b` runs `a` for its effect and its value is `b`. HolyC uses it
