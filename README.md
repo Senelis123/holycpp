@@ -207,8 +207,9 @@ dot, where it names a field rather than a macro. A file also sees the classes wr
 several programs define the same class name differently: `Unit` is a checkers piece in one
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
 that is 507 files, 1,296,925 tokens, 10,460 top-level items, 6,348 functions, 605 classes,
-1,309 globals, 40,159 checked calls and 71,868 checked member accesses, in about fourteen
-seconds of wall time on this machine and under two seconds of CPU. Every one of
+1,309 globals, 40,159 checked calls and 71,868 checked member accesses, in about seven
+seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
+on its own, in about twelve. Every one of
 the 507 files parses, 1,973 semantic errors are reported, and the backend refuses
 2,932 constructs; every one of those numbers is printed by the tool rather than claimed
 here, and they are re-read from the tool each time this paragraph is touched.
