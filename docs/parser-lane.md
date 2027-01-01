@@ -147,3 +147,38 @@ Measured: corpus unchanged at `507 read, 507 parsed, 507 type-checked, 367 compi
 (the two bugs do not decide whether a file compiles), tests 212 -> 214. Printing and
 a comparison are the two things a language has to get right before anything else is
 worth measuring, so they are worth a fix that moves no corpus number.
+
+## 2027-01-01 (fourth step): the names a `...` function binds
+
+HolyC passes the extra arguments of a function declared with `...` as a count and an
+array, and the body reads them as `argc` and `argv` without declaring anything. The
+parser recorded `varargs` and stopped there, so every one of those bodies named two
+things the tree never declared: 24 of the 507 files stop at the backend on `argc`,
+and `argv` is refused 83 times across the tree.
+
+What the front end now says, in the AST: `Function.implicit_params` holds the two
+`Param`s, `argc` as `I64` and `argv` as `I64 *`. They sit beside `params` and not in
+it, because a call is checked against what the source wrote and the body sees what
+the language binds. `argv` is one machine word per argument and not `U8 **`, which
+is how the corpus itself writes the pair: `I64 LastFun(I64 argc,I64 *argv)` in
+`Compiler/CompilerB.HH` and `StrPrintJoin(U8 *dst,U8 *fmt,I64 argc,I64 *argv)` in
+`Kernel/KernelC.HH`. The body decides whether a word is a number (`argv[cur_arg++]`)
+or an address (`Char2KeyName(argv[i])`).
+
+`sema` puts the two names in the body's scope with the parameters, so they stop
+counting as unresolved.
+
+Measured: project mode 2430 -> 2194 unresolved names (-236, the largest single move
+this lane has made on that number), tests 214 -> 218, and `files` mode unchanged at
+507 read / 507 parsed / 507 type-checked / 367 compiled. Unchanged is the honest
+number: the front end can say the two names exist, but a call still has to build the
+array for them to hold anything.
+
+### The half that belongs to the backend
+
+A call to a `...` function must pass the extra arguments as `(I64 argc, I64 *argv)`
+after the declared parameters, with the array built at the call site; the callee must
+read `argc` and `argv` from those two trailing arguments rather than from `params`.
+Until that lands, `argc`/`argv` stay refusals in `files` mode even though the tree
+now declares them, and that is the next measurement to watch: the 24 files in that
+bucket should compile when the call side lands, not before.
