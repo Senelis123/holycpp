@@ -52,5 +52,6 @@ int main(){
   printf("holder=%f\n", callholder(h,1.5));
   printf("halff=%f addf=%f takef=%f\n", halff(3.0f), addf(1.5f,2.25f), takef(2.5f));
   printf("f9f=%f\n", f9f(1.0f,2.0f,3.0f,4.0f,5.0f,6.0f,7.0f,8.0f,9.0f));
+  printf("conv=%f %d %f %f\n", takef(3), takeint(1.9), dmix(2,3), addf(1,2));
   return 0;
 }
