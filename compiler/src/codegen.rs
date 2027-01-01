@@ -502,7 +502,7 @@ impl Codegen {
     /// Compile a whole program to assembler text.
     /// Compile a program that stands alone.
     pub fn compile(self, program: &Program) -> (String, Vec<CodegenError>) {
-        self.compile_with(program, &Program { items: Vec::new() })
+        self.compile_with(program, &Program::default())
     }
 
     /// Compile a program in the context of the rest of its tree: the classes,
