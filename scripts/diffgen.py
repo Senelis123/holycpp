@@ -46,7 +46,11 @@ class Gen:
         if kind == "var" and self.ints:
             return r.choice(self.ints)
         if kind == "const":
-            return str(r.randrange(0, 1000))
+            # `(I64)123`, not `123`: a bare literal is an `int` in C and an `I64`
+            # in HolyC, and `U32 - 938` wraps in one and not the other. This is a
+            # difference between the languages, not a compiler bug, so the
+            # generator spells the type out and compares like with like.
+            return "(I64)%d" % r.randrange(0, 1000)
         if kind == "cast" and self.ints:
             t = r.choice(INT_TYPES)
             return "(%s)%s" % (t, r.choice(self.ints))
@@ -123,16 +127,18 @@ class Gen:
         self.lines.append("")
         self.emit("I64 main()")
         self.emit("{")
-        for step in range(r.randrange(4, 12)):
+        for step in range(r.randrange(6, 16)):
             kind = r.choice(["assign_int", "assign_float", "if", "loop",
-                             "array", "class", "call"])
+                             "array", "class", "call", "ptr", "while",
+                             "dowhile", "switch", "string", "nested",
+                             "mixed"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
             elif kind == "assign_float" and self.floats:
                 self.emit("%s = %s;" % (r.choice(self.floats), self.expr_float()))
             elif kind == "if" and self.ints:
-                self.emit("if (%s > %s)" % (r.choice(self.ints), self.expr_int()))
+                self.emit("if ((I64)%s > %s)" % (r.choice(self.ints), self.expr_int()))
                 self.emit("{")
                 self.emit("  %s = %s;" % (r.choice(self.ints), self.expr_int()))
                 self.emit("}")
@@ -169,6 +175,64 @@ class Gen:
                                                     self.expr_int(),
                                                     self.expr_int(),
                                                     r.choice(fields)))
+            elif kind == "ptr":
+                name = "pa%d" % step
+                idx = "pi%d" % step
+                self.emit("I64 %s[4]={5,6,7,8};" % name)
+                self.emit("I64 *pp%d = %s;" % (step, name))
+                self.emit("I64 %s = 0;" % idx)
+                self.emit("%s = (%s) & 3;" % (idx, self.expr_int()))
+                self.emit("%s = (*(pp%d + %s)) + %s;" %
+                          (r.choice(self.ints), step, idx, self.expr_int()))
+            elif kind == "while":
+                v = "w%d" % step
+                self.emit("I64 %s = 0;" % v)
+                self.emit("while (%s < %d)" % (v, r.randrange(1, 5)))
+                self.emit("{")
+                self.emit("  %s = %s + 1;" % (v, v))
+                self.emit("  %s = (%s + %s) & %s;" % (r.choice(self.ints),
+                                                      r.choice(self.ints), v, MASK32))
+                self.emit("}")
+            elif kind == "dowhile":
+                v = "d%d" % step
+                self.emit("I64 %s = 0;" % v)
+                self.emit("do")
+                self.emit("{")
+                self.emit("  %s = %s + 1;" % (v, v))
+                self.emit("  %s = (%s + %s) & %s;" % (r.choice(self.ints),
+                                                      r.choice(self.ints), v, MASK32))
+                self.emit("} while (%s < %d);" % (v, r.randrange(1, 4)))
+            elif kind == "switch":
+                v = "s%d" % step
+                self.emit("I64 %s = %s;" % (v, self.expr_int()))
+                self.emit("%s = %s & 3;" % (v, v))
+                self.emit("switch (%s)" % v)
+                self.emit("{")
+                for c in range(3):
+                    self.emit("  case %d:" % c)
+                    self.emit("    %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                    self.emit("    break;")
+                self.emit("  default:")
+                self.emit("    %s = %s;" % (r.choice(self.ints), self.expr_int()))
+                self.emit("}")
+            elif kind == "string":
+                v = "si%d" % step
+                text = r.choice(["hello", "templeos", "holyc", "abc"])
+                self.emit('U8 *sp%d = "%s";' % (step, text))
+                self.emit("I64 %s = %s & 3;" % (v, self.expr_int()))
+                self.emit("%s = %s + (I64)sp%d[%s];" % (r.choice(self.ints), r.choice(self.ints), step, v))
+            elif kind == "nested" and self.classes:
+                name, fields = r.choice(self.classes)
+                self.emit("%s = mk%s(mk%s(%s,%s).x, %s).y;" %
+                          (r.choice(self.ints), name, name, self.expr_int(),
+                           self.expr_int(), self.expr_int()))
+            elif kind == "mixed":
+                a = r.choice(INT_TYPES)
+                b = r.choice(INT_TYPES)
+                op = r.choice(["+", "*", "-", "&", "|"])
+                self.emit("%s = ((%s)%s %s (%s)%s) & %s;" %
+                          (r.choice(self.ints), a, r.choice(self.ints), op, b,
+                           r.choice(self.ints), MASK32))
         # fold everything into one answer, kept in 0..127 so it is an exit code
         parts = ["(%s & 63)" % v for v in self.ints]
         if self.floats:
