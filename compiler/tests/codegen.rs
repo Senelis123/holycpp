@@ -914,3 +914,16 @@ fn a_field_read_off_a_call_that_returns_a_class_compiles() {
     assert!(a.contains("mk:"), "{}", a);
     assert!(a.contains("lea rax, [rbp"), "{}", a);
 }
+
+#[test]
+fn class_layout_pads_a_field_to_its_alignment() {
+    // `class A{U8 b; I64 v;};` puts `v` at 8, not 1, and the class is 16 bytes.
+    let a = asm("class A\n{\n  U8 b;\n  I64 v;\n};\nI64 Size()\n{\n  return sizeof(A);\n}\n");
+    assert!(a.contains("mov rax, 16"), "{}", a);
+}
+
+#[test]
+fn a_field_offset_follows_the_padding() {
+    let a = asm("class A\n{\n  U8 b;\n  I64 v;\n};\nI64 Off()\n{\n  return offset(A.v);\n}\n");
+    assert!(a.contains("mov rax, 8"), "{}", a);
+}
