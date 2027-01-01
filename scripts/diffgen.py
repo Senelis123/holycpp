@@ -124,6 +124,45 @@ class Gen:
             self.emit("  c.w=1.5;")
             self.emit("  return c;")
             self.emit("}")
+        # Real functions with parameters, locals and returns, so the calling
+        # convention and the frame are exercised by random code and not only by
+        # the hand-written probes.
+        self.lines.append("")
+        self.emit("I64 fi(I64 p, F64 q)")
+        self.emit("{")
+        self.emit("  I64 t = p & %s;" % MASK32)
+        self.emit("  F64 u = q * 2.0;")
+        self.emit("  t = (t + (I64)u) & %s;" % MASK32)
+        self.emit("  return t;")
+        self.emit("}")
+        self.lines.append("")
+        self.emit("F64 ff(F64 a, I64 b)")
+        self.emit("{")
+        self.emit("  F64 s = a + (F64)(b & 63);")
+        self.emit("  if (s > 100.0)")
+        self.emit("  {")
+        self.emit("    s = s - 50.0;")
+        self.emit("  }")
+        self.emit("  return s;")
+        self.emit("}")
+        self.lines.append("")
+        self.emit("I64 rec(I64 n)")
+        self.emit("{")
+        self.emit("  if (n <= 0)")
+        self.emit("  {")
+        self.emit("    return 1;")
+        self.emit("  }")
+        self.emit("  return (n + rec(n - 1)) & %s;" % MASK32)
+        self.emit("}")
+        if self.classes:
+            name, fields = self.classes[0]
+            self.lines.append("")
+            self.emit("I64 fc%d(%s c)" % (0, name))
+            self.emit("{")
+            self.emit("  I64 t = c.x + c.y;")
+            self.emit("  t = t + (I64)c.w;")
+            self.emit("  return t & %s;" % MASK32)
+            self.emit("}")
         self.lines.append("")
         self.emit("I64 main()")
         self.emit("{")
@@ -132,7 +171,8 @@ class Gen:
                              "array", "class", "call", "ptr", "while",
                              "dowhile", "switch", "string", "nested",
                              "mixed", "fall", "nestedloop", "ptrptr",
-                             "ptrfield", "sizeof", "udiv", "chain"])
+                             "ptrfield", "sizeof", "udiv", "chain",
+                             "fncall", "fncall", "recursion", "recursion"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -293,6 +333,28 @@ class Gen:
                 self.emit("%s = (((I64)%s < (I64)%s) < (I64)%s) + %s;" %
                           (r.choice(self.ints), r.choice(self.ints),
                            self.expr_int(), self.expr_int(), self.expr_int()))
+            elif kind == "fncall":
+                pick = r.randrange(0, 3)
+                if pick == 0:
+                    # an argument that is itself a call
+                    self.emit("%s = fi(fi(%s, %s.5), %s.5) & %s;" %
+                              (r.choice(self.ints), self.expr_int(),
+                               r.randrange(0, 20), r.randrange(0, 20), MASK32))
+                elif pick == 1:
+                    self.emit("%s = (I64)ff(%s.25, %s) & %s;" %
+                              (r.choice(self.ints), r.randrange(0, 50),
+                               self.expr_int(), MASK32))
+                elif self.classes:
+                    name, fields = self.classes[0]
+                    self.emit("%s = fc0(mk%s(%s, %s));" %
+                              (r.choice(self.ints), name, self.expr_int(),
+                               self.expr_int()))
+                else:
+                    self.emit("%s = fi(%s, 1.5);" % (r.choice(self.ints),
+                                                     self.expr_int()))
+            elif kind == "recursion":
+                self.emit("%s = rec(%s & 5);" % (r.choice(self.ints),
+                                                 self.expr_int()))
         # fold everything into one answer, kept in 0..127 so it is an exit code
         parts = ["(%s & 63)" % v for v in self.ints]
         if self.floats:
