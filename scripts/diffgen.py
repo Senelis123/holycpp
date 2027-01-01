@@ -108,6 +108,32 @@ class Gen:
             fields = ["x", "y"]
             self.classes.append(("C%d" % i, fields))
         self.lines.append("")
+        # A class of twelve bytes: nine to sixteen bytes are the ones the C ABI hands
+        # over in two registers, which is where a result passed straight to the next
+        # call lost its second word.
+        self.emit("class W")
+        self.emit("{")
+        self.emit("  I64 x;")
+        self.emit("  U8 wa;")
+        self.emit("  U8 wb;")
+        self.emit("  U8 wc;")
+        self.emit("  U8 wd;")
+        self.emit("};")
+        self.emit("W mw(I64 v)")
+        self.emit("{")
+        self.emit("  W w;")
+        self.emit("  w.x=v;")
+        self.emit("  w.wa=1;")
+        self.emit("  w.wb=2;")
+        self.emit("  w.wc=3;")
+        self.emit("  w.wd=4;")
+        self.emit("  return w;")
+        self.emit("}")
+        self.emit("I64 tw(W w)")
+        self.emit("{")
+        self.emit("  return w.x*10+w.wa+w.wb+w.wc+w.wd;")
+        self.emit("}")
+        self.lines.append("")
         # A three-byte class. The classes above are twenty-four bytes and are copied
         # through the memory path; a small class is copied through the register path,
         # and that is where a whole-word copy overran the bytes after it. Its fields
@@ -254,7 +280,8 @@ class Gen:
                              "classarrayptr", "classfptr", "floatmix",
                              "narrowcall", "narrowfield", "fieldptr",
                              "strread", "fpfloat", "dclass", "darray",
-                             "castchain", "fptrtable", "smallclass"])
+                             "castchain", "fptrtable", "smallclass",
+                             "classresultarg"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -605,6 +632,14 @@ class Gen:
                 self.emit("%s = fp%d(%s, %s.5) & %s;" %
                           (r.choice(self.ints), step, self.expr_int(),
                            r.randrange(0, 20), MASK32))
+            elif kind == "classresultarg":
+                # `tw(mw(v))`: the result of one call handed straight to the next.
+                # Twelve bytes come back in two registers, and passing only the first
+                # left the callee reading the second out of whatever was left in it.
+                self.emit("W wv%d = mw(%s & 63);" % (step, self.expr_int()))
+                self.emit("%s = (%s + tw(wv%d) + tw(mw(%s & 31))) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step,
+                           self.expr_int(), MASK32))
             elif kind == "smallclass":
                 # Three bytes copied into a three-byte element, then through a
                 # pointer. A whole-word store writes five bytes past the element and
