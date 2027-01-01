@@ -580,3 +580,40 @@ fn a_returned_function_pointer_keeps_the_signature_it_returns() {
     assert_eq!(sig.params.len(), 1);
     assert_eq!(sig.params[0].base, "I64");
 }
+
+#[test]
+fn a_double_star_declarator_is_a_declaration() {
+    // `CMemberLst **tmpm1,*tmpm2;` inside a class body is a member declaration
+    // whose type is a pointer to a pointer. With only one star accepted after the
+    // type, the statement parsed as multiplication and `tmpm1` reached the backend
+    // as an unknown name (LexLib.HC:106).
+    let p = program(
+        "class CMemberLst\n{\n  CMemberLst *next;\n};\nclass CHash\n{\n  CMemberLst **tmpm1,*tmpm2;\n};\n",
+    );
+    let members = p
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Class(c) if c.name == "CHash" => Some(&c.fields),
+            _ => None,
+        })
+        .expect("CHash is a class");
+    let names: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
+    assert!(names.contains(&"tmpm1"), "members were {:?}", names);
+    assert!(names.contains(&"tmpm2"), "members were {:?}", names);
+}
+
+#[test]
+fn a_run_of_stars_is_still_a_declaration() {
+    // Three stars read the same way as one: the run is the pointer depth.
+    let p = program("U8 ***deep;\n");
+    let names: Vec<&str> = p
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Decl(g) => Some(g.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, vec!["deep"]);
+}
