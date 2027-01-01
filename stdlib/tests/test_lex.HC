@@ -28,7 +28,7 @@ I64 Main()
   I64 n;
   MemInit();
   program = "I64 Fib(I64 n)\n{\n  if (n < 2)\n    return n;\n  return Fib(n - 1) + Fib(n - 2);\n}\n\nU0 Main()\n{\n  I64 i;\n  i = 0;\n  while (i < 0x10) {\n    Print(Fib(i));\n    i = i + 1;\n  }\n}\n";
-  floats = "x = 1.5; y = 2.0 + 0.25; z = 1e3; w = 12;\n";
+  floats = "x = 1.5; y = 2.0 + 0.25; z = 1e3; w = 12; v = 0b1010; u = 0x1f;\n";
   ops = "a->b == c && d != e;\nx += 1;\ny <<= 2;\nz = a <= b || c >= d;\n// tail\n/* block\n comment */\nw = 1;\n";
   escapes = "U8 c;\nc = 'A';\nc = '\\n';\nc = '\\\\';\nP(\"tab\\there\");\nP(\"q\\\"q\");\n";
   LexInit(&lx, program);

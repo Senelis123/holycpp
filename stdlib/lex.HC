@@ -286,7 +286,14 @@ I64 LexNext(Lexer *lx, Token *t)
     value = 0;
     digits = 0;
     is_float = 0;
-    if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'x' || lx->src[lx->at + 1] == 'X')) {
+    if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'b' || lx->src[lx->at + 1] == 'B')) {
+      lx->at = lx->at + 2;
+      while (lx->at < lx->len && (lx->src[lx->at] == '0' || lx->src[lx->at] == '1')) {
+        value = value * 2 + (lx->src[lx->at] - '0');
+        digits = digits + 1;
+        lx->at = lx->at + 1;
+      }
+    } else if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'x' || lx->src[lx->at + 1] == 'X')) {
       lx->at = lx->at + 2;
       while (lx->at < lx->len) {
         c = lx->src[lx->at];

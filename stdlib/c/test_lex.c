@@ -145,7 +145,14 @@ static long lex_next(Lexer *lx, Token *t)
     value = 0;
     digits = 0;
     is_float = 0;
-    if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'x' || lx->src[lx->at + 1] == 'X')) {
+    if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'b' || lx->src[lx->at + 1] == 'B')) {
+      lx->at += 2;
+      while (lx->at < lx->len && (lx->src[lx->at] == '0' || lx->src[lx->at] == '1')) {
+        value = value * 2 + (lx->src[lx->at] - '0');
+        digits++;
+        lx->at++;
+      }
+    } else if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'x' || lx->src[lx->at + 1] == 'X')) {
       lx->at += 2;
       while (lx->at < lx->len) {
         c = (unsigned char)lx->src[lx->at];
@@ -271,7 +278,7 @@ static const char *lexeme(char *out, long cap, const char *src, const Token *t)
 
 int main(void)
 {
-  const char *floats = "x = 1.5; y = 2.0 + 0.25; z = 1e3; w = 12;\n";
+  const char *floats = "x = 1.5; y = 2.0 + 0.25; z = 1e3; w = 12; v = 0b1010; u = 0x1f;\n";
   const char *ops = "a->b == c && d != e;\nx += 1;\ny <<= 2;\nz = a <= b || c >= d;\n// tail\n/* block\n comment */\nw = 1;\n";
   const char *escapes =
     "U8 c;\nc = 'A';\nc = '\\n';\nc = '\\\\';\nP(\"tab\\there\");\nP(\"q\\\"q\");\n";
