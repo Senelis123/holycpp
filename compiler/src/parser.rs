@@ -405,17 +405,46 @@ impl<'a> Parser<'a> {
                     self.parse_enum_item();
                 } else {
                     let named = self.peek_at(1) != Kind::LBrace;
+                    let pending_before = self.pending.len();
                     match self.parse_class_item() {
-                        Item::Class(nested) => {
-                            if !named {
-                                // An anonymous union's fields overlap: remember
-                                // which ones, so the layout can put them at one
-                                // offset instead of one after another.
-                                let start = fields.len();
-                                let is_union = nested.is_union;
-                                fields.extend(nested.fields);
-                                if is_union && fields.len() > start {
-                                    union_groups.push((start, fields.len()));
+                        Item::Class(mut nested) => {
+                            // A declarator after the closing brace is handed back
+                            // through `pending`: `union { I64 w; U8 b[8]; } u;` names a
+                            // member whose type is an unnamed union. Its fields belong
+                            // to that member, not to this class, so the type is
+                            // registered under a name of its own and the member points
+                            // at it; merging the fields instead left `d.u` with no field
+                            // to find.
+                            let added: Vec<Item> = self.pending.split_off(pending_before);
+                            let mut decls = Vec::new();
+                            for item in added {
+                                if let Item::Decl(d) = item {
+                                    decls.push(d);
+                                }
+                            }
+                            if !named && !decls.is_empty() {
+                                let synthetic = format!("{}.{}", name, decls[0].name);
+                                nested.name = synthetic.clone();
+                                self.type_names.insert(synthetic.clone());
+                                self.pending.push(Item::Class(nested));
+                                for mut d in decls {
+                                    d.ty.base = synthetic.clone();
+                                    fields.push(d);
+                                }
+                            } else {
+                                for d in decls {
+                                    self.pending.push(Item::Decl(d));
+                                }
+                                if !named {
+                                    // An anonymous union's fields overlap: remember
+                                    // which ones, so the layout can put them at one
+                                    // offset instead of one after another.
+                                    let start = fields.len();
+                                    let is_union = nested.is_union;
+                                    fields.extend(nested.fields);
+                                    if is_union && fields.len() > start {
+                                        union_groups.push((start, fields.len()));
+                                    }
                                 }
                             }
                         }
