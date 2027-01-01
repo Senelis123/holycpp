@@ -386,3 +386,21 @@ fn a_statement_that_assigns_to_a_name_that_is_also_a_class() {
     assert!(matches!(stmts[0], Stmt::Decl(_)));
     assert!(matches!(stmts[1], Stmt::Expr(_)), "the second statement is an assignment");
 }
+
+#[test]
+fn a_function_can_return_a_function_pointer() {
+    // `I64 (*Pick())(I64)` is a function whose return type is a pointer to a
+    // function taking an I64; the trailing signature is not this compiler's business.
+    let items = items("I64 Twice(I64 x)\n{\n  return x*2;\n}\nI64 (*Pick())(I64)\n{\n  return Twice;\n}\n");
+    let mut pick = None;
+    for item in &items {
+        if let Item::Function(f) = item {
+            if f.name == "Pick" {
+                pick = Some(f);
+            }
+        }
+    }
+    let f = pick.expect("Pick is a function");
+    assert!(f.body.is_some());
+    assert_eq!(f.ret.pointers, 1, "its return type is a pointer");
+}
