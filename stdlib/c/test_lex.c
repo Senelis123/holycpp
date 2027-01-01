@@ -7,7 +7,7 @@
 static int fails;
 static void check(long ok, long id) { if (!ok) { fails++; printf("FAIL %ld\n", id); } }
 
-enum { TK_EOF = 0, TK_IDENT = 1, TK_NUMBER = 2, TK_STRING = 3, TK_PUNCT = 4, TK_KEYWORD = 5, TK_CHAR = 6 };
+enum { TK_EOF = 0, TK_IDENT = 1, TK_NUMBER = 2, TK_STRING = 3, TK_PUNCT = 4, TK_KEYWORD = 5, TK_CHAR = 6, TK_FLOAT = 7 };
 
 typedef struct { long kind, line, start, len, value; } Token;
 
@@ -22,6 +22,7 @@ static const char *kind_name(long kind)
     case TK_PUNCT: return "punct";
     case TK_KEYWORD: return "keyword";
     case TK_CHAR: return "char";
+    case TK_FLOAT: return "float";
     default: return "eof";
   }
 }
@@ -115,7 +116,7 @@ static int escape_value(int c)
 static long lex_next(Lexer *lx, Token *t)
 {
   int c;
-  long start, value, digits, kind;
+  long start, value, digits, kind, is_float, j;
   char word[32];
 
   lex_skip(lx);
@@ -143,6 +144,7 @@ static long lex_next(Lexer *lx, Token *t)
     start = lx->at;
     value = 0;
     digits = 0;
+    is_float = 0;
     if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'x' || lx->src[lx->at + 1] == 'X')) {
       lx->at += 2;
       while (lx->at < lx->len) {
@@ -160,8 +162,23 @@ static long lex_next(Lexer *lx, Token *t)
         digits++;
         lx->at++;
       }
+      if (lx->at + 1 < lx->len && lx->src[lx->at] == '.' && is_digit((unsigned char)lx->src[lx->at + 1])) {
+        is_float = 1;
+        lx->at++;
+        while (lx->at < lx->len && is_digit((unsigned char)lx->src[lx->at])) lx->at++;
+      }
+      if (lx->at < lx->len && (lx->src[lx->at] == 'e' || lx->src[lx->at] == 'E')) {
+        j = lx->at + 1;
+        if (j < lx->len && (lx->src[j] == '+' || lx->src[j] == '-')) j++;
+        if (j < lx->len && is_digit((unsigned char)lx->src[j])) {
+          is_float = 1;
+          lx->at = j;
+          while (lx->at < lx->len && is_digit((unsigned char)lx->src[lx->at])) lx->at++;
+        }
+      }
     }
     t->kind = TK_NUMBER;
+    if (is_float) t->kind = TK_FLOAT;
     t->start = start;
     t->len = lx->at - start;
     t->value = value;
@@ -223,6 +240,26 @@ static long lex_unescape(char *out, long cap, const char *src, const Token *t)
   return n;
 }
 
+static double lex_float_value(const char *src, const Token *t)
+{
+  long i = t->start, end = t->start + t->len, e, neg;
+  double v = 0.0, scale = 0.1;
+  while (i < end && is_digit((unsigned char)src[i])) { v = v * 10.0 + (src[i] - '0'); i++; }
+  if (i < end && src[i] == '.') {
+    i++;
+    while (i < end && is_digit((unsigned char)src[i])) { v += (src[i] - '0') * scale; scale /= 10.0; i++; }
+  }
+  if (i < end && (src[i] == 'e' || src[i] == 'E')) {
+    i++;
+    neg = 0;
+    if (i < end && (src[i] == '+' || src[i] == '-')) { if (src[i] == '-') neg = 1; i++; }
+    e = 0;
+    while (i < end && is_digit((unsigned char)src[i])) { e = e * 10 + (src[i] - '0'); i++; }
+    for (i = 0; i < e; i++) v = neg ? v / 10.0 : v * 10.0;
+  }
+  return v;
+}
+
 static const char *lexeme(char *out, long cap, const char *src, const Token *t)
 {
   long i;
@@ -234,6 +271,7 @@ static const char *lexeme(char *out, long cap, const char *src, const Token *t)
 
 int main(void)
 {
+  const char *floats = "x = 1.5; y = 2.0 + 0.25; z = 1e3; w = 12;\n";
   const char *ops = "a->b == c && d != e;\nx += 1;\ny <<= 2;\nz = a <= b || c >= d;\n// tail\n/* block\n comment */\nw = 1;\n";
   const char *escapes =
     "U8 c;\nc = 'A';\nc = '\\n';\nc = '\\\\';\nP(\"tab\\there\");\nP(\"q\\\"q\");\n";
@@ -245,7 +283,7 @@ int main(void)
   char text[32];
   char plain[32];
   long esc_chars = 0, esc_strings = 0;
-  long n = 0, ident = 0, number = 0, string = 0, punct = 0, keyword = 0, chars = 0;
+  long n = 0, ident = 0, number = 0, string = 0, punct = 0, keyword = 0, chars = 0, floats_count = 0;
 
   lex_init(&lx, program);
   while (lex_next(&lx, &t)) {
@@ -259,6 +297,7 @@ int main(void)
       case TK_PUNCT: punct++; break;
       case TK_KEYWORD: keyword++; break;
       case TK_CHAR: chars++; break;
+      case TK_FLOAT: floats_count++; break;
       default: break;
     }
     n++;
@@ -270,6 +309,7 @@ int main(void)
   printf("punct %ld\n", punct);
   printf("keyword %ld\n", keyword);
   printf("char %ld\n", chars);
+  printf("float %ld\n", floats_count);
   check(n == ident + number + string + punct + keyword + chars, 1);
   check(keyword == 8, 2);
   lex_init(&lx, escapes);
@@ -292,6 +332,12 @@ int main(void)
   while (lex_next(&lx, &t)) {
     lexeme(text, 32, ops, &t);
     printf("op %ld %s %s\n", t.line, kind_name(t.kind), text);
+  }
+  lex_init(&lx, floats);
+  while (lex_next(&lx, &t)) {
+    lexeme(text, 32, floats, &t);
+    if (t.kind == TK_FLOAT) printf("flt %s %f\n", text, lex_float_value(floats, &t));
+    else printf("flt_tok %s %s\n", kind_name(t.kind), text);
   }
   check(esc_chars == 3, 3);
   check(esc_strings == 2, 4);

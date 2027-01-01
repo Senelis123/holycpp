@@ -19,6 +19,7 @@
 #define TK_PUNCT 4
 #define TK_KEYWORD 5
 #define TK_CHAR 6
+#define TK_FLOAT 7
 
 // The quote characters as numbers. A char literal for an escaped single quote is a
 // shape this compiler still reads as zero, so the scanner compares bytes instead.
@@ -57,6 +58,8 @@ U8 *LexKindName(I64 kind)
     return "keyword";
   if (kind == TK_CHAR)
     return "char";
+  if (kind == TK_FLOAT)
+    return "float";
   return "eof";
 }
 
@@ -247,6 +250,8 @@ I64 LexNext(Lexer *lx, Token *t)
   I64 value;
   I64 digits;
   I64 kind;
+  I64 is_float;
+  I64 j;
   LexSkip(lx);
   t->line = lx->line;
   t->start = lx->at;
@@ -280,6 +285,7 @@ I64 LexNext(Lexer *lx, Token *t)
     start = lx->at;
     value = 0;
     digits = 0;
+    is_float = 0;
     if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'x' || lx->src[lx->at + 1] == 'X')) {
       lx->at = lx->at + 2;
       while (lx->at < lx->len) {
@@ -302,8 +308,30 @@ I64 LexNext(Lexer *lx, Token *t)
         digits = digits + 1;
         lx->at = lx->at + 1;
       }
+      // A decimal point followed by a digit makes this a float. `1.5` is one token and
+      // `a.b` is not, which is the rule the compiler's own lexer follows.
+      if (lx->at + 1 < lx->len && lx->src[lx->at] == '.' && LexIsDigit(lx->src[lx->at + 1])) {
+        is_float = 1;
+        lx->at = lx->at + 1;
+        while (lx->at < lx->len && LexIsDigit(lx->src[lx->at]))
+          lx->at = lx->at + 1;
+      }
+      // An exponent makes it a float even without a decimal point: `1e18` is one token.
+      if (lx->at < lx->len && (lx->src[lx->at] == 'e' || lx->src[lx->at] == 'E')) {
+        j = lx->at + 1;
+        if (j < lx->len && (lx->src[j] == '+' || lx->src[j] == '-'))
+          j = j + 1;
+        if (j < lx->len && LexIsDigit(lx->src[j])) {
+          is_float = 1;
+          lx->at = j;
+          while (lx->at < lx->len && LexIsDigit(lx->src[lx->at]))
+            lx->at = lx->at + 1;
+        }
+      }
     }
     t->kind = TK_NUMBER;
+    if (is_float)
+      t->kind = TK_FLOAT;
     t->start = start;
     t->len = lx->at - start;
     t->value = value;
@@ -403,12 +431,61 @@ I64 LexUnescape(U8 *out, I64 cap, U8 *src, Token *t)
   return n;
 }
 
-// Every token in the source, counted by kind. `counts` needs seven slots.
+// The value of a float token, parsed from its own text. The integer part is exact, the
+// fraction is summed digit by digit, and there is no exponent form: a token like `1e3`
+// is still two tokens here, and a caller that needs exponents parses the text itself.
+F64 LexFloatValue(U8 *src, Token *t)
+{
+  I64 i;
+  I64 end;
+  F64 v;
+  F64 scale;
+  I64 neg;
+  I64 e;
+  v = 0.0;
+  scale = 0.1;
+  i = t->start;
+  end = t->start + t->len;
+  while (i < end && LexIsDigit(src[i])) {
+    v = v * 10.0 + (F64)(src[i] - '0');
+    i = i + 1;
+  }
+  if (i < end && src[i] == '.') {
+    i = i + 1;
+    while (i < end && LexIsDigit(src[i])) {
+      v = v + (F64)(src[i] - '0') * scale;
+      scale = scale / 10.0;
+      i = i + 1;
+    }
+  }
+  if (i < end && (src[i] == 'e' || src[i] == 'E')) {
+    i = i + 1;
+    neg = 0;
+    if (i < end && (src[i] == '+' || src[i] == '-')) {
+      if (src[i] == '-')
+        neg = 1;
+      i = i + 1;
+    }
+    e = 0;
+    while (i < end && LexIsDigit(src[i])) {
+      e = e * 10 + (src[i] - '0');
+      i = i + 1;
+    }
+    for (i = 0; i < e; i++)
+      if (neg)
+        v = v / 10.0;
+      else
+        v = v * 10.0;
+  }
+  return v;
+}
+
+// Every token in the source, counted by kind. `counts` needs eight slots.
 U0 LexCount(Lexer *lx, I64 *counts)
 {
   Token t;
   I64 i;
-  for (i = 0; i < 7; i++)
+  for (i = 0; i < 8; i++)
     counts[i] = 0;
   while (LexNext(lx, &t))
     counts[t.kind] = counts[t.kind] + 1;

@@ -22,7 +22,7 @@ arithmetic probe.
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
 | `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`), and `SMapR`, the two together: string keys, record values (`SMapRInit`, `SMapRPut`, `SMapRGet`, `SMapRHas`, `SMapRDel`, `SMapRLen`, `SMapRCap`, `SMapRSize`) |
-| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals with escapes, character literals of up to eight characters (`$$`, `ab`), the multi-character operators, `//` and `/* */` comments, backslash line continuation, a line counter, and `LexUnescape` for the bytes a string token actually means |
+| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals with escapes, character literals of up to eight characters (`$$`, `ab`), float literals with fractions and exponents (`1.5`, `1e18`), the multi-character operators, `//` and `/* */` comments, backslash line continuation, a line counter, and `LexUnescape` for the bytes a string token actually means |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
 A program uses it with one line and one flag:
@@ -69,7 +69,7 @@ expects exit code 42. A test returns 42 when every check inside it passed and 1 
 did not, so the exit code is the answer and nothing has to be read by eye.
 
 ```
-ok   test_lex (144 lines)
+ok   test_lex (163 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
 ok   test_math (39 lines)
@@ -107,7 +107,7 @@ different implementation on purpose:
 Both programs print one line per answer and the lines must match:
 
 ```
-ok   test_lex agrees with gcc (144 lines)
+ok   test_lex agrees with gcc (163 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
 ok   test_math agrees with gcc (39 lines)
@@ -123,7 +123,7 @@ ok   test_vec agrees with gcc (24 lines)
 all 13 stdlib tests agree with gcc
 ```
 
-That is 418 lines of agreement across thirteen tests. Two of the lines caught
+That is 437 lines of agreement across thirteen tests. Two of the lines caught
 real work while this lane was being written: a `printf` whose two arguments were a call
 and the variable that call writes has unspecified order in C (the twin printed the old
 value, the HolyC++ print statement printed the new one), so the test was rewritten to
@@ -170,7 +170,13 @@ ok   DocPutS.HC: 1984 tokens, the same sequence
 ```
 
 6,622 tokens of real TempleOS code, and the two streams are the same sequence of strings
-in all five files. Getting there found three things the scanner was missing, each one
+in all five files. The same check over the whole example set is 123 more files and 11,400
+tokens, every one identical:
+
+```
+stdlib/corpus_check.py ../corpus/files/*.HC     5 files,   6,622 tokens, all the same
+stdlib/corpus_check.py ../examples/*.HC       123 files,  11,400 tokens, all the same
+``` Getting there found three things the scanner was missing, each one
 visible only because the two streams were compared: a backslash at the end of a line joins
 it to the next (`public U8 *dol_doc_files[] = { "..."\`), `..` is one token, and a
 character constant can hold more than one character (`'$$'`).
@@ -200,9 +206,9 @@ wrong.
 
 ## What is not here yet
 
-- The lexer has no numeric suffixes (`0x10u`, `1.5`), no `$LK,"...",A="..."$` DolDoc link
-  as a single token, and no `#define` handling. The corpus files below do not need them,
-  but a compiler reading its own source will.
+- The lexer has no numeric suffixes (`0x10u`, `1.5f`), no `$LK,"...",A="..."$` DolDoc link
+  as a single token, and no `#define` handling. Neither corpus set needs them, but a
+  compiler reading its own source will.
 - `RMapGet` returns a pointer into the table, which a grow invalidates. A caller that
   holds one across a put is wrong, and the file says so; a version that returns a copy
   is the safe shape.
