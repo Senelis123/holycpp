@@ -108,6 +108,17 @@ class Gen:
             fields = ["x", "y"]
             self.classes.append(("C%d" % i, fields))
         self.lines.append("")
+        # A three-byte class. The classes above are twenty-four bytes and are copied
+        # through the memory path; a small class is copied through the register path,
+        # and that is where a whole-word copy overran the bytes after it. Its fields
+        # are `U8`, so its size is 3 and no register width matches it.
+        self.emit("class S")
+        self.emit("{")
+        self.emit("  U8 pa;")
+        self.emit("  U8 pb;")
+        self.emit("  U8 pc;")
+        self.emit("};")
+        self.lines.append("")
         for i in range(nints):
             t = r.choice(INT_TYPES)
             self.emit("%s %s = %d;" % (t, "a%d" % i, r.randrange(0, 500)))
@@ -243,7 +254,7 @@ class Gen:
                              "classarrayptr", "classfptr", "floatmix",
                              "narrowcall", "narrowfield", "fieldptr",
                              "strread", "fpfloat", "dclass", "darray",
-                             "castchain", "fptrtable"])
+                             "castchain", "fptrtable", "smallclass"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -594,6 +605,20 @@ class Gen:
                 self.emit("%s = fp%d(%s, %s.5) & %s;" %
                           (r.choice(self.ints), step, self.expr_int(),
                            r.randrange(0, 20), MASK32))
+            elif kind == "smallclass":
+                # Three bytes copied into a three-byte element, then through a
+                # pointer. A whole-word store writes five bytes past the element and
+                # the neighbouring fields read back wrong, with no error anywhere.
+                self.emit("S sm%d[3];" % step)
+                for e in range(3):
+                    self.emit("sm%d[%d].pa=%d;" % (step, e, e + 1))
+                    self.emit("sm%d[%d].pb=%d;" % (step, e, e + 4))
+                    self.emit("sm%d[%d].pc=%d;" % (step, e, e + 7))
+                self.emit("sm%d[1]=sm%d[2];" % (step, step))
+                self.emit("S *sp%d = &sm%d[0];" % (step, step))
+                self.emit("*sp%d=sm%d[1];" % (step, step))
+                self.emit("%s = (%s + sm%d[0].pa*100 + sm%d[1].pb*10 + sm%d[2].pc) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step, MASK32))
             elif kind == "fptrtable":
                 # A table of function addresses, filled at declaration and called
                 # through an index: the address is data, and the call is indirect.
