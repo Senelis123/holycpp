@@ -108,6 +108,15 @@ class Gen:
             fields = ["x", "y"]
             self.classes.append(("C%d" % i, fields))
         self.lines.append("")
+        # A class with an array field, and a pointer field: both are copied as part of
+        # the class, and a copy that wrote a whole word would trample the bytes after
+        # the element.
+        self.emit("class Q")
+        self.emit("{")
+        self.emit("  I64 qn;")
+        self.emit("  U8 qb[3];")
+        self.emit("};")
+        self.lines.append("")
         # A class of twelve bytes: nine to sixteen bytes are the ones the C ABI hands
         # over in two registers, which is where a result passed straight to the next
         # call lost its second word.
@@ -281,7 +290,7 @@ class Gen:
                              "narrowcall", "narrowfield", "fieldptr",
                              "strread", "fpfloat", "dclass", "darray",
                              "castchain", "fptrtable", "smallclass",
-                             "classresultarg"])
+                             "classresultarg", "classwitharray"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -632,6 +641,16 @@ class Gen:
                 self.emit("%s = fp%d(%s, %s.5) & %s;" %
                           (r.choice(self.ints), step, self.expr_int(),
                            r.randrange(0, 20), MASK32))
+            elif kind == "classwitharray":
+                self.emit("Q qa%d[2];" % step)
+                self.emit("qa%d[0].qn=%d;" % (step, r.randrange(0, 90)))
+                self.emit("qa%d[0].qb[0]=%d;" % (step, r.randrange(0, 90)))
+                self.emit("qa%d[0].qb[1]=%d;" % (step, r.randrange(0, 90)))
+                self.emit("qa%d[0].qb[2]=%d;" % (step, r.randrange(0, 90)))
+                self.emit("qa%d[1]=qa%d[0];" % (step, step))
+                self.emit("qa%d[0].qb[2]=%d;" % (step, r.randrange(0, 90)))
+                self.emit("%s = (%s + qa%d[1].qn + qa%d[1].qb[0]*2 + qa%d[1].qb[2]*3) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step, MASK32))
             elif kind == "classresultarg":
                 # `tw(mw(v))`: the result of one call handed straight to the next.
                 # Twelve bytes come back in two registers, and passing only the first
