@@ -163,6 +163,7 @@ check typedefs 42
 check rowparam 42
 check floatret 42
 check defaultarg 42
+check defaultlater 42
 check holearg 42
 check castptr 42
 # A class of more than sixteen bytes returned through a function pointer.
