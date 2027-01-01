@@ -927,3 +927,17 @@ fn a_field_offset_follows_the_padding() {
     let a = asm("class A\n{\n  U8 b;\n  I64 v;\n};\nI64 Off()\n{\n  return offset(A.v);\n}\n");
     assert!(a.contains("mov rax, 8"), "{}", a);
 }
+
+#[test]
+fn a_printed_double_goes_in_a_vector_register() {
+    // printf reads a `%f` from xmm0; handing the bits over in rsi printed 0.000000.
+    let a = asm("I64 main()\n{\n  F64 d=1.5;\n  \"%f\\n\", d;\n  return 0;\n}\n");
+    assert!(a.contains("movq xmm0, rax"), "{}", a);
+    assert!(a.contains("mov al, 1"), "{}", a);
+}
+
+#[test]
+fn a_print_with_an_odd_stack_argument_keeps_the_stack_aligned() {
+    let a = asm("I64 main()\n{\n  \"%d %d %d %d %d %d %d %d\\n\", 1,2,3,4,5,6,7,8;\n  return 0;\n}\n");
+    assert!(a.contains("sub rsp, 8"), "{}", a);
+}
