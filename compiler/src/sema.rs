@@ -160,9 +160,13 @@ impl Sema {
                 Item::Function(f) => {
                     if let Some(body) = &f.body {
                         self.current = f.span;
+                        // The parameters the source wrote, then the names HolyC
+                        // binds for `...`: a body that reads `argc` is reading a
+                        // declared name, not an unresolved one.
                         self.locals = f
                             .params
                             .iter()
+                            .chain(f.implicit_params.iter())
                             .filter(|p| !p.name.is_empty())
                             .map(|p| (p.name.clone(), p.ty.clone()))
                             .collect();
