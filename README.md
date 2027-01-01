@@ -195,6 +195,14 @@ defined. Over thirty programs the counts are switch-with-default 11, nested brea
 through a pointer 9, function pointer in a field 11 and float mix 13, and 300 of 300 programs
 agree with gcc on the printed output and the exit code both.
 
+The types grew next, because every generated function was `I64` or `F64`: a `U8` return and
+`U8`/`I16` parameters called with arguments deliberately wider than the parameters, a class with a
+byte field next to a 64-bit one, a pointer to a class field written through the pointer, and a
+string read through a `U8 *` with an index in a loop. Over thirty programs those appear 15, 11 and
+23 times beside the narrow call in every one, and 300 of 300 programs agree with gcc on the printed
+output and the exit code. A `U8` parameter handed a wider value truncates it the way C does, which
+is what the wider arguments are there to check.
+
 `F32` is the last divergence the ladder knows about, and the corpus says fixing it costs nothing
 there: across the whole mirror the name appears once, in the type-name string table in
 `Compiler/CInit.HC`, and never as a declared type, and `float` does not appear at all. A real
