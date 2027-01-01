@@ -224,7 +224,11 @@ language binds the two names inside the body. The caller builds the array - eigh
 in a frame temporary - and hands the count and the address over as two more arguments, so the
 ordinary register and stack machinery places them; the callee binds them after its declared
 parameters, which is where the caller put them. `I64 Sum(I64 a, ...) { for (I64 i=0;i<argc;i++) t=t+argv[i]; }`
-answers 16 for `Sum(10,1,2,3)` with `argc` 3, and 5 for `Sum(5)` with `argc` 0. That took `holycpp
+answers 16 for `Sum(10,1,2,3)` with `argc` 3, and 5 for `Sum(5)` with `argc` 0. A call through a
+pointer to a `...` function builds the array the same way, from the parameter list the declarator
+wrote - `ast::FnSig` carries it and `program.fn_sig(&ty)` finds it - so
+`I64 (*fp)(I64, ...)=Sum; fp(10,1,2,3)` answers 16 too, and a call nested in another call's
+arguments (`Sum(1, Sum(2,3), 4)`) answers 10 because each call site gets its own array slot. That took `holycpp
 files` from 368 to 386 compiled and the project's backend refusals from 2,911 to 2,676 - more than
 the 370 a zero binding predicted, because a zero `argv` cannot be indexed.
 
