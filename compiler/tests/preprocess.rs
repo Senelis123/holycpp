@@ -277,3 +277,29 @@ fn a_field_name_is_still_a_field_after_a_range_expands() {
     let texts: Vec<&str> = expanded.iter().map(|t| t.text.as_str()).collect();
     assert!(texts.contains(&"flags"), "{:?}", texts);
 }
+
+#[test]
+fn a_compile_time_block_is_replaced_by_what_it_printed() {
+    // `#define D #exe{StreamPrint("\"x\"");}`: the macro's expansion is the text the
+    // block printed, and it is produced where the name was used.
+    let src = "#define D #exe{StreamPrint(\"\\\"x\\\"\");}\nU8 *s=D;\n";
+    let tokens = lex(src).expect("lex");
+    let expanded = holycpp::preprocess::expand_defines(&tokens, src);
+    let (out, refusals) =
+        holycpp::preprocess::run_exe(&expanded, holycpp::ct::Clock::pinned(0.0));
+    assert!(refusals.is_empty(), "{:?}", refusals);
+    let texts: Vec<&str> = out.iter().map(|t| t.text.as_str()).collect();
+    assert!(!texts.contains(&"exe"), "{:?}", texts);
+    assert!(texts.iter().any(|t| t.contains('x')), "{:?}", texts);
+}
+
+#[test]
+fn a_compile_time_block_it_cannot_run_is_refused_with_its_line() {
+    let src = "U0 F()\n{\n  #exe{Option(OPTf_GLBLS_ON_DATA_HEAP,ON);}\n}\n";
+    let tokens = lex(src).expect("lex");
+    let (_, refusals) =
+        holycpp::preprocess::run_exe(&tokens, holycpp::ct::Clock::pinned(0.0));
+    assert_eq!(refusals.len(), 1, "{:?}", refusals);
+    assert_eq!(refusals[0].span.start.line, 3);
+    assert!(refusals[0].message.contains("Option"), "{}", refusals[0].message);
+}
