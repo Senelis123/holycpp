@@ -692,7 +692,13 @@ impl<'a> Parser<'a> {
                     while self.peek_at(ahead) == Kind::Star {
                         ahead += 1;
                     }
-                    matches!(self.peek_at(ahead), Kind::Ident)
+                    // `CFoo *(*g)(I64 x);` is a function-pointer declarator: after
+                    // the star run comes `(`, then the star that belongs to the name.
+                    // `a * (b)` is multiplication and has no star inside the parens.
+                    (matches!(self.peek_at(ahead), Kind::Ident))
+                        || (self.peek_at(ahead) == Kind::LParen
+                            && self.peek_at(ahead + 1) == Kind::Star
+                            && matches!(self.peek_at(ahead + 2), Kind::Ident))
                 }
                 _ => false,
             },
