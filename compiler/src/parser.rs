@@ -1660,6 +1660,17 @@ impl<'a> Parser<'a> {
     }
 
     fn is_decl_start(&self, kind: Kind) -> bool {
+        // A name that is a type is a declaration only when a declarator can follow:
+        // `C x;`, `C *p;`. `C=2;` is an assignment to a variable that happens to
+        // share the class's name, and reading it as a declaration refused a valid
+        // statement.
+        if kind == Kind::Ident {
+            return self.is_type_start(kind)
+                && matches!(
+                    self.peek_at(1),
+                    Kind::Ident | Kind::Star | Kind::LParen | Kind::KwClass | Kind::KwUnion
+                );
+        }
         if self.is_type_start(kind) {
             return true;
         }
