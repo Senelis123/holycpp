@@ -142,6 +142,14 @@ class Gen:
         self.emit("  return t;")
         self.emit("}")
         self.lines.append("")
+        # A second `I64 (I64, F64)` function, so a table of function addresses can
+        # hold two that do different things: a table of the same address twice
+        # would not show a wrong element being called.
+        self.emit("I64 fj(I64 p, F64 q)")
+        self.emit("{")
+        self.emit("  return (p + 7 + (I64)(q * 3.0)) & %s;" % MASK32)
+        self.emit("}")
+        self.lines.append("")
         self.emit("F64 ff(F64 a, I64 b)")
         self.emit("{")
         self.emit("  F64 s = a + (F64)(b & 63);")
@@ -235,7 +243,7 @@ class Gen:
                              "classarrayptr", "classfptr", "floatmix",
                              "narrowcall", "narrowfield", "fieldptr",
                              "strread", "fpfloat", "dclass", "darray",
-                             "castchain"])
+                             "castchain", "fptrtable"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -585,6 +593,16 @@ class Gen:
                 self.emit("I64 (*fp%d)(I64, F64) = fi;" % step)
                 self.emit("%s = fp%d(%s, %s.5) & %s;" %
                           (r.choice(self.ints), step, self.expr_int(),
+                           r.randrange(0, 20), MASK32))
+            elif kind == "fptrtable":
+                # A table of function addresses, filled at declaration and called
+                # through an index: the address is data, and the call is indirect.
+                # `I64 vect[4]={&IntMy40,...}` is how the mirror builds an interrupt
+                # vector table, so this is the shape that keeps it honest.
+                self.emit("I64 (*ft%d[2])(I64, F64) = {fi, fj};" % step)
+                self.emit("I64 k%d = %s & 1;" % (step, self.expr_int()))
+                self.emit("%s = ft%d[k%d](%s, %s.5) & %s;" %
+                          (r.choice(self.ints), step, step, self.expr_int(),
                            r.randrange(0, 20), MASK32))
             elif kind == "classarray" and self.classes:
                 name, fields = self.classes[0]
