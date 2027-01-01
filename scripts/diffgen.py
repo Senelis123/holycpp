@@ -191,6 +191,24 @@ class Gen:
         self.emit("  I64 a;")
         self.emit("  U8 b;")
         self.emit("};")
+        # `F64`-heavy shapes: a function pointer with two doubles, a class of two
+        # doubles passed by value, and a double array summed with an `I64` index.
+        self.lines.append("")
+        self.emit("class D2")
+        self.emit("{")
+        self.emit("  F64 a;")
+        self.emit("  F64 b;")
+        self.emit("};")
+        self.lines.append("")
+        self.emit("F64 sumd2(D2 d)")
+        self.emit("{")
+        self.emit("  return d.a + d.b;")
+        self.emit("}")
+        self.lines.append("")
+        self.emit("F64 dadd(F64 a, F64 b)")
+        self.emit("{")
+        self.emit("  return a + b;")
+        self.emit("}")
         self.lines.append("")
         self.emit("class H")
         self.emit("{")
@@ -216,7 +234,8 @@ class Gen:
                              "conv", "switchdefault", "nestedbreak",
                              "classarrayptr", "classfptr", "floatmix",
                              "narrowcall", "narrowfield", "fieldptr",
-                             "strread"])
+                             "strread", "fpfloat", "dclass", "darray",
+                             "castchain"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -319,7 +338,11 @@ class Gen:
                           (r.choice(self.ints), a, r.choice(self.ints), op, b,
                            r.choice(self.ints), MASK32))
             elif kind == "fall":
-                v = "f%d" % step
+                # `fs%d`, not `f%d`: a local named `f%d` shadows the global double
+                # of that name, and every later shape that treats it as a float
+                # then reads an integer. That collision is what made the first
+                # F64-heavy run report mismatches.
+                v = "fs%d" % step
                 self.emit("I64 %s = %s & 3;" % (v, self.expr_int()))
                 self.emit("switch (%s)" % v)
                 self.emit("{")
@@ -396,6 +419,37 @@ class Gen:
                 else:
                     self.emit("%s = fi(%s, 1.5);" % (r.choice(self.ints),
                                                      self.expr_int()))
+            elif kind == "fpfloat" and self.floats:
+                # a function pointer taking two doubles and returning one
+                self.emit("F64 (*dp%d)(F64, F64) = dadd;" % step)
+                self.emit("%s = dp%d(%s, 1.25);" %
+                          (r.choice(self.floats), step, r.choice(self.floats)))
+            elif kind == "dclass" and self.floats:
+                # a class of two doubles, passed by value
+                self.emit("D2 dd%d;" % step)
+                self.emit("dd%d.a = %s;" % (step, r.choice(self.floats)))
+                self.emit("dd%d.b = %s;" % (step, r.choice(self.floats)))
+                self.emit("%s = sumd2(dd%d);" % (r.choice(self.floats), step))
+            elif kind == "darray" and self.ints:
+                # a double array summed in a loop with an `I64` index
+                self.emit("F64 fa%d[4];" % step)
+                self.emit("for (I64 fi%d=0; fi%d<4; fi%d=fi%d+1)" %
+                          (step, step, step, step))
+                self.emit("{")
+                self.emit("  fa%d[fi%d] = (F64)((%s + fi%d) & 15);" %
+                          (step, step, r.choice(self.ints), step))
+                self.emit("}")
+                self.emit("F64 dsum%d = 0.0;" % step)
+                self.emit("for (I64 fj%d=0; fj%d<4; fj%d=fj%d+1)" %
+                          (step, step, step, step))
+                self.emit("{")
+                self.emit("  dsum%d = dsum%d + fa%d[fj%d];" % (step, step, step, step))
+                self.emit("}")
+                self.emit("%s = dsum%d;" % (r.choice(self.floats), step))
+            elif kind == "castchain" and self.ints:
+                # `(I64)(F64)(I64)`, truncated toward zero at every step
+                self.emit("%s = ((I64)((F64)(%s & 255) * 1.5)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
             elif kind == "narrowcall" and self.ints:
                 # a `U8` return and `U8`/`I16` parameters
                 # The arguments are deliberately wider than the parameters, so the
