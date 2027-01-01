@@ -98,12 +98,11 @@ impl Clock {
         Clock { unix_seconds }
     }
 
-    /// `CDate` counts days from 1 January 0000 in TempleOS. Tier 1 only needs the
-    /// value to be stable and printable, so it is days since the Unix epoch here,
-    /// and `%D`/`%T` are refused until the exact format is read out of the
-    /// corpus's own `StrPrint` rather than guessed.
+    /// `Now` in a `#exe` block is a TempleOS `CDate`: days since 1 January 0000,
+    /// with the time of day in the fraction. `DAYS_0000_TO_1970` converts it back
+    /// to a Unix day count, which is what `%D` and `%T` read.
     pub fn now(&self) -> f64 {
-        self.unix_seconds / 86_400.0
+        self.unix_seconds / 86_400.0 + DAYS_0000_TO_1970
     }
 }
 
@@ -250,10 +249,56 @@ fn unescape(text: &str) -> String {
     out
 }
 
+/// Days from 1 January 0000 to 1 January 1970 in the proleptic Gregorian
+/// calendar, which is the offset between a TempleOS `CDate` and a Unix day count.
+const DAYS_0000_TO_1970: f64 = 719_528.0;
+
+/// The civil date and time of a Unix day count, as `(year, month, day)` and
+/// `(hour, minute, second)`. This is Howard Hinnant's days-to-civil algorithm:
+/// it is exact for the whole range the compiler can see and needs no table.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// `%D` is `MPrintDate` and `%T` is `MPrintTime` in the corpus's `StrPrint`:
+/// `"%02d/%02d/%02d"` of month, day and year%100, and `"%02d:%02d:%02d"` of
+/// hour, minute and second, both from a `CDate`. TempleOS adds `local_time_offset`
+/// first; a compiler with no timezone table prints UTC, which is at least the same
+/// answer on every machine, and `HOLYC_NOW` pins it.
+fn date_and_time(cdate: f64) -> ((u32, u32, u32), (u32, u32, u32)) {
+    let days = (cdate - DAYS_0000_TO_1970).floor();
+    let (y, mo, d) = civil_from_days(days as i64);
+    let mut secs = ((cdate - DAYS_0000_TO_1970 - days) * 86_400.0).round() as i64;
+    secs = secs.rem_euclid(86_400);
+    (
+        (mo, d, (y.rem_euclid(100)) as u32),
+        ((secs / 3600) as u32, ((secs / 60) % 60) as u32, (secs % 60) as u32),
+    )
+}
+
+/// `%C` takes an `I64` and prints its bytes as text, uppercased, stopping at the
+/// first zero byte, the way the corpus's `StrPrint` does.
+fn char_constant(v: i64) -> String {
+    v.to_le_bytes()
+        .iter()
+        .take_while(|b| **b != 0)
+        .map(|b| b.to_ascii_uppercase() as char)
+        .collect()
+}
+
 /// The format specifiers the corpus's blocks actually use: `%d` (14), `%s` (4),
-/// `%X` (2), `%0.1f` (1), `%D` (1), `%T` (1), `%C` (1). The two date formats are
-/// TempleOS's own, defined in the corpus's `StrPrint`, so they are refused here
-/// until that definition is read rather than guessed.
+/// `%X` (2), `%0.1f` (1), `%D` (1), `%T` (1), `%C` (1). The date formats are
+/// TempleOS's own, read out of the corpus's `StrPrint` (`MPrintDate`,
+/// `MPrintTime`, and the `case 'C'` that prints an `I64` as text).
 fn format_text(fmt: &str, args: &[Value], span: Span) -> Result<String, Refusal> {
     let mut out = String::new();
     let mut args = args.iter();
@@ -297,15 +342,15 @@ fn format_text(fmt: &str, args: &[Value], span: Span) -> Result<String, Refusal>
                 out.push_str(&pad(&spec, &format!("{}", v)));
             }
             's' => out.push_str(&value.text()),
-            'D' | 'T' | 'C' => {
-                return Err(Refusal::new(
-                    format!(
-                        "StreamPrint's `{}` date format is not supported yet; it is defined by the corpus's own StrPrint",
-                        spec
-                    ),
-                    span,
-                ))
+            'D' => {
+                let ((mo, d, y), _) = date_and_time(value.number().unwrap_or(0.0));
+                out.push_str(&format!("{:02}/{:02}/{:02}", mo, d, y));
             }
+            'T' => {
+                let (_, (h, mi, sec)) = date_and_time(value.number().unwrap_or(0.0));
+                out.push_str(&format!("{:02}:{:02}:{:02}", h, mi, sec));
+            }
+            'C' => out.push_str(&char_constant(value.number().unwrap_or(0.0) as i64)),
             other => {
                 return Err(Refusal::new(
                     format!("StreamPrint's `%{}` is not supported yet", other),
@@ -382,12 +427,30 @@ mod tests {
 
     #[test]
     fn now_is_the_pinned_clock() {
+        // 86_400 seconds is 1 Unix day, and a TempleOS CDate counts from year 0.
         let printed = run(
             &block("StreamPrint(\"%0.1f\",Now);"),
             Clock::pinned(86_400.0),
         )
         .unwrap();
-        assert_eq!(printed, "1.0");
+        assert_eq!(printed, "719529.0");
+    }
+
+    #[test]
+    fn a_date_and_a_time_are_printed_the_way_StrPrint_does() {
+        // 1700000000 is 2023-11-14 22:13:20 UTC.
+        let printed = run(
+            &block("StreamPrint(\"%D %T\",Now,Now);"),
+            Clock::pinned(1_700_000_000.0),
+        )
+        .unwrap();
+        assert_eq!(printed, "11/14/23 22:13:20");
+    }
+
+    #[test]
+    fn a_character_constant_is_printed_as_text() {
+        let printed = run(&block("StreamPrint(\"%C\",65);"), Clock::pinned(0.0)).unwrap();
+        assert_eq!(printed, "A");
     }
 
     #[test]
@@ -398,10 +461,5 @@ mod tests {
         assert_eq!(refusal.span.start.line, 1);
     }
 
-    #[test]
-    fn a_date_format_is_refused_rather_than_guessed() {
-        let refusal = run(&block("StreamPrint(\"%D\",Now);"), Clock::pinned(0.0))
-            .expect_err("the date format is TempleOS's own");
-        assert!(refusal.message.contains("%D"), "{}", refusal.message);
-    }
+
 }
