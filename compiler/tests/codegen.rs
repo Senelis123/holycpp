@@ -1050,3 +1050,31 @@ fn a_print_with_no_format_takes_the_values_own() {
     assert!(a.contains("printf"), "{}", a);
     assert!(a.contains(".Lstr"), "{}", a);
 }
+
+#[test]
+fn a_global_pointer_slot_holds_the_address_of_a_global() {
+    // `I64 *p=&v;` at file scope is an address, not a number: writing the value of
+    // `v` into the slot would make `p` point at nothing, and zero would be the silent
+    // wrong answer this path exists to avoid.
+    let a = asm("I64 v=7;\nI64 *p=&v;\n");
+    assert!(a.contains(".globl p"), "{}", a);
+    assert!(a.contains(".quad v"), "{}", a);
+}
+
+#[test]
+fn a_global_function_pointer_holds_a_function_name() {
+    // The name of a function is its address, so the slot takes a label.
+    let a = asm("U0 f()\n{\n}\nU0 (*fp)()=f;\n");
+    assert!(a.contains(".globl fp"), "{}", a);
+    assert!(a.contains(".quad f"), "{}", a);
+}
+
+#[test]
+fn a_concatenated_literal_is_one_address() {
+    // `"a" "b"` is one string in HolyC, so a pointer to it points at the joined text.
+    let a = asm("U8 *s=\"a\" \"b\";\n");
+    assert!(a.contains(".globl s"), "{}", a);
+    assert!(a.contains(".quad .Lstr"), "{}", a);
+    assert!(a.contains(".byte 97"), "{}", a);
+    assert!(a.contains(".byte 98"), "{}", a);
+}
