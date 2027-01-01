@@ -60,7 +60,7 @@ exits with 42. Printing bridges to the host's own printf, which has the same cal
 that is a bridge for the C-ABI host, not a claim to be TempleOS's screen. Those are the first HolyC programs this project compiles to
 something that runs.
 
-`examples/run.sh` builds, links, runs and checks all one hundred examples. Four of them
+`examples/run.sh` builds, links, runs and checks all one hundred and one examples. Four of them
 are the C ABI itself, because getting it wrong is silent: a class passed by value (nine to
 sixteen bytes go in two registers - handing over the first word and reading the second
 half out of the saved frame pointer made `Sum(q)` return 180 for 42), a float argument, a
@@ -211,6 +211,17 @@ file expects. On the full mirror that is 507 files read, 507 parsed, 507 type-ch
 345 compiled to assembly with no refusal at all. The gap between 507 and 345 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
+
+Three more silent wrong answers came out of one probe batch. A float returned where the
+function promises an integer was handed over as its bit pattern: `I64 F(F64 v){return v;}`
+put 0x3FF8000000000000 in rax for 1.5 and the caller read 0, so `int_of(42.9)` was 0
+instead of 42; the return path converts both ways now. A local array initialiser wrote
+`mov qword ptr [rbp-16], 4609434218613702656`, which x86 does not have - at most a
+sign-extended 32-bit immediate goes into memory - so a float array initialiser produced a
+file the assembler refused; the value goes through a register. And `*p++` on a `U8 *` read
+eight bytes from the string, so the classic `while(*p++) n++` counted 22 for "abc" instead
+of 3: the postfix expression had no type, and the dereference fell back to a word.
+`examples/floatret.HC`, gcc-verified at 42, holds all three.
 
 The largest single refusal inside that gap is measurable and mostly not the compiler's: of
 the 63 "this member access needs a type" misses the files report counts, 50 name `DocPut`
