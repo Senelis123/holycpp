@@ -83,3 +83,24 @@ test holds the TempleOS line that found it (`while (*buf=*st++)`).
 that list, so it is a regression guard rather than a claim about the whole sample: a
 file that is not on it stays visible in the command's output instead of being quietly
 excluded.
+
+## What a fresh clone should see
+
+Before `fetch.py` runs, `files/` holds the five committed files, and the same two commands
+print this on a clean build:
+
+```
+$ holycpp corpus corpus/files
+lexed 5/5 files, 6627 tokens, 0 failed
+parsed 5/5 files, 85 items, 944 statements, 0 failed
+checked 5/5 files, 53 functions, 0 classes, 19 calls, 0 members, 530 unresolved names, 0 failed
+compiled 1/5 files to x86-64, 4 refused (682 unsupported constructs)
+
+$ holycpp files corpus/files
+5 files read, 5 parsed, 5 type-checked, 1 compiled to assembly
+```
+
+The four refusals are the host-name gap the top-level README counts (`TEXT_COLS`, `argc`,
+`TEXT_ROWS`, `argv`), not a regression in these files: they are TempleOS programs that expect
+the kernel's globals to be there. Everything the front end owns - lex, parse, type-check -
+is zero failures on all five.
