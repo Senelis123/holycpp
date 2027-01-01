@@ -487,7 +487,9 @@ compiled and returned 1, and `Demo/Graphics/Blot.HC`, which is nothing but top-l
 calls, compiled to code that did nothing. They are emitted as a function of their own, in the
 order the source wrote them, and the entry point - `Main` or `main`, whichever the file has -
 calls it before the body, which is the closest a standalone program gets to "when the file is
-loaded". The count moved because the compiler stopped lying: `holycpp files` falls from 380 to
+loaded". One thing that is not the same: TempleOS runs those statements once, when the file is
+loaded, and here they run again if the entry function is called again - nothing in the mirror
+calls `Main` twice, so a call counter is a step not yet taken rather than a bug found. The count moved because the compiler stopped lying: `holycpp files` falls from 380 to
 349 compiled and the project's backend refusals rise from 2,891 to 3,119, since 31 files that
 used to compile while silently skipping their top-level code now stop at a construct the backend
 cannot write - `asm` blocks, `TEXT_COLS`, a member access it cannot type. A file that compiles
