@@ -503,6 +503,22 @@ before  507 files read, 495 parsed, 495 type-checked, 379 compiled
 after   507 files read, 496 parsed, 496 type-checked, 380 compiled
 ```
 
-`Demo/Directives.HC` gets past `__DATE__` and `%D` and now stops at `__FILE__`, which
-needs the compile-time context to know the file being compiled and its include stack.
-That stack - the same one `__LINE__` needs - is the next piece of work here.
+`Demo/Directives.HC` gets past `__DATE__` and `%D`, then `__FILE__`, and stops at
+`__CMD_LINE__` on its line 7.
+
+## `__FILE__` and `__LINE__`
+
+Both are answered from the use site. `ct::Context` carries the clock, the file being
+compiled and the line; `run_exe` builds one per block from the block's own span, and a
+block expanded from a macro keeps the span of the place the name was used - which is
+the answer TempleOS gives, because it reads the line of the file it is compiling at
+the point of use. The two fields the corpus's own definitions read
+(`KernelA.HH:2037-2041`) are answered directly: `Fs->last_cc->lex_include_stk->full_name`
+is the file and `->line_num` is the line. Any other field refuses by name rather than
+guessing a value.
+
+`__DATE__`, `__TIME__`, `__FILE__` and `__LINE__` are shared across the tree.
+`__CMD_LINE__` is not shared and not answered: its body is
+`Fs->last_cc->flags&CCF_CMD_LINE && Fs->last_cc->lex_include_stk->depth<1`, which needs
+`&`, `&&` and `<` in the evaluator before it can be answered honestly. `__DIR__` is
+answered when the file is lexed, not by a block.
