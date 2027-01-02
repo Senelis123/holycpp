@@ -999,16 +999,17 @@ does hold an "I64" of several hundred bytes, and a test that only asked the tabl
 a class - it read an `I32` field as a class value and refused two initialisers in
 `Demo/GlblVars.HC` that had compiled before. A built-in name is never a class, and the guard is
 one function now. With it the project's refusals are 951, the same as before this work, and the
-counts above are read from the tool on this commit. The probe sweep is 675 pass, 0 fail, 12
+counts above are read from the tool on this commit. The probe sweep is 677 pass, 0 fail, 12
 skipped, the codegen tests are 154, the examples are 125, and the compiled count is still 391.
-`scripts/diffgen.py` grew three shapes: one for the same seam - an array of classes from calls,
-a class local whose fields come from calls, and an array only partly filled - one for a field
+`scripts/diffgen.py` grew four shapes: one for the same seam - an array of classes from calls, a
+class local whose fields come from calls, and an array only partly filled - one for a field
 assigned inside a `while` condition beside a compound assignment on a field through a call,
-where a value stays on the stack while a call runs, and one for a class value from a conditional
+where a value stays on the stack while a call runs, one for a class value from a conditional
 whose branches are calls, handed to a function that takes a class, next to a compound assignment
-on a field reached through an array index that is itself a call. 300 programs at seed 4242, 400
-at seed 120000, 300 at seed 900000, 300 at seed 555000 and 300 at seed 20270102 all agree with
-gcc line for line and on the exit code.
+on a field reached through an array index that is itself a call, and one for a class local
+started in a `for` initialiser with a `do`/`while` inside the body whose condition assigns a
+field through a call. 200 programs at seed 4242, 500 at seed 120000 and 400 at seed 20270102 all
+agree with gcc line for line and on the exit code.
 
 That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
 fifty-two files had globals the backend was zeroing. A pointer slot now takes an address
