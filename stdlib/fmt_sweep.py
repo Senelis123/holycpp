@@ -7,6 +7,7 @@ that formats the same values with "%.*f", runs both and counts the lines that di
 
     ./fmt_sweep.py
     ./fmt_sweep.py --values 500 --places 0,2,6
+    ./fmt_sweep.py --exponent            # FmtF64Exp against "%.*e"
 
 The values are a fixed pseudo-random set plus the decimal halves that catch a rounding rule
 out (0.5, 2.5, 3.5, 0.05, 0.15, 2.675, 1.005), so a run of the script answers the same thing
@@ -28,16 +29,18 @@ HARD = [0.5, 1.5, 2.5, 3.5, -2.5, -3.5, 0.05, 0.15, 0.25, 2.675, 1.005, 9.995,
         0.999999, 99.9999, -0.0001, 1e-7]
 
 
-def program(values, places, holy):
+def program(values, places, holy, exponent=False):
     lines = ['#include "std.HC"', 'U8 b[64];', 'I64 Main()', '{', '  MemInit();'] if holy else \
             ['#include <stdio.h>', 'static char b[64];', 'int main(void)', '{']
     for v in values:
         for p in places:
             if holy:
-                lines.append('  FmtF64(b, %r, %d);' % (v, p))
+                call = "FmtF64Exp" if exponent else "FmtF64"
+                lines.append('  %s(b, %r, %d);' % (call, v, p))
                 lines.append('  "%s\\n", b;')
             else:
-                lines.append('  snprintf(b, sizeof b, "%%.%df", %r);' % (p, v))
+                code = "e" if exponent else "f"
+                lines.append('  snprintf(b, sizeof b, "%%.%d%s", %r);' % (p, code, v))
                 lines.append('  printf("%s\\n", b);')
     lines += ['  return 0;', '}']
     return "\n".join(lines) + "\n"
@@ -47,6 +50,8 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--values", type=int, default=200)
     ap.add_argument("--places", default="0,1,2,3,4")
+    ap.add_argument("--exponent", action="store_true",
+                    help="check FmtF64Exp against printf's %%.*e instead of FmtF64 against %%.*f")
     args = ap.parse_args(argv[1:])
     places = [int(p) for p in args.places.split(",")]
     if not os.path.exists(COMPILER):
@@ -58,9 +63,9 @@ def main(argv):
         src = os.path.join(work, "sweep.HC")
         cs = os.path.join(work, "sweep.c")
         with open(src, "w") as f:
-            f.write(program(values, places, True))
+            f.write(program(values, places, True, args.exponent))
         with open(cs, "w") as f:
-            f.write(program(values, places, False))
+            f.write(program(values, places, False, args.exponent))
         asm = os.path.join(work, "sweep.s")
         with open(asm, "w") as f:
             run = subprocess.run([COMPILER, "build", src, "--include", HERE],
@@ -81,7 +86,8 @@ def main(argv):
     for i, w, g in bad[:10]:
         value = values[i // len(places)]
         place = places[i % len(places)]
-        print("differs: %r at %d places: printf %s, FmtF64 %s" % (value, place, w, g))
+        name = "FmtF64Exp" if args.exponent else "FmtF64"
+        print("differs: %r at %d places: printf %s, %s %s" % (value, place, w, name, g))
     print("%d of %d cases agree with printf" % (cases - len(bad), cases))
     return 1 if bad else 0
 

@@ -277,4 +277,181 @@ I64 FmtF64(U8 *buf, F64 v, I64 places)
   return at;
 }
 
+// A F64 in exponent form, the way printf's "%.*e" writes it: one digit, the point, `places`
+// digits, then `e`, a sign and at least two exponent digits. The digits come from the same
+// exact division as FmtF64 - the value times a power of ten, divided by 2^-exponent - so the
+// rounding is printf's and not the double's.
+//
+// The range is what 512 bits holds: the value times 10^(places+30) has to fit, so the exponent
+// this writes correctly runs from about 1e-32 to 1e50. Beyond that the digits are not exact
+// and the answer is wrong rather than merely long; a wider Big, and a scale chosen from the
+// decimal exponent instead of a fixed one, is what would lift it.
+I64 FmtF64Exp(U8 *buf, F64 v, I64 places)
+{
+  FmtBits b;
+  Big m;
+  Big rem;
+  Big pow;
+  Big ten;
+  Big one;
+  U8 digits[BIG_LIMBS * 10 + 4];
+  U64 mant;
+  U64 u;
+  I64 exp;
+  I64 e2;
+  I64 scale;
+  I64 len;
+  I64 at;
+  I64 i;
+  I64 neg;
+  I64 x;
+  I64 c;
+  I64 up;
+  if (places < 0)
+    places = 0;
+  if (places > 20)
+    places = 20;
+  b.f = v;
+  u = b.u;
+  neg = 0;
+  if ((u >> 63) != 0)
+    neg = 1;
+  exp = (I64)((u >> 52) & 2047);
+  mant = u & 4503599627370495;
+  if (exp == 0) {
+    e2 = 0 - 1074;
+  } else {
+    mant = mant | 4503599627370496;
+    e2 = exp - 1075;
+  }
+  // Zero has no exponent to write: printf answers 0.000e+00.
+  if (mant == 0) {
+    at = 0;
+    if (neg) {
+      buf[at] = '-';
+      at = at + 1;
+    }
+    buf[at] = '0';
+    at = at + 1;
+    if (places > 0) {
+      buf[at] = '.';
+      at = at + 1;
+      i = 0;
+      while (i < places) {
+        buf[at] = '0';
+        at = at + 1;
+        i = i + 1;
+      }
+    }
+    buf[at] = 'e';
+    at = at + 1;
+    buf[at] = '+';
+    at = at + 1;
+    buf[at] = '0';
+    at = at + 1;
+    buf[at] = '0';
+    at = at + 1;
+    buf[at] = 0;
+    return at;
+  }
+  // Enough places that the digits past the ones printed are exact, so the rounding at the
+  // last printed digit sees the true value and not an artefact.
+  scale = places + 30;
+  BigSetU64(&m, mant);
+  BigSetI64(&ten, 10);
+  i = 0;
+  while (i < scale) {
+    BigMul(&m, &m, &ten);
+    i = i + 1;
+  }
+  BigInit(&rem);
+  if (e2 >= 0) {
+    BigShl(&m, e2);
+  } else {
+    BigShr(&m, 0 - e2, &rem);
+    BigSetPow2(&pow, (0 - e2) - 1);
+    c = BigCmp(&rem, &pow);
+    if (c == 0) {
+      if ((m.w[0] & 1) != 0)
+        c = 1;
+    }
+    if (c > 0) {
+      BigSetI64(&one, 1);
+      BigAdd(&m, &m, &one);
+    }
+  }
+  len = BigToStr(digits, &m);
+  // The value is digits * 10^-scale, so the leading digit weighs 10^(len-1-scale).
+  x = (len - 1) - scale;
+  // Round the digit string to `places` + 1 digits, the way printf rounds the last one.
+  up = 0;
+  if (len > places + 1) {
+    if (digits[places + 1] > '5') {
+      up = 1;
+    } else if (digits[places + 1] == '5') {
+      up = 0;
+      i = places + 2;
+      while (i < len) {
+        if (digits[i] != '0')
+          up = 1;
+        i = i + 1;
+      }
+      if (up == 0 && ((digits[places] - '0') % 2) != 0)
+        up = 1;
+    }
+    if (up) {
+      i = places;
+      while (i >= 0) {
+        if (digits[i] != '9') {
+          digits[i] = digits[i] + 1;
+          up = 0;
+          break;
+        }
+        digits[i] = '0';
+        i = i - 1;
+      }
+      if (up) {
+        // 999... rounded up to 1000...: the leading digit becomes one and the exponent grows.
+        digits[0] = '1';
+        x = x + 1;
+      }
+    }
+  } else {
+    while (len < places + 1) {
+      digits[len] = '0';
+      len = len + 1;
+    }
+    digits[len] = 0;
+  }
+  at = 0;
+  if (neg) {
+    buf[at] = '-';
+    at = at + 1;
+  }
+  buf[at] = digits[0];
+  at = at + 1;
+  if (places > 0) {
+    buf[at] = '.';
+    at = at + 1;
+    i = 1;
+    while (i <= places) {
+      buf[at] = digits[i];
+      at = at + 1;
+      i = i + 1;
+    }
+  }
+  buf[at] = 'e';
+  at = at + 1;
+  if (x < 0) {
+    buf[at] = '-';
+    at = at + 1;
+    x = 0 - x;
+  } else {
+    buf[at] = '+';
+    at = at + 1;
+  }
+  at = at + FmtI64Pad(buf + at, x, 10, 2);
+  return at;
+}
+
 #endif
