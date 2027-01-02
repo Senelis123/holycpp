@@ -399,6 +399,21 @@ Both are fixed - base eight in either case, and `_` separators in any base and i
 fraction - and `tests/test_lexnum.HC` pins sixteen forms, checking the value as well as the kind
 and that no second token is left over.
 
+`parse_fuzz.py` does the same for the parser: random programs - functions, declarations,
+assignments, `if`/`else`, `while`, `for`, `switch`, calls, indexing and the operator ladder -
+built from a fixed seed and counted by both parsers through `parse_check.py`.
+
+```
+$ ./parse_fuzz.py --files 100 --statements 20
+100 of 100 random programs parse to the same counts
+```
+
+That one has not found a bug yet, which is the useful kind of quiet: the corpus files exercise
+what TempleOS wrote, and these exercise the shapes a generator reaches that nobody typed. Two
+of the first eight programs it wrote had to be fixed in the generator rather than the parsers -
+a comment cannot be the body of an `if`, and a compound assignment is `+=` and not `+ =` - which
+is its own small reminder that a fuzz check is only as good as what it generates.
+
 The corpus files are the next honest step, and all five of them now parse to exactly the
 compiler's counts:
 
