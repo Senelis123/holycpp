@@ -155,6 +155,14 @@ double's bits - 0.000000. A float on either side now makes the conditional a flo
 the other branch, and a probe of six such shapes plus float division, unsigned loop counts and
 comparisons against 2^64-1 agrees with gcc line for line.
 
+A call through a dereferenced function pointer loaded twice. `(*f.fp)(4)`, where `fp` is a
+field of type `I64 (*)(I64)`, read the field and then read the first eight bytes of the
+function's own code as an address and called that: the program segfaulted. `(*fp)(x)` is
+`fp(x)` when `fp` is a function pointer - dereferencing it gives the function, and a function's
+value is its address - while `(*pp)(x)` for a pointer to a function pointer still has to load,
+because `*pp` is the pointer itself. The depth of the callee's inner type tells the two apart,
+and the three shapes plus a pointer held in a class field agree with gcc now.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
