@@ -981,6 +981,16 @@ What is still refused in this class is a two-dimensional array field started fro
 backend yet", and the flat form `{7,{f(1),f(2),f(3),f(4)}}` with the initialiser refusal. Both
 are honest refusals rather than zeros, and neither appears in the corpus.
 
+Two small families of refusals left in the backend are TempleOS's own laxity, and both are
+worth naming so nobody "fixes" them into a wrong answer. `Adam/Opt/Utils/Merge.HC` declares
+`CDirEntry *tmpde;` and then writes `tmpde=MGFind(tmpde1,tmpde2);` where `MGFind` returns a
+`CDirEntry` by value, and `Apps/X-Caliber/X-Caliber.HC` writes `tmpmi->target=TargetGet(tmpmi);`
+the same way; assigning a class value to a pointer is not something the checker accepts, so the
+backend refuses those nine constructs instead of writing a pointer to a temporary. The eight
+`the address of a constant is not an address` refusals are the other side of the same coin:
+`Bt(&tmpg->type,&SPf_SEL)` with `#define SPf_SEL 7`, and the line right after passes `SPf_SEL`
+with no `&`, which says the `&` is the slip.
+
 One trap came out of measuring this. A name in the class table is not the same as a class the
 type system has: `KernelA.HH` writes `I64i union I64` and `I32i union I32`, so the table really
 does hold an "I64" of several hundred bytes, and a test that only asked the table took `I64` for
