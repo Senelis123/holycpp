@@ -1674,6 +1674,24 @@ fn the_power_operator_computes_in_floating_point() {
 }
 
 #[test]
+fn an_asm_block_reads_and_writes_memory() {
+    // Stage two: an operand may be `[rax]`, `[rax+rdx]`, `disp[base]` in TempleOS's order
+    // (`16[RSP]`, `-8[RBP]`), `&name` for an address, and a size keyword (`U64`, `DWORD`)
+    // which becomes `qword ptr` and the like. The runtime witness is `probes/l88.HC`,
+    // which writes through `&g` and reads it back, printing 8 and exiting 8 like its C
+    // twin.
+    let a = asm("I64 g;\nI64 setg()\n{\n  asm {\n    MOV RAX,&g;\n    MOV U64 [RAX],7;\n    MOV RBX,U64 0[RAX];\n    ADD RBX,1;\n    MOV U64 -8[RBP],RBX;\n    MOV RCX,U32 [RAX+RDX];\n  }\n  return g;\n}\n");
+    let body = &a[a.find("setg:").expect("no setg")..];
+    assert!(body.contains("mov rax, offset g"), "{}", a);
+    assert!(body.contains("mov qword ptr [rax], 7"), "{}", a);
+    assert!(body.contains("mov rbx, qword ptr [rax+0]"), "{}", a);
+    assert!(!body.contains("[rbp+-"), "{}", a);
+    // `-8[RBP]` is TempleOS's order; GNU as wants the displacement after the base.
+    assert!(body.contains("mov qword ptr [rbp-8], rbx"), "{}", a);
+    assert!(body.contains("mov rcx, dword ptr [rax+rdx]"), "{}", a);
+}
+
+#[test]
 fn an_asm_block_writes_its_instructions() {
     // Stage one of the assembler: `asm { MOV RAX,5; ADD RAX,RBX; }` emits the
     // instructions as written, in the Intel syntax the file already uses, so GNU as
