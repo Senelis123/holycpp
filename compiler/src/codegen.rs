@@ -462,11 +462,37 @@ impl Codegen {
         }
     }
 
+    /// Is this a class this backend lays out? A built-in type name is never one, even
+    /// when the corpus declares a class by that name: TempleOS's `KernelA.HH` writes
+    /// `I64i union I64`, so the class table really does hold an "I64" of several hundred
+    /// bytes, and taking it for the type would read a field of it as a class value.
+    fn is_class_ty(&self, ty: &Type) -> bool {
+        ty.pointers == 0
+            && ty.array.is_none()
+            && !is_builtin_name(&ty.base)
+            && self.layouts.contains_key(&ty.base)
+    }
+
     /// A frame slot for a class a call returns, so the callee has somewhere to write.
     fn mem_temp(&mut self, size: i64) -> i32 {
         self.mem_temps += 1;
         let name = format!("$mem{}", self.mem_temps);
         self.slot_sized(&name, size)
+    }
+
+    /// Write zeroes over a frame slot. C zero-fills the rest of an aggregate a brace
+    /// initialiser only partly fills, and a frame slot holds whatever was there before,
+    /// so a partial list has to say so rather than leave the leftovers to show through.
+    fn zero_slot(&mut self, at: i32, size: i64) {
+        let mut done = 0i64;
+        while done + 8 <= size {
+            let _ = writeln!(self.out, "  mov qword ptr [rbp{}], 0", at + done as i32);
+            done += 8;
+        }
+        while done < size {
+            let _ = writeln!(self.out, "  mov byte ptr [rbp{}], 0", at + done as i32);
+            done += 1;
+        }
     }
 
     /// Store the value the last expression left, into a frame slot, by its width.
@@ -499,8 +525,7 @@ impl Codegen {
                 return true;
             }
             let dst = base + *foff as i32;
-            let is_class =
-                fty.pointers == 0 && fty.array.is_none() && self.layouts.contains_key(&fty.base);
+            let is_class = self.is_class_ty(fty);
             if is_class {
                 match &list[k] {
                     Expr::Init(inner) => {
@@ -509,6 +534,34 @@ impl Codegen {
                         }
                     }
                     item => {
+                        let is_value = self.expr_type(item).map(|t| self.is_class_ty(&t)).unwrap_or(false);
+                        if !is_value {
+                            // A scalar in a class field's place fills the field's own scalar
+                            // fields in order: `Q q={1,2};` sets `p.a` and leaves `p.b` zero,
+                            // which is what C does.
+                            let inner = match self.fields_of(&fty.base).cloned() {
+                                Some(inner) => inner,
+                                None => return false,
+                            };
+                            for (_, ioff, ity) in inner.iter() {
+                                if k >= list.len() {
+                                    break;
+                                }
+                                if ity.pointers == 0
+                                    && (ity.array.is_some() || self.is_class_ty(ity))
+                                {
+                                    return false;
+                                }
+                                let iw = self.size_of_ty(ity).max(1) as i32;
+                                if !matches!(iw, 1 | 4 | 8) {
+                                    return false;
+                                }
+                                self.expr(&list[k]);
+                                k += 1;
+                                self.store_width(dst + *ioff as i32, iw);
+                            }
+                            continue;
+                        }
                         let size = self.size_of_ty(fty);
                         if size <= 0 {
                             return false;
@@ -519,6 +572,32 @@ impl Codegen {
                         }
                         self.copy_mem(("rbp", dst as i64), ("rax", 0), size);
                     }
+                }
+                k += 1;
+                continue;
+            }
+            if fty.pointers == 0 && fty.array.is_some() {
+                // A field that is an array of scalars: `A s={7,{f(1),f(2),f(3)}};` fills it
+                // element by element, the way a local array is filled.
+                let mut inner = fty.clone();
+                let count = inner.array.unwrap_or(0);
+                inner.array = None;
+                let iw = self.size_of_ty(&inner).max(1) as i32;
+                if count == 0
+                    || !matches!(iw, 1 | 4 | 8)
+                    || self.memory_class(&inner).is_some()
+                {
+                    return false;
+                }
+                let Expr::Init(items) = &list[k] else {
+                    return false;
+                };
+                if items.len() > count {
+                    return false;
+                }
+                for (j, value) in items.iter().enumerate() {
+                    self.expr(value);
+                    self.store_width(dst + j as i32 * iw, iw);
                 }
                 k += 1;
                 continue;
@@ -555,7 +634,12 @@ impl Codegen {
             return false;
         }
         let width = self.size_of_ty(&element).max(1) as i32;
-        let is_class = element.pointers == 0 && self.layouts.contains_key(&element.base);
+        let whole = self.size_of_ty(ty);
+        if whole <= 0 {
+            return false;
+        }
+        self.zero_slot(off, whole);
+        let is_class = self.is_class_ty(&element);
         if !is_class {
             if !matches!(width, 1 | 4 | 8) || self.memory_class(&element).is_some() {
                 return false;
@@ -598,14 +682,7 @@ impl Codegen {
                     }
                     k += 1;
                 }
-                item if self
-                    .expr_type(item)
-                    .map(|t| {
-                        t.pointers == 0
-                            && t.array.is_none()
-                            && self.layouts.contains_key(&t.base)
-                    })
-                    .unwrap_or(false) =>
+                item if self.expr_type(item).map(|t| self.is_class_ty(&t)).unwrap_or(false) =>
                 {
                     self.lvalue_from = "decl-memory";
                     if !self.value_addr(item) {
@@ -2794,11 +2871,21 @@ impl Codegen {
                     // `I64 a[]={f(1),f(2),f(3)};` is as long as its list. The frame slot was
                     // sized from an array of no length, so the stores ran past it.
                     if let Some(Expr::Init(list)) = &d.init {
-                        if !list.is_empty()
-                            && ty.array == Some(0)
-                            && !self.layouts.contains_key(&ty.base)
-                        {
-                            ty.array = Some(list.len());
+                        if !list.is_empty() && ty.array == Some(0) {
+                            // The list is one value per element when the element is not a
+                            // class, or when every value is a class value or a brace list.
+                            let element_is_class = self.is_class_ty(&ty);
+                            let countable = !element_is_class
+                                || list.iter().all(|item| {
+                                    matches!(item, Expr::Init(_))
+                                        || self
+                                            .expr_type(item)
+                                            .map(|t| self.is_class_ty(&t))
+                                            .unwrap_or(false)
+                                });
+                            if countable {
+                                ty.array = Some(list.len());
+                            }
                         }
                     }
                 }
