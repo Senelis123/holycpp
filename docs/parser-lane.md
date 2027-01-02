@@ -760,6 +760,40 @@ That needs a rule the corpus has to settle, not a guess.
 `a_function_in_a_parent_directory_sets_the_arity_a_subdirectory_calls_with`) fail on
 `78f90e1`.
 
+## 2027-01-02 (fourth step): the kernel's globals are in every program
+
+The last four semantic errors were `U32 has no field font`, all from
+`Demo/Games/CharDemo.HC:39` (`U8 *old_font=text.font;`). The corpus settles what
+`text` means there. `CharDemo.HC` has no `#include` at all, and it uses `text.font`,
+`gr.*` and `Fs->*` because a TempleOS program is compiled inside the running system,
+against the kernel's symbol table; `Kernel/KGlbls.HC:30` declares
+`CTextGlbls text;`. `Demo/Games/Maze.HC:5` declares
+`U32 text[TEXT_ROWS][TEXT_COLS];` in the same directory as `CharDemo.HC`, and the
+nearest-directory rule preferred it. That `U32` is the kernel's own byte-wise union
+(`Kernel/KernelA.HH:79`), so the access was checked against a union of bytes and
+`font` was reported missing.
+
+The rule now prefers, after the file's own definition, a global declared under
+`Kernel/`. The kernel's globals are the one set every program has, so a neighbouring
+program's global of the same name cannot shadow them. `StartOS.HC` is deliberately
+not treated as shared: it includes the build scripts (`Adam/MakeAdam`, `~/MakeHome`)
+along with the kernel headers, so its items are not all kernel items.
+
+Measured, project mode, the tree at `d55321c`:
+
+```
+                          before   after
+semantic errors                4       0
+unresolved names            1974    1974
+backend refusals             973     973
+items                      13238   13238
+```
+
+`holycpp files .` does not move (507 read / 496 parsed / 496 type-checked / 388
+compiled). `cargo test`: 268 before, 269 after, and the new test
+(`a_kernel_global_is_seen_by_a_file_that_includes_nothing`) fails on `d55321c` with
+exactly the corpus's message.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
