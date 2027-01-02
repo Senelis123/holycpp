@@ -1636,3 +1636,19 @@ fn a_string_and_a_class_array_fill_their_fields() {
         assert!(main.contains(b), "missing {} in {}", b, a);
     }
 }
+
+#[test]
+fn an_array_field_takes_class_values_with_the_braces_elided() {
+    // `H h={9,mk(1),mk(2)};` is the same initialiser as `H h={9,{mk(1),mk(2)}};` with the
+    // inner braces left out, which C allows for a struct-typed element. Each value is
+    // copied into its own element. The runtime witness is `probes/l75.HC`, which prints
+    // `9 1 3 2 6` and `5 3 9 0 0` like gcc and exits 6.
+    let a = asm("class P\n{\n  I64 a;\n  I64 b;\n};\nclass H\n{\n  I64 tag;\n  P ps[2];\n};\nP mk(I64 n)\n{\n  P p;\n  p.a=n;\n  p.b=n*3;\n  return p;\n}\nU0 Main()\n{\n  H h = {9, mk(1), mk(2)};\n  \"%d %d %d\\n\", h.tag, h.ps[0].a, h.ps[1].b;\n}\n");
+    let main = &a[a.find("Main:").expect("no Main")..];
+    assert_eq!(main.matches("call mk").count(), 2, "{}", a);
+    // The tag, then each element's two words, at the field's own offsets.
+    assert!(main.contains("mov [rbp-40], rax"), "{}", a);
+    for at in ["mov [rbp-32], rdx", "mov [rbp-24], rdx", "mov [rbp-16], rdx", "mov [rbp-8], rdx"] {
+        assert!(main.contains(at), "missing {} in {}", at, a);
+    }
+}
