@@ -1023,6 +1023,7 @@ impl Codegen {
                 },
                 params: Vec::new(),
                 varargs: false,
+                interrupt_number: None,
                 implicit_params: Vec::new(),
                 body: Some(Stmt::Block({
                     let mut all = std::mem::take(&mut self.runtime_inits);

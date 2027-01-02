@@ -229,9 +229,9 @@ impl<'a> Parser<'a> {
                 })
             }
             kind if self.is_type_start(kind) || self.looks_like_decl(true) => {
-                self.skip_modifiers();
+                let interrupt_number = self.skip_modifiers();
                 let ty = self.parse_type()?;
-                let decls = self.parse_declarators(ty, true)?;
+                let decls = self.parse_declarators(ty, true, interrupt_number)?;
                 let mut iter = decls.into_iter();
                 let first = iter.next()?;
                 // Everything after the first declarator in one statement becomes
@@ -362,7 +362,7 @@ impl<'a> Parser<'a> {
             while self.eat(Kind::Star) {
                 ty.pointers += 1;
             }
-            if let Some(decls) = self.parse_declarators(ty, true) {
+            if let Some(decls) = self.parse_declarators(ty, true, None) {
                 if let Some(first) = decls.into_iter().next() {
                     return first;
                 }
@@ -474,7 +474,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if let Some(ty) = self.parse_type() {
-                if let Some(decls) = self.parse_declarators(ty, false) {
+                if let Some(decls) = self.parse_declarators(ty, false, None) {
                     for item in decls {
                         if let Item::Decl(field) = item {
                             fields.push(field);
@@ -526,7 +526,7 @@ impl<'a> Parser<'a> {
                 more: Vec::new(),
                 span,
             };
-            if let Some(decls) = self.parse_declarators(ty, true) {
+            if let Some(decls) = self.parse_declarators(ty, true, None) {
                 self.pending.extend(decls);
             }
             return class_item;
@@ -763,7 +763,8 @@ impl<'a> Parser<'a> {
     /// Names before the type that the compiler has not seen yet: `_extern`,
     /// `_TASK_CONTEXT_RESTORE`. They are attributes, and the giveaway is that a
     /// real type keyword follows them.
-    fn skip_modifiers(&mut self) {
+    fn skip_modifiers(&mut self) -> Option<i64> {
+        let mut interrupt_number = None;
         while matches!(
             self.peek(),
             Kind::KwStatic | Kind::KwConst | Kind::KwExtern | Kind::KwPublic
@@ -790,6 +791,9 @@ impl<'a> Parser<'a> {
                 // declaration unparsed and `_intern` reached the backend as a name.
                 if self.flag_number_then_type() {
                     self.bump();
+                    // The number itself, so a call to this routine can be the
+                    // interrupt it answers to instead of a call by name.
+                    interrupt_number = parse_int(&self.peek_token().text);
                     self.bump();
                     continue;
                 }
@@ -836,6 +840,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        interrupt_number
     }
 
     fn parse_type(&mut self) -> Option<Type> {
@@ -953,7 +958,12 @@ impl<'a> Parser<'a> {
     /// One or more declarators sharing a type: `I64 a, b=2, *c;`. A `(` after the
     /// name makes it a function instead, which is the only place HolyC and C
     /// disagree about what the parentheses mean.
-    fn parse_declarators(&mut self, ty: Type, top_level: bool) -> Option<Vec<Item>> {
+    fn parse_declarators(
+        &mut self,
+        ty: Type,
+        top_level: bool,
+        interrupt_number: Option<i64>,
+    ) -> Option<Vec<Item>> {
         let mut items = Vec::new();
         // In `U8 *a, b;` the star belongs to the first declarator only, so the
         // type-level pointers are used once and the rest start from the base.
@@ -1028,6 +1038,7 @@ impl<'a> Parser<'a> {
                         params,
                         varargs,
                         implicit_params: Parser::vararg_bindings(varargs, span),
+                        interrupt_number,
                         body,
                         span,
                     }));
@@ -1171,6 +1182,7 @@ impl<'a> Parser<'a> {
                     params,
                     varargs,
                     implicit_params: Parser::vararg_bindings(varargs, span),
+                    interrupt_number,
                     body,
                     span,
                 }));
@@ -1589,7 +1601,7 @@ impl<'a> Parser<'a> {
                     None
                 } else if self.is_type_start(self.peek()) {
                     let ty = self.parse_type()?;
-                    self.parse_declarators(ty, false)
+                    self.parse_declarators(ty, false, None)
                         .and_then(|mut v| v.pop())
                         .map(|item| match item {
                             Item::Decl(d) => Box::new(Stmt::Decl(d)),
@@ -1809,9 +1821,9 @@ impl<'a> Parser<'a> {
                 Some(Stmt::Empty)
             }
             kind if self.is_decl_start(kind) || self.looks_like_decl(false) => {
-                self.skip_modifiers();
+                let interrupt_number = self.skip_modifiers();
                 let ty = self.parse_type()?;
-                let mut decls = self.parse_declarators(ty, false)?;
+                let mut decls = self.parse_declarators(ty, false, interrupt_number)?;
                 if decls.is_empty() {
                     return Some(Stmt::Empty);
                 }

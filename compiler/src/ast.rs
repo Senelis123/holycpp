@@ -135,6 +135,12 @@ pub struct Function {
     /// and the body sees what the language binds. Filling in the array is the
     /// caller's job, which is why this is data and not a rewrite of the signature.
     pub implicit_params: Vec<Param>,
+    /// The interrupt number a `_intern` declaration carries: the kernel writes
+    /// `public _intern IC_BSF I64 Bsf(I64 x);`, and `IC_BSF` is `0x7E` by the
+    /// time the parser sees the declaration. The routine is called through that
+    /// interrupt rather than by a `call`, so the number is part of what the
+    /// declaration says and not a decoration.
+    pub interrupt_number: Option<i64>,
     pub body: Option<Stmt>,
     pub span: Span,
 }
