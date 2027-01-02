@@ -634,6 +634,7 @@ fn a_function_flag_carries_an_interrupt_number() {
             assert_eq!(f.name, "Bsf");
             assert_eq!(f.ret.base, "I64");
             assert_eq!(f.params.len(), 1);
+            assert_eq!(f.interrupt_number, Some(0x7E));
             assert!(f.body.is_none());
         }
         other => panic!("expected a function, got {:?}", other),
@@ -657,7 +658,19 @@ fn a_function_flag_number_and_a_pointer_return_type() {
             assert_eq!(f.name, "Gs");
             assert_eq!(f.ret.base, "CCPU");
             assert_eq!(f.ret.pointers, 1);
+            assert_eq!(f.interrupt_number, Some(0x17));
         }
+        other => panic!("expected a function, got {:?}", other),
+    }
+}
+
+#[test]
+fn a_function_without_an_interrupt_number_records_none() {
+    // A plain `U0 Main(){}` and `interrupt U0 IntMy40()` carry no number, so the
+    // field stays empty and the backend has nothing to emit for a call.
+    let items = items("U0 Main(){}\n");
+    match &items[0] {
+        Item::Function(f) => assert_eq!(f.interrupt_number, None),
         other => panic!("expected a function, got {:?}", other),
     }
 }
