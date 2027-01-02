@@ -292,7 +292,8 @@ class Gen:
                              "castchain", "fptrtable", "smallclass",
                              "classresultarg", "classwitharray",
                              "classternary", "classchain",
-                             "derefarg", "rowptr", "mixclass"])
+                             "derefarg", "rowptr", "mixclass",
+                             "fpclassret", "deepwalk"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -700,6 +701,33 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "fpclassret" and self.classes:
+                # A class value returned through a function-pointer array element: the
+                # address is data, and the twenty-four-byte result comes back through
+                # the memory path while the call itself is indirect.
+                name, fields = self.classes[0]
+                self.emit("%s (*fpc%d[2])(I64, I64) = {mk%s, mk%s};" %
+                          (name, step, name, name))
+                self.emit("I64 kk%d = %s & 1;" % (step, self.expr_int()))
+                self.emit("%s = (%s + fpc%d[kk%d](%s & 63, %d).x + fpc%d[kk%d](%s & 63, %d).y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step,
+                           r.choice(self.ints), r.randrange(0, 40), step, step,
+                           r.choice(self.ints), r.randrange(0, 40), MASK32))
+            elif kind == "deepwalk" and self.classes:
+                # Two levels of class pointer: `(*q)->x` and `(**q).y` are the same
+                # field reached two ways, and a walk that loads the wrong level reads
+                # the class header instead of the field.
+                name, fields = self.classes[0]
+                self.emit("%s dw%d;" % (name, step))
+                self.emit("dw%d.x = %s & 63;" % (step, r.choice(self.ints)))
+                self.emit("dw%d.y = %d;" % (step, r.randrange(0, 40)))
+                self.emit("%s *dwp%d = &dw%d;" % (name, step, step))
+                self.emit("%s **dwq%d = &dwp%d;" % (name, step, step))
+                self.emit("%s = (%s + (*dwq%d)->x + (**dwq%d).y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("(**dwq%d).x = (*dwq%d)->y + 1;" % (step, step))
+                self.emit("%s = (%s + dw%d.x) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
             elif kind == "derefarg" and self.classes:
                 # `*(p+1)` on a class pointer is a class lvalue, and it takes the same
                 # two registers a name does. Passing one word left the callee reading
