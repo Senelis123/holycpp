@@ -1913,3 +1913,20 @@ fn the_address_of_an_argument_dropping_callee_is_refused() {
         errs
     );
 }
+
+#[test]
+fn a_toplevel_asm_block_exports_its_labels() {
+    // The corpus writes a whole assembly-only file as one `asm { }` at file scope whose
+    // labels are the routines themselves - `Adam/Gr/GrAsm.HC` is 398 lines of that - so a
+    // top-level block is emitted where it stands, with no frame of this backend's around
+    // it, and its labels keep their names and are exported. Inside a function a label is
+    // that block's own and is renamed; here the name is the symbol.
+    // `probes/l98.HC` calls such a routine with two arguments and prints
+    // `x=9 g=9 keep=111` like its C twin.
+    let a = asm("asm {\nAdd3::\n  PUSH RBP\n  MOV RBP,RSP\n  MOV RAX,SF_ARG1[RBP]\n  ADD RAX,SF_ARG2[RBP]\n  POP RBP\n  RET1 16\n}\n_extern Add3 I64 Add3(I64 a, I64 b);\nI64 f()\n{\n  return Add3(4,5);\n}\n");
+    assert!(a.contains(".globl Add3\nAdd3:"), "{}", a);
+    assert!(a.contains("ret 16"), "{}", a);
+    assert!(!a.contains("__toplevel:"), "the block went into a function: {}", a);
+    let body = &a[a.find("f:").expect("no f")..];
+    assert!(body.contains("call Add3"), "{}", a);
+}
