@@ -1224,3 +1224,14 @@ fn a_class_declaration_loads_both_words_of_a_class_value() {
     assert!(a.contains("mov rdx, [rax+8]"), "{}", a);
     assert!(a.contains("mov rax, [rax]"), "{}", a);
 }
+
+#[test]
+fn a_comparison_against_nan_is_false_like_c() {
+    // `ucomisd` sets ZF, PF and CF together for an unordered pair, so `setb` and
+    // `sete` answered true: `nan==nan` printed 1 where C prints 0, `nan!=nan` printed
+    // 0 where C prints 1, and `nan<1.0` printed 1 where C prints 0. The four
+    // comparisons that would answer true for unordered consult the parity flag.
+    let a = asm("U0 Main()\n{\n  F64 z=0.0;\n  F64 nan=z/z;\n  if (nan==nan) \"eq\\n\";\n  if (nan<1.0) \"lt\\n\";\n}\n");
+    assert!(a.contains("sete al\n  setnp cl\n  and al, cl"), "{}", a);
+    assert!(a.contains("setb al\n  setnp cl\n  and al, cl"), "{}", a);
+}
