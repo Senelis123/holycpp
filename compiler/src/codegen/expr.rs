@@ -893,6 +893,15 @@ impl Codegen {
                         self.out.push_str("  mov rcx, [rsp]\n");
                         self.copy_mem(("rcx", 0), ("rax", 0), class_size);
                         self.out.push_str("  add rsp, 8\n");
+                        // The assignment's own value is the class that was assigned,
+                        // which is what a chain reads: `c = d = e = mk(5,6);` left
+                        // rax holding the address of the copy's temporary, so `c`
+                        // received that address's bytes and the chain broke.
+                        if class_size > 8 {
+                            self.out.push_str("  mov rdx, [rax+8]\n  mov rax, [rax]\n");
+                        } else {
+                            self.out.push_str("  mov rax, [rax]\n");
+                        }
                         self.stack_extra -= 1;
                         return;
                     }
