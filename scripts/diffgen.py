@@ -294,7 +294,8 @@ class Gen:
                              "classternary", "classchain",
                              "derefarg", "rowptr", "mixclass",
                              "fpclassret", "deepwalk",
-                             "udivfield", "swfield"])
+                             "udivfield", "swfield",
+                             "ptrdiff", "shfield"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -702,6 +703,35 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "ptrdiff" and self.classes:
+                # Class pointer arithmetic: the stride is the class size, a difference
+                # of two class pointers counts elements, and the byte view of the same
+                # step is the size. A backend that scaled by one gets both wrong.
+                name, fields = self.classes[0]
+                self.emit("%s pa%d[3];" % (name, step))
+                self.emit("%s *pap%d = pa%d;" % (name, step, step))
+                self.emit("(pap%d + 2)->x = %s & 63;" % (step, r.choice(self.ints)))
+                self.emit("pap%d[1].y = %d;" % (step, r.randrange(0, 40)))
+                self.emit("%s = (%s + pa%d[2].x + pa%d[1].y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("%s = (%s + (I64)((pap%d + 2) - pap%d)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("%s = (%s + (I64)((U8 *)(pap%d + 1) - (U8 *)pap%d)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "shfield" and self.classes:
+                # Shifts and an unsigned comparison of class fields: the same bits read
+                # as signed and as unsigned answer differently.
+                name, fields = self.classes[0]
+                self.emit("%s sv%d;" % (name, step))
+                self.emit("sv%d.x = %s & 63;" % (step, r.choice(self.ints)))
+                self.emit("sv%d.y = (I64)((U64)sv%d.x << 33);" % (step, step))
+                self.emit("%s = (%s + (I64)((U64)sv%d.y >> 5) + (sv%d.y >> 5)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("if ((U64)sv%d.y > 10)" % step)
+                self.emit("{")
+                self.emit("  %s = (%s + 1) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("}")
             elif kind == "udivfield" and self.classes:
                 # Unsigned division and remainder of a class field: a signed divide
                 # answers a different number for any value with the high bit set.
