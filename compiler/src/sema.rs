@@ -314,19 +314,29 @@ impl Sema {
                     span: f.span,
                 };
                 self.stats.functions += 1;
-                self.function_variants
-                    .entry(f.name.clone())
-                    .or_default()
-                    .push((f.file.clone(), sig.clone()));
                 if f.body.is_none() && f.params.is_empty() && !f.varargs {
                     self.unprototyped.insert(f.name.clone());
                 }
                 if let Some(Symbol::Function(existing)) = self.symbols.get(&f.name) {
                     // Two definitions with the same name are only a problem when they
                     // are both definitions, which the parser has already decided.
+                    // Two files may each define `Init` for their own app, and
+                    // TempleOS compiles one file at a time, so that is not a
+                    // collision: the call resolves to the caller's own definition.
+                    // Only two definitions in the SAME file are a real clash.
+                    let same_file = self
+                        .function_variants
+                        .get(&f.name)
+                        .map(|seen| {
+                            seen.iter().any(|(file, _)| {
+                                !file.is_empty() && *file == f.file
+                            })
+                        })
+                        .unwrap_or(false);
                     if f.body.is_some()
                         && existing.params.len() != sig.params.len()
                         && !self.from_prelude.contains(&f.name)
+                        && same_file
                     {
                         self.error(
                             f.span,
@@ -342,6 +352,12 @@ impl Sema {
                 // with too few arguments. The defaults are a property of the
                 // function, so keep the larger count.
                 let mut sig = sig;
+                // Recorded after the collision check, so the check sees only the
+                // definitions that came before this one.
+                self.function_variants
+                    .entry(f.name.clone())
+                    .or_default()
+                    .push((f.file.clone(), sig.clone()));
                 if let Some(Symbol::Function(existing)) = self.symbols.get(&f.name) {
                     if existing.params.len() == sig.params.len() {
                         sig.optional = sig.optional.max(existing.optional);
