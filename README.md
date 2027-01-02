@@ -993,6 +993,14 @@ prints `8 64 512 1 0`, `-8 4 7`, `81 1024` and the float line with its C twin, e
 the project's refusals fall from 949 to 945 while `holycpp files` compiles one more of the
 507 - 392.
 
+The largest single codegen refusal left is `asm is not supported by the backend yet`: 77
+constructs, and the first refusal of 28 of the 115 files that do not compile. It is a workstream
+of its own rather than a shape to add here. The corpus's asm blocks are kernel code - `USE16`
+and `USE32` segments, data directives like `DU8`/`DU32`, TempleOS macros such as `PUSH_C_REGS`,
+absolute hardware addresses and `FS:`-relative access to the task struct - and a half-written
+subset would produce silently wrong instructions rather than a refusal. What the corpus's own
+`Compiler/Asm*.HC` says about the syntax is the place to start when someone takes it on.
+
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
 running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
