@@ -686,11 +686,22 @@ impl Codegen {
                             let _ = writeln!(self.out, "  {} rax, rcx", op_instruction);
                             return;
                         }
-                        // `2.0**10` is a real power: the arguments are already in
+                        // `2.0`10` is a real power: the arguments are already in
                         // xmm0 and xmm1, which is where libm's pow takes them, and
-                        // it returns in xmm0 as well.
+                        // it returns in xmm0 as well. `pow` is a real function with
+                        // aligned moves in it, so the call keeps rsp sixteen-byte
+                        // aligned like every other call this backend emits.
                         BinOp::Pow => {
+                            let pad = self.stack_extra % 2;
+                            if pad == 1 {
+                                self.out.push_str("  sub rsp, 8\n");
+                                self.stack_extra += 1;
+                            }
                             self.out.push_str(".extern pow\n  call pow\n");
+                            if pad == 1 {
+                                self.out.push_str("  add rsp, 8\n");
+                                self.stack_extra -= 1;
+                            }
                         }
                         // Every operator is handled above; the compiler checks that
                         // when the enum grows, which is why there is no catch-all.
@@ -796,10 +807,26 @@ impl Codegen {
                             self.out.push_str("  sar rax, cl\n");
                         }
                     }
-                    BinOp::Pow => self.error(
-                        Span::default(),
-                        "the power operator is not supported by the backend yet",
-                    ),
+                    // `2`3` with both operands integers: TempleOS computes the power
+                    // in floating point. `SYS_POW` in `Kernel/KMathA.HC` takes the base
+                    // in rdx and the exponent in rax as doubles, answers in rax, and
+                    // truncates with `FISTTP`; `(2`3)`2` in `Demo/ParenWarn.HC` is 64
+                    // for that reason. So the integers are converted, `pow` runs, and
+                    // the result comes back truncated toward zero.
+                    BinOp::Pow => {
+                        let pad = self.stack_extra % 2;
+                        if pad == 1 {
+                            self.out.push_str("  sub rsp, 8\n");
+                            self.stack_extra += 1;
+                        }
+                        self.out.push_str(
+                            "  cvtsi2sd xmm0, rax\n  cvtsi2sd xmm1, rcx\n  .extern pow\n  call pow\n  cvttsd2si rax, xmm0\n",
+                        );
+                        if pad == 1 {
+                            self.out.push_str("  add rsp, 8\n");
+                            self.stack_extra -= 1;
+                        }
+                    }
                 }
                 // A 32-bit operation happens at 32 bits in C, so the result has to be
                 // cut back before anything wider reads it: `U32 a=4000000000,b=1000000000;
