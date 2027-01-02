@@ -103,6 +103,22 @@ because printf reads a double with a 16-byte-aligned move. A probe of mixed, sta
 past-`xmm7` arguments now prints exactly what gcc prints for the same program, and two
 backend tests hold the shape.
 
+HolyC's integer conversions are 64-bit and the host's are not: `%d` reads its argument as an
+`I64` in TempleOS (`Kernel/StrPrint.HC`, `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`),
+while printf reads a 32-bit `int`. The format went to the host untouched, so every 64-bit
+value printed as its low half - a wrong number that looks plausible. `"%d\n",4294967296;`
+printed `0`, `"%d\n",0x2492492492492492;` printed `-1840700270`, and `0xFFFFFFFFFFFFFFFF`
+divided by 7 printed the low half of the right answer, which sent me looking for a division
+bug that was not there. Each conversion is now given the length its argument has: `%d`, `%u`,
+`%x` and `%X` on a 64-bit integer or a pointer become `%ld`, `%lu`, `%lx` and `%lX`, a narrower
+argument keeps `%d`, a conversion the source already widened is left alone, and a format
+computed at run time keeps the width it was given. Three probes compare printed lines with
+gcc: casting negative floats to every integer width, signed and unsigned division and
+remainder, shifts by 63, and printing past 2^32 agree line for line - their disagreements
+were all this one truncation. The C twin in `scripts/diffgen.py` widens its own format the
+same way, because its `%d` on a `long` printed the same low half; 600 programs, seed 120000,
+agree again. A backend test holds the widening, the narrow case and the already-widened one.
+
 `examples/abi.sh` checks the calling convention against gcc itself: three programs written
 twice, once in HolyC and once in C, both linked against the same gcc-compiled `examples/abi/lib.c`,
 their output compared line for line. `calls` covers scalar arguments and returns, a class of two
