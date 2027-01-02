@@ -1058,6 +1058,15 @@ fn a_dereferenced_function_pointer_is_called_by_its_address() {
 }
 
 #[test]
+fn a_chain_of_class_assignments_hands_the_value_on() {
+    // An assignment's own value is the class that was assigned. The copy path left rax
+    // holding the address of its temporary, so `c = d = e = mk(5,6);` gave `c` that
+    // address's bytes and the chain broke.
+    let a = asm("class P\n{\n  I64 x;\n  I64 y;\n};\nP mk(I64 a, I64 b)\n{\n  P p;\n  p.x=a;\n  p.y=b;\n  return p;\n}\nI64 F()\n{\n  P c;\n  P d;\n  P e;\n  c = d = e = mk(5,6);\n  return c.x;\n}\n");
+    assert!(a.contains("mov rdx, [rax+8]\n  mov rax, [rax]"), "{}", a);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
