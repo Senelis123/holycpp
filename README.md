@@ -176,6 +176,10 @@ pointer, so `row[2].y` read through 0 and segfaulted; the element's own dimensio
 tell a row from a plain element, which is a load. The probe walks the grid by row pointer, by
 stride and through `&g[0][0]`, and agrees with gcc.
 
+The generator carries two more shapes so the two class fixes stay covered: a conditional that
+yields a class, read both as a variable and as a field of the conditional, and a chain
+`cc = cd = ce = mk(...)`. 600 programs at seed 120000 agree again.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
@@ -681,8 +685,8 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 1,507 globals, 49,448 checked calls and 87,549 checked member accesses, in about seven
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
-the 507 files parse, 41 semantic errors are reported, and the backend refuses
-1,097 constructs. The largest single group in both is no longer the duplicate class names -
+the 507 files parse, 4 semantic errors are reported, and the backend refuses
+973 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
@@ -692,7 +696,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
-386 compiled to assembly. The gap between 496 and 386 is where the
+388 compiled to assembly. The gap between 496 and 388 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
