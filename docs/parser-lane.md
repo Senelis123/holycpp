@@ -1107,6 +1107,21 @@ Nothing in that list is a name the front end dropped. That is the useful part: t
 unresolved count in `project` mode is now a measurement of what the *tree* cannot
 answer statically, not of what the compiler missed.
 
+## 2027-01-02 (thirteenth step): the corpus test asks the type checker too
+
+The corpus test checked five committed files, and it checked them by parsing. A file
+that parsed and then failed the type check still counted as handled: the number that
+would have moved was in a measurement I ran by hand, not in `cargo test`.
+
+`tests/corpus.rs` now has a second test that walks the whole `corpus/files`
+directory - the five committed files and, when the sample has been fetched, the
+ninety-four fetched ones - and requires each to parse *and* type-check with no
+errors. Unresolved names stay allowed, because a file compiled on its own has no
+headers; errors are not.
+
+Measured on a clone with the sample fetched: 99 files parsed and type-checked, all
+clean. Before, the suite covered 5 of them, at parse only.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
