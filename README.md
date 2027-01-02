@@ -190,6 +190,12 @@ function's return type, and stripping it again read the `CDocEntry *` of
 into "a class of more than sixteen bytes cannot be assigned to a smaller target". Both shapes
 are in a backend test, and the mirror keeps its 388 files.
 
+A dereferenced class pointer is a class argument like any other. `sum(*(pv+2))`, where `pv`
+is a `P *`, passed one word of the two-word class, so the callee read its second field out of
+whatever `rsi` held; a dereference counts as an lvalue in the argument list now, the way a
+name, a field and an element already did. A probe of nested conditionals as call arguments
+and a class array filled through a pointer agrees with gcc.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
