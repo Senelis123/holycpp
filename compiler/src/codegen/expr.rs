@@ -555,15 +555,24 @@ impl Codegen {
                         BinOp::Div => self.out.push_str("  divsd xmm0, xmm1\n"),
                         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
                             self.out.push_str("  ucomisd xmm0, xmm1\n");
-                            let set = match op {
-                                BinOp::Lt => "setb",
-                                BinOp::Le => "setbe",
-                                BinOp::Gt => "seta",
-                                BinOp::Ge => "setae",
-                                BinOp::Eq => "sete",
-                                _ => "setne",
+                            // A comparison against a NaN is false in C, whatever the
+                            // operator - except `!=`, which is true. `ucomisd` sets ZF,
+                            // PF and CF together for an unordered pair, so `setb` and
+                            // `sete` answered true: `nan==nan` printed 1 and `nan<1.0`
+                            // printed 1. The parity flag is the one that says
+                            // "unordered", so the four comparisons that would answer
+                            // true for it take it into account. `seta`/`setae` already
+                            // answer false for unordered.
+                            let seq = match op {
+                                BinOp::Lt => "  setb al\n  setnp cl\n  and al, cl\n  movzx rax, al",
+                                BinOp::Le => "  setbe al\n  setnp cl\n  and al, cl\n  movzx rax, al",
+                                BinOp::Eq => "  sete al\n  setnp cl\n  and al, cl\n  movzx rax, al",
+                                BinOp::Ne => "  setne al\n  setp cl\n  or al, cl\n  movzx rax, al",
+                                BinOp::Gt => "  seta al\n  movzx rax, al",
+                                _ => "  setae al\n  movzx rax, al",
                             };
-                            let _ = writeln!(self.out, "  {} al\n  movzx rax, al", set);
+                            self.out.push_str(seq);
+                            self.out.push('\n');
                             return;
                         }
                         // `x % y` on floats is a remainder: x - trunc(x/y)*y. TempleOS
