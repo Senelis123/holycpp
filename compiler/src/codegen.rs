@@ -482,8 +482,11 @@ impl Codegen {
         }
         // A class of sixteen bytes or less comes back in two registers, so it has no
         // address of its own. `mk().x` still reads a field of it, and a field needs an
-        // address: spill the words into a temporary this frame owns and take that.
-        if let Expr::Call { .. } = expr {
+        // address: spill the words into a temporary this frame owns and take that. A
+        // conditional that yields a class is the same value in the same two registers,
+        // and it was refused outright: `v[0] = c ? a : b;` stopped with "this class
+        // value needs a variable, a field, an element or a call that returns one".
+        if matches!(expr, Expr::Call { .. } | Expr::Ternary { .. }) {
             if let Some(ty) = self.expr_type(expr) {
                 if ty.pointers == 0 && ty.array.is_none() {
                     if let Some(size) = self.class_size(&ty.base) {
