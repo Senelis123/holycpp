@@ -796,6 +796,8 @@ class is the argument; both seeds agree.
 A thirty-first puts a call inside an array index inside a print argument - the shape that faulted -
 so the generator would catch it coming back; both seeds agree.
 
+A thirty-second switches on a field of an element a call returned a pointer to; both seeds agree.
+
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
 507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
