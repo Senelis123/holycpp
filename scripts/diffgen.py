@@ -179,6 +179,14 @@ class Gen:
         if nclasses > 0:
             # A class value returned from a recursive call: the frame of the recursive
             # step holds a class argument and a class local at the same time.
+            # A two-word class argument in the sixth slot: the first word takes the
+            # last integer register and the second goes on the stack, so a backend that
+            # places the whole class in registers or the whole class on the stack
+            # disagrees with the callee.
+            self.emit("I64 spill6(I64 p1, I64 p2, I64 p3, I64 p4, I64 p5, C0 t, I64 p7)")
+            self.emit("{")
+            self.emit("  return p1 + p2*2 + p3*3 + p4*4 + p5*5 + t.x*6 + t.y*7 + p7*8;")
+            self.emit("}")
             self.emit("C0 rstep(C0 p, I64 n)")
             self.emit("{")
             self.emit("  if (n <= 0) return p;")
@@ -309,7 +317,8 @@ class Gen:
                              "fpclassret", "deepwalk",
                              "udivfield", "swfield",
                              "ptrdiff", "shfield",
-                             "ptrassign", "reclass"])
+                             "ptrassign", "reclass",
+                             "argspill"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -717,6 +726,14 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "argspill" and self.classes:
+                # A class argument that straddles the register and stack boundary.
+                self.emit("%s = (%s + spill6(%s & 15, %s & 15, %d, %d, %d, mkC0(%s & 15, %d), %d)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints),
+                           r.choice(self.ints), r.choice(self.ints),
+                           r.randrange(0, 20), r.randrange(0, 20), r.randrange(0, 20),
+                           r.choice(self.ints), r.randrange(0, 20),
+                           r.randrange(0, 20), MASK32))
             elif kind == "ptrassign" and self.classes:
                 # A class value copied through pointers and between array elements: the
                 # copy must take the whole class and must not alias its source.
