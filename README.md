@@ -993,13 +993,23 @@ prints `8 64 512 1 0`, `-8 4 7`, `81 1024` and the float line with its C twin, e
 the project's refusals fall from 949 to 945 while `holycpp files` compiles one more of the
 507 - 392.
 
-The largest single codegen refusal left is `asm is not supported by the backend yet`: 77
-constructs, and the first refusal of 28 of the 115 files that do not compile. It is a workstream
-of its own rather than a shape to add here. The corpus's asm blocks are kernel code - `USE16`
-and `USE32` segments, data directives like `DU8`/`DU32`, TempleOS macros such as `PUSH_C_REGS`,
-absolute hardware addresses and `FS:`-relative access to the task struct - and a half-written
-subset would produce silently wrong instructions rather than a refusal. What the corpus's own
-`Compiler/Asm*.HC` says about the syntax is the place to start when someone takes it on.
+The largest single codegen refusal left is the assembler: 77 constructs, and the first refusal
+of 28 of the 115 files that do not compile. Stage one is in: `asm { MOV RAX,5; ADD RAX,RBX; }`
+emits its instructions as written, in the Intel syntax the file already uses. The subset is
+MOV, ADD, SUB, XOR, AND, OR, CMP with two operands, PUSH, POP, INC, DEC, NEG, NOT, CALL with
+one, and NOP and LEAVE with none; an operand may be a named register, an integer immediate or a
+symbol. Everything else is refused by name - memory operands like `[rax]` and `8[rbp]`, `&name`,
+the data directives `DU8`/`DU32`, `USE16`/`USE32` segments, macros, labels, and any write to
+`rsp` or `rbp`, because the frame this backend builds lives there. That last rule is the one
+that keeps a block from corrupting a function silently. `probes/l87.HC` holds a block of this
+subset with its C twin: the twin checks that the surrounding code still answers the way it did,
+which is all a C twin can say about an asm block, and the block itself is checked by GNU `as`
+accepting the assembly and by the program running. What is still refused is what the corpus
+mostly writes: The kernel code with `USE16` and `USE32` segments, data directives, TempleOS macros such as
+`PUSH_C_REGS`, absolute hardware addresses and `FS:`-relative access to the task struct. Each
+stage of the assembler is measured the way the rest of this file is: the corpus count, the
+probes, and a refusal that names what it could not write. The syntax itself is documented in the
+corpus's own `Compiler/Asm*.HC`.
 
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
@@ -1023,8 +1033,8 @@ does hold an "I64" of several hundred bytes, and a test that only asked the tabl
 a class - it read an `I32` field as a class value and refused two initialisers in
 `Demo/GlblVars.HC` that had compiled before. A built-in name is never a class, and the guard is
 one function now. With it the project's refusals are 951, the same as before this work, and the
-counts above are read from the tool on this commit. The probe sweep is 678 pass, 0 fail, 12
-skipped, the codegen tests are 155, the examples are 125, and the compiled count is 392.
+counts above are read from the tool on this commit. The probe sweep is 679 pass, 0 fail, 12
+skipped, the codegen tests are 156, the examples are 125, and the compiled count is 392.
 `scripts/diffgen.py` grew four shapes: one for the same seam - an array of classes from calls, a
 class local whose fields come from calls, and an array only partly filled - one for a field
 assigned inside a `while` condition beside a compound assignment on a field through a call,
