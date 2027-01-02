@@ -1015,6 +1015,22 @@ fn a_float_cast_to_a_narrow_integer_cuts_the_width() {
 }
 
 #[test]
+fn a_wide_class_cannot_be_passed_through_a_vararg_list() {
+    // A `...` function's extras are eight-byte words. A two-word class has no word to
+    // pass: `F(1,p)` wrote the first word, left the second to whatever followed, and
+    // `argv[1]` read past the array. An eight-byte class is a word - the kernel hands
+    // `CDate` to `Print` all the time - so only the wider ones are refused.
+    let (_, errors) = compile(&program(
+        "class P\n{\n  I64 x;\n  I64 y;\n};\nI64 F(I64 a, ...)\n{\n  return argc;\n}\nI64 G()\n{\n  P p;\n  return F(1,p);\n}\n",
+    ));
+    assert!(!errors.is_empty(), "a wide class through `...` must be refused");
+    let ok = asm(
+        "class CDate\n{\n  U32 time;\n  I32 date;\n};\nI64 F(I64 a, ...)\n{\n  return argc;\n}\nI64 G()\n{\n  CDate d;\n  return F(1,d);\n}\n",
+    );
+    assert!(ok.contains("call F"), "{}", ok);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
