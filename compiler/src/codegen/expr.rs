@@ -1125,7 +1125,34 @@ impl Codegen {
                         self.slot_sized(&array, 8 * extra.max(1) as i64);
                         let base = self.local(&array).unwrap_or(0);
                         for k in 0..extra {
-                            self.expr(&built[declared + k]);
+                            let arg = &built[declared + k];
+                            // A `...` function's extras are eight-byte words, and a
+                            // class is one only when it is exactly eight bytes: the
+                            // kernel passes `CDate` (`{U32 time; I32 date;}`, 8 bytes)
+                            // through `Print` all the time, and that is the value's own
+                            // bits in one word. A wider class has no word to pass -
+                            // `F(1,p)` for a two-word class wrote the first word and
+                            // left the second to whatever followed it, so `argv[1]` read
+                            // past the array - and refusing it is the honest answer.
+                            if let Some(ty) = self.expr_type(arg) {
+                                if ty.pointers == 0
+                                    && ty.array.is_none()
+                                    && self
+                                        .class_size(&ty.base)
+                                        .map(|size| size != 8)
+                                        .unwrap_or(false)
+                                {
+                                    self.error(
+                                        Span::default(),
+                                        format!(
+                                            "a {} cannot be passed through a `...` function: its extra arguments are eight-byte words",
+                                            ty.base
+                                        ),
+                                    );
+                                    continue;
+                                }
+                            }
+                            self.expr(arg);
                             let _ = writeln!(self.out, "  mov [rbp{}], rax", base + 8 * k as i32);
                         }
                         built.truncate(declared);
