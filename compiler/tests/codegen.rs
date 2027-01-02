@@ -1536,3 +1536,20 @@ fn a_call_in_a_register_argument_keeps_the_stack_aligned() {
     let outer = a.find("call seven").expect("no call to seven");
     assert!(a[outer..].contains("add rsp, 16"), "{}", a);
 }
+
+#[test]
+fn a_local_array_started_from_calls_is_stored_element_by_element() {
+    // `I64 a[4]={f(1),f(2)};` is not a constant table, so the brace emitter refused it
+    // with "this initialiser is not data the backend can write" - while C runs it and
+    // the comma form `I64 a[3]=1,2,3;` already stored element by element. Each element
+    // is now evaluated and stored at its own offset, and the runtime witness is
+    // `probes/l62.HC`, whose integers, pointer array and class-from-call initialiser all
+    // print and exit the way gcc does.
+    let a = asm("I64 f(I64 n)\n{\n  return n+1;\n}\nU0 Main()\n{\n  I64 a[4] = {f(1), f(2), 9, 4};\n  \"%d %d %d %d\\n\", a[0], a[1], a[2], a[3];\n}\n");
+    let main = &a[a.find("Main:").expect("no Main")..];
+    assert_eq!(main.matches("call f").count(), 2, "{}", a);
+    // Two elements came from calls and two are constants, all four into the frame.
+    assert_eq!(main.matches("mov [rbp-").count(), 4, "{}", a);
+    assert!(main.contains("mov [rbp-32], rax"), "{}", a);
+    assert!(main.contains("mov [rbp-8], rax"), "{}", a);
+}
