@@ -1294,6 +1294,14 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         // that line: compiling without it is the silent drop this exists to stop.
         let (tokens, exe_refusals) = preprocess::run_exe(&tokens, clock, path);
         if let Some(refusal) = exe_refusals.first() {
+            // Every `#exe` block a file stops on, not just the first: a file that
+            // refuses is one of the eleven `holycpp files` leaves unparsed, and the
+            // list says which kind of compile-time answer is missing.
+            if std::env::var("HOLYC_DEBUG_EXE").is_ok() {
+                for r in &exe_refusals {
+                    eprintln!("EXE {}: {}", path, r);
+                }
+            }
             first_exe_failure.get_or_insert(format!("{}: {}", path, refusal));
             continue;
         }

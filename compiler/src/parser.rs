@@ -186,6 +186,15 @@ impl<'a> Parser<'a> {
 
     fn parse_item(&mut self) -> Option<Item> {
         match self.peek() {
+            // A `$...$` line of its own is documentation markup for the editor, not
+            // code: `Demo/Games/Stadium.HC` puts `$SP,"<1>",BI=1$` in front of
+            // `CDC *background;`. Reading it as an expression made the declaration
+            // part of a print statement, so the global disappeared and every
+            // `background->flags` was an unknown name.
+            Kind::DolDoc => {
+                self.bump();
+                None
+            }
             Kind::Hash => Some(self.parse_directive_item()),
             Kind::KwPublic | Kind::KwExtern | Kind::KwStatic | Kind::KwConst => {
                 self.bump();
