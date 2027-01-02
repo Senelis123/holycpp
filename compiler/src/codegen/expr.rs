@@ -1496,6 +1496,7 @@ impl Codegen {
                     let pad = (stack_words + self.stack_extra) % 2;
                     if pad == 1 {
                         self.out.push_str("  sub rsp, 8\n");
+                        self.stack_extra += 1;
                     }
                     for i in (0..args.len()).rev() {
                         if !on_stack[i] {
@@ -1509,6 +1510,7 @@ impl Codegen {
                             }
                             for w in (0..((size + 7) / 8)).rev() {
                                 let _ = writeln!(self.out, "  push qword ptr [rax+{}]", 8 * w);
+                                self.stack_extra += 1;
                             }
                         } else if words[i] == 2 {
                             self.lvalue_from = "indirect-stack";
@@ -1517,6 +1519,7 @@ impl Codegen {
                             }
                             self.out.push_str("  push qword ptr [rax+8]\n");
                             self.out.push_str("  push qword ptr [rax]\n");
+                            self.stack_extra += 2;
                         } else if conv[i] != ArgConv::None {
                             self.expr(arg);
                             match conv[i] {
@@ -1538,20 +1541,24 @@ impl Codegen {
                                 ),
                                 ArgConv::None => {}
                             }
+                            self.stack_extra += 1;
                         } else if sse_narrow[i] {
                             self.expr(arg);
                             self.out.push_str(
                                 "  movq xmm15, rax\n  cvtsd2ss xmm15, xmm15\n  movd eax, xmm15\n  push rax\n",
                             );
+                            self.stack_extra += 1;
                         } else {
                             self.expr(arg);
                             self.out.push_str("  push rax\n");
+                            self.stack_extra += 1;
                         }
                     }
                     // The hidden pointer goes in first so that it lands in rdi when
                     // the registers are popped; every argument shifts one along.
                     if let Some(off) = ret_slot {
                         let _ = writeln!(self.out, "  lea rax, [rbp{}]\n  push rax", off);
+                        self.stack_extra += 1;
                     }
                     for i in 0..args.len() {
                         if on_stack[i] {
@@ -1566,14 +1573,17 @@ impl Codegen {
                                 }
                                 self.out.push_str("  push qword ptr [rax]\n");
                                 self.out.push_str("  push qword ptr [rax+8]\n");
+                                self.stack_extra += 2;
                             } else {
                                 // The value is already in rax:rdx, as in a direct call.
                                 self.expr(arg);
                                 self.out.push_str("  push rax\n  push rdx\n");
+                                self.stack_extra += 2;
                             }
                         } else {
                             self.expr(arg);
                             self.out.push_str("  push rax\n");
+                            self.stack_extra += 1;
                         }
                     }
                     let mut pops: Vec<String> = Vec::new();
@@ -1607,6 +1617,7 @@ impl Codegen {
                         }
                     }
                     for (k, dest) in pops.iter().enumerate().rev() {
+                        self.stack_extra -= 1;
                         if dest.starts_with("xmm") {
                             match pconv[k] {
                                 ArgConv::None => {
@@ -1648,6 +1659,7 @@ impl Codegen {
                     }
                     if ret_mem.is_some() {
                         self.out.push_str("  pop rdi\n");
+                        self.stack_extra -= 1;
                     }
                     let _ = writeln!(self.out, "  mov r11, [rbp{}]\n  call r11", slot);
                     let ret_ty = self
@@ -1683,6 +1695,7 @@ impl Codegen {
                     // assignment pop the padding instead of its own address.
                     if stack_words > 0 || pad == 1 {
                         let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
+                        self.stack_extra -= stack_words + pad;
                     }
                     return;
                 }
@@ -1863,6 +1876,7 @@ impl Codegen {
                 if pad == 1 {
                     // Keep rsp 16-byte aligned at the call.
                     self.out.push_str("  sub rsp, 8\n");
+                    self.stack_extra += 1;
                 }
                 // Stack arguments, last first, so the first of them ends up lowest.
                 for i in (0..args.len()).rev() {
@@ -1879,6 +1893,7 @@ impl Codegen {
                         }
                         for w in (0..((size + 7) / 8)).rev() {
                             let _ = writeln!(self.out, "  push qword ptr [rax+{}]", 8 * w);
+                            self.stack_extra += 1;
                         }
                     } else if words[i] == 2 {
                         if is_addressable(arg) {
@@ -1888,6 +1903,7 @@ impl Codegen {
                             }
                             self.out.push_str("  push qword ptr [rax+8]\n");
                             self.out.push_str("  push qword ptr [rax]\n");
+                            self.stack_extra += 2;
                         } else {
                             // A class of nine to sixteen bytes that comes back from a
                             // call has no address of its own; it is in rax:rdx. With
@@ -1896,6 +1912,7 @@ impl Codegen {
                             // first lands at the lower address.
                             self.expr(arg);
                             self.out.push_str("  push rdx\n  push rax\n");
+                            self.stack_extra += 2;
                         }
                     } else if conv[i] != ArgConv::None {
                         // A converted argument on the stack still occupies a full
@@ -1921,16 +1938,24 @@ impl Codegen {
                             ),
                             ArgConv::None => {}
                         }
+                        self.stack_extra += 1;
                     } else {
                         self.expr(arg);
                         self.out.push_str("  push rax\n");
+                        self.stack_extra += 1;
                     }
                 }
+                // The words already on the stack are counted while the register
+                // arguments are evaluated: an argument can be a call, and
+                // `seven(pr(1), 2, 3, 4, 5, 6, 7)` has one word of stack argument
+                // pushed before `pr` runs, so `pr` was entered with rsp eight bytes
+                // off sixteen and the printf inside it died on an aligned move.
                 // The hidden return pointer is pushed before the register arguments,
                 // so it is popped last and lands in rdi.
                 let ret_slot = ret_mem.map(|size| self.mem_temp(size));
                 if let Some(off) = ret_slot {
                     let _ = writeln!(self.out, "  lea rax, [rbp{}]\n  push rax", off);
+                    self.stack_extra += 1;
                 }
                 // Register arguments, pushed in order and popped in reverse, so a
                 // nested call cannot clobber one that is already computed.
@@ -1947,6 +1972,7 @@ impl Codegen {
                             }
                             self.out.push_str("  push qword ptr [rax]\n");
                             self.out.push_str("  push qword ptr [rax+8]\n");
+                            self.stack_extra += 2;
                         } else {
                             // The value is already in rax:rdx - a call that returns a
                             // class of nine to sixteen bytes leaves it there. Both
@@ -1954,10 +1980,12 @@ impl Codegen {
                             // pops hand them to the registers in order.
                             self.expr(arg);
                             self.out.push_str("  push rax\n  push rdx\n");
+                            self.stack_extra += 2;
                         }
                     } else {
                         self.expr(arg);
                         self.out.push_str("  push rax\n");
+                        self.stack_extra += 1;
                     }
                 }
                 // Popped in the reverse of the order they were pushed, so a nested
@@ -1994,6 +2022,7 @@ impl Codegen {
                     }
                 }
                 for (k, dest) in pops.iter().enumerate().rev() {
+                    self.stack_extra -= 1;
                     if dest.starts_with("xmm") {
                         match pconv[k] {
                             ArgConv::None => {
@@ -2035,6 +2064,7 @@ impl Codegen {
                 }
                 if ret_mem.is_some() {
                     self.out.push_str("  pop rdi\n");
+                    self.stack_extra -= 1;
                 }
                 let _ = writeln!(self.out, "  call {}", symbol(name));
                 let ret_ty = self
@@ -2068,6 +2098,7 @@ impl Codegen {
                 // address off this stack.
                 if stack_words > 0 || pad == 1 {
                     let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
+                    self.stack_extra -= stack_words + pad;
                 }
                 if let Some(off) = ret_slot {
                     let _ = writeln!(self.out, "  lea rax, [rbp{}]", off);
