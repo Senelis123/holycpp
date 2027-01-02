@@ -350,4 +350,92 @@ U0 BigFromStr(Big *a, U8 *s)
     a->neg = 1;
 }
 
+// a = a * 2^bits, in place. The limbs above the width are dropped.
+U0 BigShl(Big *a, I64 bits)
+{
+  U32 out[BIG_LIMBS];
+  I64 limbs;
+  I64 rem;
+  I64 i;
+  limbs = bits / 32;
+  rem = bits % 32;
+  i = 0;
+  while (i < BIG_LIMBS) {
+    out[i] = 0;
+    i = i + 1;
+  }
+  i = 0;
+  while (i < a->n) {
+    if (i + limbs < BIG_LIMBS) {
+      out[i + limbs] = out[i + limbs] | (U32)((U64)a->w[i] << rem);
+      if (rem != 0 && i + limbs + 1 < BIG_LIMBS)
+        out[i + limbs + 1] = out[i + limbs + 1] | (U32)((U64)a->w[i] >> (32 - rem));
+    }
+    i = i + 1;
+  }
+  i = 0;
+  while (i < BIG_LIMBS) {
+    a->w[i] = out[i];
+    i = i + 1;
+  }
+  a->n = a->n + limbs + 1;
+  if (a->n > BIG_LIMBS)
+    a->n = BIG_LIMBS;
+  BigTrim(a);
+}
+
+// a = a / 2^bits, answering the bits that fell off as `rem`.
+U0 BigShr(Big *a, I64 bits, Big *rem)
+{
+  U32 out[BIG_LIMBS];
+  I64 limbs;
+  I64 rbits;
+  I64 i;
+  limbs = bits / 32;
+  rbits = bits % 32;
+  BigInit(rem);
+  i = 0;
+  while (i < limbs && i < a->n) {
+    rem->w[i] = a->w[i];
+    i = i + 1;
+  }
+  rem->n = i;
+  if (rbits != 0 && limbs < a->n) {
+    rem->w[limbs] = a->w[limbs] & (U32)(((U64)1 << rbits) - 1);
+    rem->n = limbs + 1;
+  }
+  BigTrim(rem);
+  i = 0;
+  while (i < BIG_LIMBS) {
+    out[i] = 0;
+    i = i + 1;
+  }
+  i = limbs;
+  while (i < a->n) {
+    out[i - limbs] = a->w[i] >> rbits;
+    if (rbits != 0 && i + 1 < a->n)
+      out[i - limbs] = out[i - limbs] | (U32)((U64)a->w[i + 1] << (32 - rbits));
+    i = i + 1;
+  }
+  i = 0;
+  while (i < BIG_LIMBS) {
+    a->w[i] = out[i];
+    i = i + 1;
+  }
+  a->n = a->n - limbs;
+  if (a->n < 0)
+    a->n = 0;
+  BigTrim(a);
+}
+
+// a = 2^bits.
+U0 BigSetPow2(Big *a, I64 bits)
+{
+  BigInit(a);
+  if (bits < 0 || bits >= BIG_LIMBS * 32)
+    return;
+  a->w[bits / 32] = (U32)((U64)1 << (bits % 32));
+  a->n = bits / 32 + 1;
+}
+
 #endif

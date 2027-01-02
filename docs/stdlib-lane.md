@@ -19,7 +19,7 @@ arithmetic probe.
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
 | `stdlib/fmt.HC` | numbers written into a buffer the caller owns: `FmtU64`, `FmtI64`, `FmtI64Pad` (zeros, with the sign in front of them) and `FmtI64Align` (spaces, either side) in any base from 2 to 36, `FmtF64` for a float with a fixed number of places rounded the way printf rounds, and `FmtDigits`, `FmtMagnitude`, `FmtDigitsIn`, `FmtReverse` underneath them |
-| `stdlib/bigint.HC` | whole numbers wider than a register: `Big` (16 limbs of 32 bits, a sign and a limb count, one fixed record, nothing allocated), `BigInit`, `BigSetI64`, `BigSetU64`, `BigAdd`, `BigSub`, `BigMul`, `BigCmp`, `BigCmpMag`, `BigToStr`, `BigFromStr`, and `BigTrim`, `BigMagnitude`, `BigAddMag`, `BigSubMag`, `BigDivSmall` underneath |
+| `stdlib/bigint.HC` | whole numbers wider than a register: `Big` (16 limbs of 32 bits, a sign and a limb count, one fixed record, nothing allocated), `BigInit`, `BigSetI64`, `BigSetU64`, `BigAdd`, `BigSub`, `BigMul`, `BigCmp`, `BigCmpMag`, `BigToStr`, `BigFromStr`, and `BigTrim`, `BigMagnitude`, `BigAddMag`, `BigSubMag`, `BigDivSmall`, `BigShl`, `BigShr`, `BigSetPow2` underneath |
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`), and `RVec`, the same array holding records inline (`RVecInit`, `RVecReserve`, `RVecPush`, `RVecGet`, `RVecSet`, `RVecIn`, `RVecLen`, `RVecCap`, `RVecSize`, `RVecClear`, `RVecFree`) |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
@@ -51,23 +51,28 @@ nineteen lines with `printf` - `%llx`, `%llo`, `%05lld`, `%5lld`, `%-5lld` and g
 for binary, with base 36 written out in the twin because no `printf` spells it.
 
 `FmtF64` rounds the way printf rounds: to the nearest value, and to the even digit on an
-exact half, so 2.5 at no places is `2` and 3.5 is `4`. Its digits come out one at a time
-rather than from `v * 10^places`, because that single multiplication rounds: 2.675 is a
-double just under the half, but `2.675 * 100` rounds up to exactly 267.5 and would answer
-2.68 where printf answers 2.67. `tests/test_fmtfloat.HC` holds fifteen of those cases, and
-`fmt_sweep.py` widens it: it writes the same 1,080 values through `FmtF64` and through
-`"%.*f"` and diffs the lines.
+exact half, so 2.5 at no places is `2` and 3.5 is `4`. Its digits are exact rather than the
+double's own arithmetic: a double is `mantissa * 2^exponent`, so `mantissa * 10^places`
+divided by `2^-exponent` is the scaled value with nothing lost, and the remainder of that
+division is the tie-breaker. That is why `bigint.HC` exists - the division is wider than a
+register. The first version did the obvious thing and multiplied the fraction by ten for each
+digit, which loses the difference exactly where it matters: 0.05 is a double just above the
+half, and it answered 0.0 where printf answers 0.1.
+
+`tests/test_fmtfloat.HC` holds fifteen of those cases, and `fmt_sweep.py` widens it: it
+writes the same values through `FmtF64` and through `"%.*f"` and diffs the lines.
 
 ```
-1078 of 1080 cases agree with printf
-differs: 0.05 at 1 places: printf 0.1, FmtF64 0.0
-differs: 0.15 at 1 places: printf 0.1, FmtF64 0.2
+$ ./fmt_sweep.py
+1080 of 1080 cases agree with printf
+
+$ ./fmt_sweep.py --values 500 --places 0,1,2,3,4,6,9
+3612 of 3612 cases agree with printf
 ```
 
-The two that differ are the same shape: a decimal that is not a double, a hair away from an
-exact half, where the multiply lands on the half and loses the difference. printf converts
-the double exactly and answers from that; this writer works in doubles and answers from what
-the double looks like. The script names them every run rather than hiding them.
+The values are a fixed pseudo-random set of 200 (or 500) decimals up to six places plus the
+halves that catch a rounding rule out (0.5, 2.5, 3.5, 0.05, 0.15, 2.675, 1.005, 9.995), so a
+run answers the same thing every time.
 
 `bigint.HC` is a whole number wider than a register: 16 limbs of 32 bits and a sign, one
 fixed record with nothing allocated. Addition,
@@ -396,9 +401,8 @@ that it stays fixed.
 - Strings are `U8*` and nothing owns them. A `Str` with a length and an arena-backed
   buffer is the next file, and it is the one a parser will want.
 - No file I/O. `fmt.HC` writes integers in any base and floats to a fixed number of places,
-  but a float written from its exact decimal expansion (the way printf does it, and the
-  reason the sweep above has two lines that differ) is not here yet; that needs the 17
-  significant digits of a double and a rounding step on the digit string.
+  exactly, but a float in exponent form (`1.5e-7`), `%g`'s shortest round-trip form, and a
+  value whose `value * 10^places` does not fit in 512 bits are not here yet.
 - `MemAllocHost` and `MemFreeHost` forward to the C ABI's `malloc` and `free` for a block
   that outgrows the pool, and `test_mem` proves it with a 1 MiB block written at its last
   byte. There is no `MemAllocHostZeroed`, and no size accounting on host blocks.

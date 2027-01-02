@@ -147,75 +147,127 @@ I64 FmtI64Align(U8 *buf, I64 v, I64 base, I64 width, I64 left)
 }
 
 
+// The bits of a double, so the mantissa and the exponent can be read instead of guessed at.
+class FmtBits
+{
+  union
+  {
+    F64 f;
+    U64 u;
+  };
+};
+
 // A F64 with `places` digits after the point, rounded the way printf rounds: to the nearest
-// value, and to the even digit when the value sits exactly half way (2.5 at no places is
-// "2", 3.5 is "4"). No point is written when there are no places.
+// value, and to the even digit on an exact half (2.5 at no places is "2", 3.5 is "4").
 //
-// The digits come out one at a time rather than from `v * 10^places`, because that single
-// multiplication rounds: 2.675 is a double just under the half, but 2.675 * 100 rounds up to
-// exactly 267.5 and would answer 2.68 where printf answers 2.67. Taking the fraction a digit
-// at a time keeps the same information printf works from.
+// The digits are exact, not the double's idea of them. A double is `mantissa * 2^exponent`,
+// so `mantissa * 10^places` divided by `2^-exponent` is the scaled value with nothing lost,
+// and the remainder of that division is the tie-breaker. Rounding from the double's own
+// arithmetic instead loses the difference exactly where it matters: 0.05 is a double just
+// above the half, and a writer that multiplies by ten answers 0.0 where printf answers 0.1.
+//
+// The value has to fit: `value * 10^places` must stay inside the 512 bits of a Big, which
+// covers any number a person writes and the whole part of any double up to about 1e130.
 I64 FmtF64(U8 *buf, F64 v, I64 places)
 {
-  F64 a;
-  F64 f;
-  U8 digits[24];
-  I64 whole;
+  FmtBits b;
+  Big m;
+  Big rem;
+  Big half;
+  Big ten;
+  Big one;
+  U8 digits[BIG_LIMBS * 10 + 4];
+  U64 mant;
+  U64 u;
+  I64 exp;
+  I64 e2;
+  I64 len;
   I64 at;
   I64 i;
-  I64 carry;
+  I64 neg;
+  I64 c;
+  if (places < 0)
+    places = 0;
   if (places > 20)
     places = 20;
-  if (v < 0.0) {
-    buf[0] = '-';
-    at = 1;
-    a = 0.0 - v;
+  b.f = v;
+  u = b.u;
+  neg = 0;
+  if ((u >> 63) != 0)
+    neg = 1;
+  exp = (I64)((u >> 52) & 2047);
+  mant = u & 4503599627370495;
+  if (exp == 0) {
+    e2 = 0 - 1074;
   } else {
-    at = 0;
-    a = v;
+    mant = mant | 4503599627370496;
+    e2 = exp - 1075;
   }
-  whole = (I64)a;
-  f = a - (F64)whole;
+  BigSetU64(&m, mant);
+  BigSetI64(&ten, 10);
   i = 0;
   while (i < places) {
-    f = f * 10.0;
-    digits[i] = (U8)('0' + (I64)f);
-    f = f - (F64)(I64)f;
+    BigMul(&m, &m, &ten);
     i = i + 1;
   }
-  // What is left of the fraction decides the last digit written.
-  carry = 0;
-  if (f > 0.5) {
-    carry = 1;
-  } else if (f == 0.5) {
-    if (places > 0) {
-      if ((digits[places - 1] - '0') % 2 != 0)
-        carry = 1;
-    } else if (whole % 2 != 0) {
-      carry = 1;
+  BigInit(&rem);
+  if (e2 >= 0) {
+    BigShl(&m, e2);
+  } else {
+    BigShr(&m, 0 - e2, &rem);
+    // The remainder decides the last digit: over half rounds up, exactly half rounds to the
+    // even digit, under half leaves it.
+    BigSetPow2(&half, (0 - e2) - 1);
+    c = BigCmp(&rem, &half);
+    if (c == 0) {
+      if ((m.w[0] & 1) != 0)
+        c = 1;
+    }
+    if (c > 0) {
+      BigSetI64(&one, 1);
+      BigAdd(&m, &m, &one);
     }
   }
-  // Rounding up carries through the nines, and past the point into the whole part.
-  if (carry) {
-    i = places - 1;
-    while (i >= 0) {
-      if (digits[i] != '9') {
-        digits[i] = digits[i] + 1;
-        carry = 0;
-        break;
-      }
-      digits[i] = '0';
-      i = i - 1;
-    }
-    if (carry)
-      whole = whole + 1;
+  len = BigToStr(digits, &m);
+  at = 0;
+  if (neg) {
+    buf[at] = '-';
+    at = at + 1;
   }
-  at = at + FmtReverse(buf + at, (U64)whole, 10, 1);
-  if (places > 0) {
+  if (places == 0) {
+    i = 0;
+    while (i < len) {
+      buf[at] = digits[i];
+      at = at + 1;
+      i = i + 1;
+    }
+  } else if (len <= places) {
+    buf[at] = '0';
+    at = at + 1;
     buf[at] = '.';
     at = at + 1;
     i = 0;
-    while (i < places) {
+    while (i < places - len) {
+      buf[at] = '0';
+      at = at + 1;
+      i = i + 1;
+    }
+    i = 0;
+    while (i < len) {
+      buf[at] = digits[i];
+      at = at + 1;
+      i = i + 1;
+    }
+  } else {
+    i = 0;
+    while (i < len - places) {
+      buf[at] = digits[i];
+      at = at + 1;
+      i = i + 1;
+    }
+    buf[at] = '.';
+    at = at + 1;
+    while (i < len) {
       buf[at] = digits[i];
       at = at + 1;
       i = i + 1;
