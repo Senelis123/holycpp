@@ -1091,6 +1091,16 @@ fn a_field_of_a_call_through_a_field_has_a_type() {
 }
 
 #[test]
+fn a_dereferenced_class_pointer_is_a_class_argument() {
+    // `*p` on a class pointer is a class lvalue like a name, a field or an element, and
+    // it takes the same two registers: `sum(*(pv+2))` passed one word, so the callee
+    // read its second field out of whatever rsi held.
+    let a = asm("class P\n{\n  I64 x;\n  I64 y;\n};\nI64 sum(P p)\n{\n  return p.x*10+p.y;\n}\nI64 F(P *pv)\n{\n  return sum(*(pv+2));\n}\n");
+    assert!(a.contains("push qword ptr [rax]"), "{}", a);
+    assert!(a.contains("push qword ptr [rax+8]"), "{}", a);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
