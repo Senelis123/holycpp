@@ -117,6 +117,16 @@ class Gen:
         self.emit("  U8 qb[3];")
         self.emit("};")
         self.lines.append("")
+        # Narrow signed fields: each read has to sign-extend from its own width, and a
+        # read-modify-write has to store back only that width.
+        self.emit("class NS")
+        self.emit("{")
+        self.emit("  I8 na;")
+        self.emit("  I16 nb;")
+        self.emit("  I32 nc;")
+        self.emit("  I64 nd;")
+        self.emit("};")
+        self.lines.append("")
         # A union: three views of the same eight bytes. Layout is the one thing a union
         # cannot get wrong quietly, because the wrong offset reads a different number
         # rather than a slightly different one.
@@ -337,7 +347,7 @@ class Gen:
                              "ptrassign", "reclass",
                              "argspill", "fprint",
                              "swcall", "loopclass", "tern3", "twoclass",
-                             "unionmix"])
+                             "unionmix", "narrowsigned"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -744,6 +754,18 @@ class Gen:
                           (r.choice(self.ints), r.choice(self.ints), step, MASK32))
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "narrowsigned":
+                # Narrow signed class fields, stored negative and read back extended.
+                self.emit("NS ns%d;" % step)
+                self.emit("ns%d.na = 0 - (I8)(%s & 63);" % (step, r.choice(self.ints)))
+                self.emit("ns%d.nb = 0 - (I16)(%s & 511);" % (step, r.choice(self.ints)))
+                self.emit("ns%d.nc = 0 - (I32)(%s & 1023);" % (step, r.choice(self.ints)))
+                self.emit("%s = (%s + ns%d.na + ns%d.nb + ns%d.nc) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step, MASK32))
+                self.emit("ns%d.na = ns%d.na + 1;" % (step, step))
+                self.emit("ns%d.nb = ns%d.nb * 2;" % (step, step))
+                self.emit("%s = (%s + ns%d.na + ns%d.nb) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
             elif kind == "unionmix":
                 # The same eight bytes as a double, as an integer and as a byte.
