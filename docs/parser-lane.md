@@ -905,6 +905,26 @@ with no receipt. `HOLYC_DEBUG_EXE` stayed: it is what showed that the eleven unp
 files are all `#exe` refusals (8 `if`, 6 `Option`, 6 `Cd`, 3 `kernel_cfg`, 1 `(`), every
 one of them an answer that depends on the running machine.
 
+## 2027-01-02 (seventh step): the assembler agrees with the number
+
+`HOLYC_ASM_DIR` writes every compiled file's assembler out, so "391 compiled to
+assembly" can be checked instead of trusted. It could not be used as it stood: the tree
+walk names files `./Kernel/KernelA.HH`, the output name kept the leading dot, and every
+file it wrote was hidden, so `ls` and a shell glob saw none of them. The name is stripped
+of `./` now.
+
+Measured, the tree at `8bbc199`:
+
+```
+holycpp files .                     391 compiled to assembly
+HOLYC_ASM_DIR=/tmp/asm3 ...         391 files written
+as -o /dev/null on each             391 assembled, 0 rejected
+```
+
+Every assembler file the compiler emits is one GNU `as` accepts. That says nothing about
+whether the code does the right thing, only that the backend's output is assembler and
+not a plausible-looking string.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
