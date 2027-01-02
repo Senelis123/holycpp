@@ -3496,11 +3496,14 @@ impl Codegen {
     /// the Intel syntax the whole file already uses. The subset is deliberately small
     /// and every other shape is refused by name, because a silently wrong instruction
     /// is the one outcome worse than a refusal:
-    ///   * MOV, ADD, SUB, XOR, AND, OR, CMP with two operands, PUSH, POP, INC, DEC, NEG,
-    ///     NOT, CALL with one, NOP and LEAVE with none;
-    ///   * an operand may be a named register, an integer immediate, or a symbol;
-    ///   * no memory operands (`[rax]`, `8[rbp]`), no `&name`, no data directives, no
-    ///     segments, no macros, no labels;
+    ///   * MOV, ADD, SUB, XOR, AND, OR, CMP with two operands; PUSH, POP, INC, DEC, NEG,
+    ///     NOT, CALL and JMP/Jcc with one; NOP and LEAVE with none;
+    ///   * an operand may be a named register, an integer immediate, a symbol, `&name`
+    ///     for a symbol's address, a size keyword, a memory operand (`[rax]`,
+    ///     `[rax+rdx]`, and the `disp[base]` order the corpus writes, `16[RSP]`), or a
+    ///     class field: `CTask.rip[RSI]` is the field's offset in the class;
+    ///   * `NAME::` labels inside the block, which JMP and Jcc reach;
+    ///   * no data directives, no segments, no macros;
     ///   * nothing writes rsp or rbp: the frame this backend builds would be gone.
     fn asm_block(&mut self, tokens: &[Token]) {
         // A label inside the block - `NAME::` or `NAME:` - becomes a label of this
@@ -3685,9 +3688,29 @@ impl Codegen {
             self.asm_refuse(tokens);
             return None;
         }
-        // `&name` is the address of a symbol.
-        if rest[0].kind == Kind::Amp && rest.len() == 2 && rest[1].kind == Kind::Ident {
-            return Some(format!("offset {}", symbol(&rest[1].text)));
+        // `&name` is the address of a symbol, and `&global.field` is that address plus
+        // the field's offset.
+        if rest[0].kind == Kind::Amp && rest.len() >= 2 && is_name(&rest[1]) {
+            let end = dotted_end(rest, 1);
+            if end != rest.len() {
+                self.asm_refuse(rest);
+                return None;
+            }
+            if end == 2 {
+                return Some(format!("offset {}", symbol(&rest[1].text)));
+            }
+            let (base, offset) = self.asm_dotted(&rest[1..end])?;
+            if base.is_empty() {
+                self.error(
+                    Span::default(),
+                    format!(
+                        "the asm block takes the address of `{}`, and that is a field offset, not an address",
+                        rest[1..end].iter().map(|t| t.text.as_str()).collect::<String>()
+                    ),
+                );
+                return None;
+            }
+            return Some(format!("offset {}", offset_text(&base, offset)));
         }
         // A bracketed memory operand.
         if rest[0].kind == Kind::LBracket {
@@ -3703,6 +3726,17 @@ impl Codegen {
                 "{}[{}]",
                 size.map(|s| format!("{} ", s)).unwrap_or_default(),
                 joined
+            ));
+        }
+        // A class field on its own, or a difference between two of them, is a constant:
+        // `MOV AX,CGDT.ds` is `mov ax,<offset>` and `MOV RAX,CMemUsed.size-CMemUsed.start`
+        // is the distance between the fields.
+        if is_name(&rest[0]) && rest.len() > 1 {
+            let number = self.asm_constant(rest)?;
+            return Some(format!(
+                "{}{}",
+                size.map(|s| format!("{} ", s)).unwrap_or_default(),
+                number
             ));
         }
         if rest.len() == 1 {
@@ -3741,21 +3775,60 @@ impl Codegen {
         None
     }
 
-    /// The inside of a memory operand: registers, integers and `+`/`-`/`*` only.
+    /// The inside of a memory operand: registers, integers, `&name`, a global's field
+    /// and `+`/`-`/`*`.
     fn asm_address(&mut self, tokens: &[Token]) -> Option<String> {
         let mut out = String::new();
         let mut i = 0;
         while i < tokens.len() && tokens[i].kind != Kind::RBracket {
             let token = &tokens[i];
-            match token.kind {
-                Kind::Ident => {
-                    let lower = token.text.to_ascii_lowercase();
-                    if !is_register_name(&lower) {
+            // A name that is not a register names a global's field: `[gr.text_base]` is
+            // the same address as `[&gr.text_base]`.
+            if is_name(token) && !is_register_name(&token.text.to_ascii_lowercase()) {
+                let end = dotted_end(tokens, i);
+                if end > i + 1 {
+                    let (base, offset) = self.asm_dotted(&tokens[i..end])?;
+                    if base.is_empty() {
                         self.asm_refuse(tokens);
                         return None;
                     }
-                    out.push_str(&lower);
+                    out.push_str(&offset_text(&base, offset));
+                    i = end;
+                    continue;
                 }
+                self.asm_refuse(tokens);
+                return None;
+            }
+            match token.kind {
+                // `[&name]` is the memory at the symbol's address, which is what
+                // `[name]` already means to the assembler, so the `&` comes off.
+                Kind::Amp => {
+                    if i + 1 >= tokens.len() || tokens[i + 1].kind != Kind::Ident {
+                        self.asm_refuse(tokens);
+                        return None;
+                    }
+                    let end = dotted_end(tokens, i + 1);
+                    if end == i + 2 {
+                        out.push_str(&symbol(&tokens[i + 1].text));
+                    } else {
+                        match self.asm_dotted(&tokens[i + 1..end])? {
+                            (base, _) if base.is_empty() => {
+                                self.error(
+                                    Span::default(),
+                                    format!(
+                                        "the asm block takes the address of `{}`, and that is a field offset, not an address",
+                                        tokens[i + 1..end].iter().map(|t| t.text.as_str()).collect::<String>()
+                                    ),
+                                );
+                                return None;
+                            }
+                            (base, offset) => out.push_str(&offset_text(&base, offset)),
+                        }
+                    }
+                    i = end;
+                    continue;
+                }
+                Kind::Ident => out.push_str(&token.text.to_ascii_lowercase()),
                 Kind::Int => {
                     let written = self.asm_number(token)?;
                     out.push_str(&written);
@@ -3778,13 +3851,25 @@ impl Codegen {
         Some(out.replace("+-", "-"))
     }
 
-    /// A displacement before the brackets: a signed number, or a symbol.
+    /// A displacement before the brackets: a signed number, a symbol, or a class field
+    /// (`CMemUsed.size-CMemUsed.start[RBX]` is the distance between two fields).
     fn asm_displacement(&mut self, tokens: &[Token]) -> Option<String> {
         let mut out = String::new();
-        for token in tokens {
-            match token.kind {
-                Kind::Ident => out.push_str(&symbol(&token.text)),
-                Kind::Int => out.push_str(&self.asm_number(token)?),
+        let mut i = 0;
+        while i < tokens.len() {
+            if is_name(&tokens[i]) {
+                let end = dotted_end(tokens, i);
+                if end > i + 1 {
+                    let (base, offset) = self.asm_dotted(&tokens[i..end])?;
+                    out.push_str(&offset_text(&base, offset));
+                } else {
+                    out.push_str(&symbol(&tokens[i].text));
+                }
+                i = end;
+                continue;
+            }
+            match tokens[i].kind {
+                Kind::Int => out.push_str(&self.asm_number(&tokens[i])?),
                 Kind::Minus => out.push('-'),
                 Kind::Plus => out.push('+'),
                 _ => {
@@ -3792,12 +3877,140 @@ impl Codegen {
                     return None;
                 }
             }
+            i += 1;
         }
         if out.is_empty() {
             self.asm_refuse(tokens);
             return None;
         }
         Some(out)
+    }
+
+    /// A constant an asm operand can name on its own: a class field's offset, a
+    /// difference between two of them (`CMemUsed.size-CMemUsed.start`), or an integer,
+    /// with `+` and `-` between them. A global's field is refused here: without
+    /// brackets it is either the address or the value at it, and this backend cannot
+    /// tell which from where it stands.
+    fn asm_constant(&mut self, tokens: &[Token]) -> Option<String> {
+        let written: String = tokens.iter().map(|t| t.text.as_str()).collect();
+        let mut out = String::new();
+        let mut i = 0;
+        while i < tokens.len() {
+            if is_name(&tokens[i]) {
+                let end = dotted_end(tokens, i);
+                if end == i + 1 {
+                    self.asm_refuse(tokens);
+                    return None;
+                }
+                    match self.asm_dotted_at(&tokens[i..end]) {
+                        Ok((base, _)) if !base.is_empty() => {
+                            self.error(
+                                Span::default(),
+                                format!(
+                                    "the asm block uses `{}` as an operand, and this backend cannot tell an address from the value at it",
+                                    written
+                                ),
+                            );
+                            return None;
+                        }
+                        Ok((_, offset)) => out.push_str(&format!("{}", offset)),
+                        Err(reason) => {
+                            self.error(Span::default(), reason);
+                            return None;
+                        }
+                    }
+                i = end;
+                continue;
+            }
+            match tokens[i].kind {
+                Kind::Int => out.push_str(&self.asm_number(&tokens[i])?),
+                Kind::Plus => out.push('+'),
+                Kind::Minus => out.push('-'),
+                _ => {
+                    self.asm_refuse(tokens);
+                    return None;
+                }
+            }
+            i += 1;
+        }
+        if out.is_empty() {
+            self.asm_refuse(tokens);
+            return None;
+        }
+        Some(out)
+    }
+
+    /// A dotted name in an asm operand: `CTask.rip` is the offset of `rip` in class
+    /// `CTask`, and `gr.text_base` is that offset on top of the global `gr`. The
+    /// corpus reads both that way - `MOV RAX,U64 CTask.rip[RSI]`, `MOV AX,CGDT.ds`,
+    /// `ADD RDI,U64 [&gr.text_base]` - so the field's own layout offset is the number
+    /// to emit, not a symbol the assembler would have to find.
+    fn asm_dotted(&mut self, tokens: &[Token]) -> Option<(String, i64)> {
+        match self.asm_dotted_at(tokens) {
+            Ok(found) => Some(found),
+            Err(reason) => {
+                self.error(Span::default(), reason);
+                None
+            }
+        }
+    }
+
+    /// The symbol a dotted name sits on (empty when it started at a class name) and
+    /// the offset the fields add up to.
+    fn asm_dotted_at(&self, tokens: &[Token]) -> Result<(String, i64), String> {
+        let written: String = tokens.iter().map(|t| t.text.as_str()).collect();
+        let head = tokens[0].text.as_str();
+        let (base, mut ty) = match self
+            .globals
+            .get(head)
+            .and_then(|variants| self.pick_by_file(variants.iter().map(|d| (&d.file, &d.ty))))
+        {
+            Some(ty) => (symbol(head), ty.clone()),
+            None => match self.prelude_globals.get(head) {
+                Some(ty) => (symbol(head), ty.clone()),
+                None => (
+                    String::new(),
+                    Type {
+                        base: head.to_string(),
+                        pointers: 0,
+                        array: None,
+                        more: Vec::new(),
+                        span: Span::default(),
+                    },
+                ),
+            },
+        };
+        if ty.pointers > 0 || ty.array.is_some() || !self.layouts.contains_key(&ty.base) {
+            return Err(format!(
+                "the asm block names `{}`, and `{}` is neither a class nor a global this file lays out",
+                written, head
+            ));
+        }
+        let mut offset = 0i64;
+        let mut i = 1;
+        while i < tokens.len() {
+            if i + 1 >= tokens.len() || tokens[i].kind != Kind::Dot || !is_name(&tokens[i + 1]) {
+                return Err(format!(
+                    "the asm block uses the operand `{}`, which this backend does not write yet",
+                    written
+                ));
+            }
+            let name = tokens[i + 1].text.as_str();
+            match self.field(&ty.base, name) {
+                Some((off, field_ty)) => {
+                    offset += off;
+                    ty = field_ty;
+                }
+                None => {
+                    return Err(format!(
+                        "the asm block names `{}.{}`, and `{}` has no field `{}`",
+                        ty.base, name, ty.base, name
+                    ));
+                }
+            }
+            i += 2;
+        }
+        Ok((base, offset))
     }
 
     /// An integer immediate, as written.
@@ -4236,6 +4449,42 @@ pub fn size_of(ty: &Type) -> i64 {
 /// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
+/// Where a dotted name ends: `a.b.c` runs to the token after `c`. `from` is the index
+/// of the first name, which is how `&name` and a bare `a.b` both find their end.
+fn dotted_end(tokens: &[Token], from: usize) -> usize {
+    let mut end = from + 1;
+    while end + 1 < tokens.len() && tokens[end].kind == Kind::Dot && is_name(&tokens[end + 1]) {
+        end += 2;
+    }
+    end
+}
+
+/// Whether a token reads as a name in an asm operand. The lexer turns a field called
+/// `in` into a keyword, and the corpus's asm still writes it as a field, so asm names
+/// are read by their text and not by their kind.
+fn is_name(token: &Token) -> bool {
+    let text = token.text.as_str();
+    !text.is_empty()
+        && text
+            .chars()
+            .next()
+            .map(|c| c.is_alphabetic() || c == '_')
+            .unwrap_or(false)
+        && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// `<symbol>+<offset>` for a dotted name in an asm operand, or the offset alone when
+/// the name started at a class name.
+fn offset_text(base: &str, offset: i64) -> String {
+    if base.is_empty() {
+        format!("{}", offset)
+    } else if offset == 0 {
+        base.to_string()
+    } else {
+        format!("{}+{}", base, offset)
+    }
+}
+
 fn symbol(name: &str) -> String {
     if is_register_name(name) || is_assembler_word(name) {
         format!("hc_{}", name)
