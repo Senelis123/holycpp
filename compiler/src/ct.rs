@@ -153,6 +153,40 @@ pub fn run(block: &[Token], ctx: &Context) -> Result<String, Refusal> {
                 // no program semantics. Its argument is skipped, not evaluated.
                 i = after_call(block, i + 1);
             }
+            Kind::Ident if token.text == "Cd" => {
+                // `#exe{Cd(__DIR__);}` and `Cd("..")` put the compiler in a directory
+                // that relative includes below the line are written against. The
+                // include pass runs first, so it has already applied the change by
+                // the time this runs (see `preprocess::cd_move`); accepting it here is
+                // the third no-op, under the same rule as `PassTrace`: it provably
+                // changes nothing that has not been changed already. Any other
+                // argument names a directory that pass cannot work out, and the file
+                // is refused rather than compiled against the wrong includes.
+                // The lexer has already written `__DIR__` out as the directory the
+                // file is in, so the argument arrives as a string literal.
+                let argument = block
+                    .get(i + 2)
+                    .filter(|t| t.kind == Kind::Str)
+                    .map(|t| t.text.trim_matches('"').to_string())
+                    .unwrap_or_default();
+                let here = std::path::Path::new(&ctx.file)
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let accepted = block.get(i + 1).map(|t| t.kind) == Some(Kind::LParen)
+                    && block.get(i + 3).map(|t| t.kind) == Some(Kind::RParen)
+                    && (argument == here || argument == "." || argument == "..");
+                if !accepted {
+                    return Err(Refusal::new(
+                        format!(
+                            "compile-time execution of `{}` is not supported yet",
+                            token.text
+                        ),
+                        token.span,
+                    ));
+                }
+                i = after_semicolon(block, after_call(block, i + 1));
+            }
             Kind::Ident if token.text == "StreamDir" => {
                 // `__DIR__` prints the current source directory. Tier 1 has no
                 // directory stack yet, so it prints nothing rather than a wrong

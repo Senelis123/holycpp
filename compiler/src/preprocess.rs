@@ -54,7 +54,7 @@ pub fn includes_in(src: &str) -> Vec<Include> {
 
 /// Resolve an include the way the language writes it: `::/` is the mirror root, a
 /// bare name is relative to the including file, and the search path is tried last.
-fn resolve(written: &str, from: &Path, search: &[PathBuf]) -> Option<PathBuf> {
+fn resolve(written: &str, base: &Path, from: &Path, search: &[PathBuf]) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     // `::/` is TempleOS's root and a leading `/` is the same thing written short;
     // `~/` is the Home directory under that root. The compiler is not told which
@@ -86,9 +86,9 @@ fn resolve(written: &str, from: &Path, search: &[PathBuf]) -> Option<PathBuf> {
             }
         }
     } else {
-        if let Some(parent) = from.parent() {
-            candidates.push(parent.join(written));
-        }
+        // A relative include is written against the compiler's current directory,
+        // which is the file's own directory until an `#exe{Cd(...)}` moves it.
+        candidates.push(base.join(written));
         for dir in search {
             candidates.push(dir.join(written));
         }
@@ -161,11 +161,36 @@ fn expand_file(
         return text;
     }
     let mut out = String::new();
+    // The directory relative includes are written against. TempleOS runs an
+    // `#exe{Cd(...)}` in document order, so an include after it means the new
+    // directory; this pass sees the lines in that order too, and the only changes it
+    // can honour are the ones that need nothing run (`__DIR__`, `.`, `..`). Anything
+    // else leaves the base alone and is still refused when the block runs.
+    let mut base = path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
     for (i, line) in text.lines().enumerate() {
         let trimmed = line.trim_start();
+        match cd_move(trimmed) {
+            Some(CdMove::Here) => {
+                base = path
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+            }
+            Some(CdMove::Same) => {}
+            Some(CdMove::Up) => {
+                base = base
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+            }
+            None => {}
+        }
         if trimmed.starts_with("#include") {
             if let Some(inc) = includes_in(line).into_iter().next() {
-                match resolve(&inc.path, path, search) {
+                match resolve(&inc.path, &base, path, search) {
                     Some(found) => {
                         if stack.contains(&found) {
                             // A cycle: keep the include line as a comment so the
@@ -197,6 +222,37 @@ fn expand_file(
         out.push('\n');
     }
     out
+}
+
+/// The directory change a `Cd(...)` names, when it is one this compiler can honour
+/// without running anything: `__DIR__` is the file's own directory, `.` is where the
+/// compiler already is and `..` is the directory above it. The corpus writes these
+/// three at the top of the kernel's build files (`Kernel/Mem/MakeMem.HC:1`), where
+/// they say which directory the includes below are written against.
+///
+/// This is read from the source line because includes are spliced before `#exe`
+/// runs, and the two places that use it - this pass and the `#exe` runner - have to
+/// agree on exactly which arguments are accepted, so the decision lives here once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CdMove {
+    /// `Cd(__DIR__)`: the directory of the file the call is written in.
+    Here,
+    /// `Cd(".")`: no change.
+    Same,
+    /// `Cd("..")`: the directory above the current one.
+    Up,
+}
+
+pub fn cd_move(line: &str) -> Option<CdMove> {
+    let at = line.find("Cd(")?;
+    let rest = &line[at + 3..];
+    let end = rest.find(')')?;
+    match rest[..end].trim() {
+        "__DIR__" => Some(CdMove::Here),
+        "\".\"" => Some(CdMove::Same),
+        "\"..\"" => Some(CdMove::Up),
+        _ => None,
+    }
 }
 
 /// Whether a backslash ends the line that starts at `from`, so the directive
