@@ -1436,7 +1436,31 @@ impl Codegen {
                     // The address waits in a frame slot: a stack argument now sits
                     // where the old `pop r11` used to find the callee.
                     let slot = self.mem_temp(8);
-                    self.expr(callee);
+                    // `(*fp)(x)` is `fp(x)` when `fp` is a function pointer: dereferencing
+                    // it gives the function, and a function's value is its address. Emitting
+                    // the load read the first eight bytes of the function's own code as an
+                    // address and called that - `(*f.fp)(4)` segfaulted. `(*pp)(x)` for a
+                    // pointer to a function pointer is not the same: `*pp` is the pointer
+                    // itself, so its load stays. The depth tells them apart: a callee's
+                    // inner expression one pointer deep is the function pointer, two
+                    // deep is a pointer to one.
+                    let drop_deref = match &**callee {
+                        Expr::Unary {
+                            op: UnOp::Deref,
+                            expr: inner,
+                        } => self
+                            .expr_type(inner)
+                            .map(|t| t.pointers == 1 && t.array.is_none())
+                            .unwrap_or(false),
+                        _ => false,
+                    };
+                    if drop_deref {
+                        if let Expr::Unary { expr: inner, .. } = &**callee {
+                            self.expr(inner);
+                        }
+                    } else {
+                        self.expr(callee);
+                    }
                     let _ = writeln!(self.out, "  mov [rbp{}], rax", slot);
                     let pad = (stack_words + self.stack_extra) % 2;
                     if pad == 1 {
