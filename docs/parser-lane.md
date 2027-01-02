@@ -622,9 +622,24 @@ The fix is two small things in `parser.rs`. `is_func_flag` names the five flag
 words once (`interrupt`, `argpop`, `_intern`, `_RET`, `noreg`), and
 `flag_number_then_type` recognises a flag, a number and then a type in both places
 that decide whether a statement is a declaration (`looks_like_decl` and
-`skip_modifiers`). The number itself is not recorded: nothing in the front end reads
-it. It is the interrupt the backend has to emit for a call to that routine, so it is
-the backend lane's to take, and `Function` would need a field for it.
+`skip_modifiers`).
+
+The number is kept. `skip_modifiers` returns it and `parse_declarators` carries it
+onto the declaration as `Function.interrupt_number: Option<i64>`, so a routine
+declared this way says which number it is filed under. Nothing in the front end
+reads the field, and the corpus numbers below are the same with and without it
+(files mode 507/496/496/387, project mode 13240 items, 41 semantic errors, 975
+backend refusals, before and after).
+
+What a call to such a routine compiles to is an open question, and the backend
+does not answer it yet: a call stays a plain `call` by name. The corpus does not
+settle it either. `Compiler/OptPass012.HC:912` treats `IC_BSF` as one of the
+compiler's own opcodes, folded when the argument is a constant
+(`if (tmpi1->ic_code==IC_IMM_I64) tmpi1->ic_data=Bsf(tmpi1->ic_data);` and the
+`CALL_START`/`CALL_END` around it set to NOP), which says the number is an identity
+the intermediate code carries, not that the emitted call is an `int` instruction.
+Until that convention is measured, emitting `int 0xNN` would be a guess, so the
+field is recorded for later and read by nobody.
 
 Measured, same commit (`fb057c8`) before and after, one binary built from each:
 
@@ -659,9 +674,10 @@ shape the file should have had all along. One function comes back, `Gs`. In `fil
 mode exactly one file flips from failing to building, `./Kernel/KernelB.HH`, and no
 file starts failing. No semantic error appears and none goes away.
 
-`cargo test`: 253 before, 255 after. The two new ones
+`cargo test`: 253 before, 257 after. The two new ones that cover the declaration
 (`a_function_flag_carries_an_interrupt_number`,
-`a_function_flag_number_and_a_pointer_return_type`) both fail on `fb057c8`.
+`a_function_flag_number_and_a_pointer_return_type`) fail on `fb057c8`; the third
+(`a_function_without_an_interrupt_number_records_none`) pins the empty case.
 
 ## How a number is measured here
 
