@@ -1153,6 +1153,28 @@ changing how every call in this backend passes arguments, which is a decision ab
 language and not a stage of the assembler. The corpus count is unchanged - 942 refusals, 393 of
 507 files - the probe sweep is 688 pass, 0 refused, 12 skipped, and the backend tests are 164.
 
+Stage eleven is that convention, kept to the callees that need it. A naked function whose block
+ends in `RET1 N` with N eight bytes for every parameter it declares becomes an argument-dropping
+callee: a direct call to it pushes the arguments - last one first, so the first lands at `rbp+16`,
+which is `SF_ARG1` - the callee's own return takes them off, and the caller releases only the
+alignment pad it pushed. Nothing else about calls changes. This is the corpus's own model rather
+than an invention: `Compiler/CompilerA.HH:365-367` has `FSF_ARGPOP`/`FSF_NOARGPOP`, and
+`Compiler/PrsExp.HC:572-584` pops the arguments in the caller only when the callee lacks
+`Ff_RET1`/`Ff_ARGPOP`. `SF_ARG1` is `0x10`, `SF_ARG2` `0x18` and so on
+(`Kernel/KernelA.HH:579-584`), and they are compiler-supplied constants, so an operand that names
+one is now a displacement from rbp instead of a symbol the linker would fail on. Two limits are
+refused rather than guessed: an argument that is not one eight-byte word (a class, or a float the
+convention has no place for), and a callee whose `RET1 N` does not match its own parameter count.
+An indirect call cannot reach one of these callees at all in this backend, because taking the
+address of a function is refused here; if that changes, the indirect path has to refuse an
+argument-dropping callee too, and that is written down so it is not discovered later.
+`probes/l97.HC` calls a three-argument and a two-argument callee, keeps a local across both calls
+so a broken rsp would show, and prints `x=6 y=30 g=6 keep=111` like its C twin; `abi.sh` stays
+5/5. The corpus count still does not move - 942 refusals, 393 of 507 files - because
+`Adam/Gr/GrAsm.HC` declares four parameters and returns with `RET1 32`, and its functions have
+more than the one statement this stage can read, so it is refused for the shape rather than the
+convention. The probe sweep is 689 pass, 0 refused, 12 skipped, and the backend tests are 165.
+
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
 running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
