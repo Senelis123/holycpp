@@ -1495,3 +1495,13 @@ fn a_kernel_global_is_what_a_demo_file_means_by_the_name() {
     // the address of `text` read through, not an index into a `U32` array.
     assert!(a.contains("text"), "{}", a);
 }
+
+#[test]
+fn a_field_of_an_assignment_reads_the_assigned_class() {
+    // `(q = mk(7,8)).x` leaves the assigned class in rax:rdx, because a chain reads
+    // that value, so a field of it has to be spilled to a temporary first. It was
+    // refused with "this class value needs a variable, a field, an element or a call
+    // that returns one", and gcc answers 7.
+    let a = asm("class P\n{\n  I64 x;\n  I64 y;\n};\nP mk(I64 a, I64 b)\n{\n  P p;\n  p.x=a;\n  p.y=b;\n  return p;\n}\nU0 Main()\n{\n  P q;\n  \"%d %d\\n\", (q = mk(7,8)).x, q.y;\n}\n");
+    assert!(a.contains("lea rax, [rbp"), "{}", a);
+}
