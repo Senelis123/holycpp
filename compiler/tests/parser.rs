@@ -710,3 +710,31 @@ fn a_dolldoc_line_of_its_own_is_markup_and_not_code() {
         other => panic!("expected a declaration, got {:?}", other),
     }
 }
+
+#[test]
+fn a_dolldoc_line_inside_a_body_is_markup_too() {
+    // The same shape one level in: a `$...$` command followed by a declaration whose
+    // type is a class name. A keyword type stops the expression parser by itself, a
+    // name does not, so `CDC *p;` became part of the print statement and `p` was an
+    // unknown name below it. The corpus has no such line inside a body today.
+    let items = items("class CDC\n{\n  I64 flags;\n};\nU0 F()\n{\n  $SP,\"<1>\",BI=1$\n  CDC *p;\n  p->flags=1;\n}\n");
+    assert_eq!(items.len(), 2, "items were {:?}", items);
+    let body = match &items[1] {
+        Item::Function(f) => f.body.as_ref().expect("a body"),
+        other => panic!("expected a function, got {:?}", other),
+    };
+    let mut declares_p = false;
+    fn walk(stmt: &Stmt, declares_p: &mut bool) {
+        match stmt {
+            Stmt::Decl(d) if d.name == "p" => *declares_p = true,
+            Stmt::Block(items) => {
+                for s in items {
+                    walk(s, declares_p);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(body, &mut declares_p);
+    assert!(declares_p, "the declaration of p is missing: {:?}", body);
+}
