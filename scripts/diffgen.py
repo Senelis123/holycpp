@@ -176,6 +176,19 @@ class Gen:
             self.emit("  c.w=1.5;")
             self.emit("  return c;")
             self.emit("}")
+        if nclasses > 0:
+            # A class value returned from a recursive call: the frame of the recursive
+            # step holds a class argument and a class local at the same time.
+            self.emit("C0 rstep(C0 p, I64 n)")
+            self.emit("{")
+            self.emit("  if (n <= 0) return p;")
+            self.emit("  C0 q;")
+            self.emit("  q.x = p.x + p.y;")
+            self.emit("  q.y = p.x;")
+            self.emit("  q.w = p.w;")
+            self.emit("  return rstep(q, n - 1);")
+            self.emit("}")
+            self.lines.append("")
         # Real functions with parameters, locals and returns, so the calling
         # convention and the frame are exercised by random code and not only by
         # the hand-written probes.
@@ -295,7 +308,8 @@ class Gen:
                              "derefarg", "rowptr", "mixclass",
                              "fpclassret", "deepwalk",
                              "udivfield", "swfield",
-                             "ptrdiff", "shfield"])
+                             "ptrdiff", "shfield",
+                             "ptrassign", "reclass"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -702,6 +716,29 @@ class Gen:
                           (r.choice(self.ints), r.choice(self.ints), step, MASK32))
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "ptrassign" and self.classes:
+                # A class value copied through pointers and between array elements: the
+                # copy must take the whole class and must not alias its source.
+                name, fields = self.classes[0]
+                self.emit("%s pc%d[2];" % (name, step))
+                self.emit("%s *pca%d = &pc%d[0];" % (name, step, step))
+                self.emit("%s *pcb%d = &pc%d[1];" % (name, step, step))
+                self.emit("*pca%d = mk%s(%s & 63, %d);" %
+                          (step, name, r.choice(self.ints), r.randrange(0, 40)))
+                self.emit("*pcb%d = *pca%d;" % (step, step))
+                self.emit("pc%d[0].x = %d;" % (step, r.randrange(0, 30)))
+                self.emit("%s = (%s + pc%d[1].x + pc%d[1].y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("pc%d[0] = pc%d[1];" % (step, step))
+                self.emit("%s = (%s + pc%d[0].x) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
+            elif kind == "reclass" and self.classes:
+                # A class returned from a recursive call.
+                self.emit("C0 rr%d = rstep(mkC0(%s & 31, %d), %d);" %
+                          (step, r.choice(self.ints), r.randrange(0, 20),
+                           r.randrange(0, 8)))
+                self.emit("%s = (%s + rr%d.x + rr%d.y) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
             elif kind == "ptrdiff" and self.classes:
                 # Class pointer arithmetic: the stride is the class size, a difference
