@@ -1077,6 +1077,20 @@ fn a_row_of_a_two_dimensional_array_is_its_address() {
 }
 
 #[test]
+fn a_field_of_a_call_through_a_field_has_a_type() {
+    // `f.fp(q).x` reads a field of the result of a call made through a field, and the
+    // callee's type is the pointer whose target is the return type. Without it the
+    // field had no type and the statement was refused as a member access the backend
+    // could not resolve.
+    let a = asm("class P\n{\n  I64 x;\n  I64 y;\n};\nclass F\n{\n  P (*fp)(P);\n  I64 tag;\n};\nP twice(P p)\n{\n  return p;\n}\nI64 G()\n{\n  F f;\n  f.fp=twice;\n  P q;\n  return f.fp(q).x;\n}\n");
+    assert!(a.contains("call r11"), "{}", a);
+    // `(*fp)(x)` keeps the pointer its function returns: stripping it again read a
+    // `CDocEntry *` as the class itself.
+    let b = asm("class D\n{\n  I64 a;\n  I64 b;\n  I64 c;\n};\nD *fp(D *d);\nI64 H(D *q)\n{\n  D *doc;\n  doc = (*fp)(q);\n  return doc->a;\n}\n");
+    assert!(!b.is_empty(), "{}", b);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
