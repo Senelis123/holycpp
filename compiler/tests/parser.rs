@@ -617,3 +617,47 @@ fn a_run_of_stars_is_still_a_declaration() {
         .collect();
     assert_eq!(names, vec!["deep"]);
 }
+
+#[test]
+fn a_function_flag_carries_an_interrupt_number() {
+    // The kernel declares every routine the compiler calls through an interrupt
+    // with the number in the declaration: `public _intern IC_BSF I64 Bsf(I64 x);`
+    // in KernelB.HH, where `IC_BSF` is `0x7E` in CompilerA.HH. By the time the
+    // parser sees it the preprocessor has run, so the shape is a flag word, a
+    // number, and then the return type. Reading the number as the start of an
+    // expression left the whole declaration unparsed, and `_intern` reached the
+    // backend as a name it could not resolve.
+    let items = items("public _intern 0x7E I64 Bsf(I64 bit_field_val);\n");
+    assert_eq!(items.len(), 1, "items were {:?}", items);
+    match &items[0] {
+        Item::Function(f) => {
+            assert_eq!(f.name, "Bsf");
+            assert_eq!(f.ret.base, "I64");
+            assert_eq!(f.params.len(), 1);
+            assert!(f.body.is_none());
+        }
+        other => panic!("expected a function, got {:?}", other),
+    }
+}
+
+#[test]
+fn a_function_flag_number_and_a_pointer_return_type() {
+    // `public _intern IC_GS CCPU *Gs(...)`: the number sits in front of a return
+    // type this file has not declared, so the star after the type name is the
+    // pointer and not a multiplication.
+    let p = program("public _intern 0x17 CCPU *Gs();\n");
+    let functions: Vec<&Item> = p
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::Function(_)))
+        .collect();
+    assert_eq!(functions.len(), 1, "items were {:?}", p.items);
+    match functions[0] {
+        Item::Function(f) => {
+            assert_eq!(f.name, "Gs");
+            assert_eq!(f.ret.base, "CCPU");
+            assert_eq!(f.ret.pointers, 1);
+        }
+        other => panic!("expected a function, got {:?}", other),
+    }
+}
