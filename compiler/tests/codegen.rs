@@ -1518,3 +1518,21 @@ fn a_call_inside_an_index_keeps_the_stack_aligned() {
     let call = a.find("call printf").expect("no printf");
     assert!(a[..call].contains("sub rsp, 8"), "{}", a);
 }
+
+#[test]
+fn a_call_in_a_register_argument_keeps_the_stack_aligned() {
+    // Seven arguments put one word on the stack, and the first argument is a call:
+    // the stack argument was already pushed when `pr` ran, so `pr` was entered eight
+    // bytes off sixteen and the printf inside it died on an aligned move. The push
+    // and the pad are counted while the arguments are evaluated now.
+    // `seven(pr(1), pr(2), pr(3), 4, 5, 6, 7)` holds one word of stack argument and
+    // grows to two while the register arguments are evaluated, so both calls that run
+    // with an odd number of words held need a pad of their own. The runtime witness is
+    // `probes/l43.HC` and `probes/l44.HC`, which print and exit the way gcc does; this
+    // pins the shape the fix produces.
+    let a = asm("I64 pr(I64 n)\n{\n  \"p %d\\n\", n;\n  return n;\n}\nI64 seven(I64 a, I64 b, I64 c, I64 d, I64 e, I64 f, I64 g)\n{\n  return a+b+c+d+e+f+g;\n}\nU0 Main()\n{\n  I64 r = seven(pr(1), pr(2), pr(3), 4, 5, 6, 7);\n  \"%d\\n\", r;\n}\n");
+    assert_eq!(a.matches("sub rsp, 8").count(), 2, "{}", a);
+    // The stack word and the pad are released after the call to `seven`.
+    let outer = a.find("call seven").expect("no call to seven");
+    assert!(a[outer..].contains("add rsp, 16"), "{}", a);
+}
