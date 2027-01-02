@@ -292,3 +292,51 @@ fn the_kernel_global_wins_however_the_tree_is_named_on_the_command_line() {
     let (_, errors) = check(&merged);
     assert!(errors.is_empty(), "{:?}", errors);
 }
+
+#[test]
+fn a_call_through_a_local_function_pointer_is_checked() {
+    // `examples/abi/calls.HC`: `F64 (*fp)(F64)=Twice;` then `fp(1.5)`. The variable
+    // read as "not a function", and ten of the project's own examples stopped there.
+    let e = errors(
+        "F64 Twice(F64 x);\nU0 F()\n{\n  F64 (*fp)(F64)=Twice;\n  \"ind=%f\\n\", fp(1.5);\n}\n",
+    );
+    assert!(e.is_empty(), "{:?}", e);
+}
+
+#[test]
+fn a_call_through_a_function_pointer_with_the_wrong_count_is_reported() {
+    let e = errors(
+        "F64 Twice(F64 x);\nU0 F()\n{\n  F64 (*fp)(F64)=Twice;\n  fp(1.5,2.5);\n}\n",
+    );
+    assert_eq!(e.len(), 1, "{:?}", e);
+    assert!(e[0].contains("fp takes 1 arguments"), "{:?}", e);
+}
+
+#[test]
+fn the_declaration_that_carries_the_defaults_answers_the_call() {
+    // `examples/defaultlater.HC`: the prototype writes the defaults, the body does
+    // not, and `Add(0)` has to be a call with one argument.
+    let e = errors(
+        "I64 Add(I64 a,I64 b=40,I64 c=2);\nI64 Add(I64 a,I64 b,I64 c)\n{\n  return a+b+c;\n}\nI64 main()\n{\n  return Add(0);\n}\n",
+    );
+    assert!(e.is_empty(), "{:?}", e);
+}
+
+#[test]
+fn a_local_function_pointer_shadows_a_global_of_the_same_name() {
+    // A global `fp` in another file must not answer a call meant for the local.
+    let mut other = program("I64 fp;\n");
+    tag(&mut other.items, "Other.HC");
+    let mut user = program("U0 F()\n{\n  F64 (*fp)(F64);\n  fp(1.5);\n}\n");
+    tag(&mut user.items, "User.HC");
+    let mut merged = Program {
+        items: Vec::new(),
+        fn_sigs: Default::default(),
+    };
+    merged.fn_sigs.absorb(&other.fn_sigs);
+    merged.fn_sigs.absorb(&user.fn_sigs);
+    merged.items.extend(other.items);
+    merged.items.extend(user.items);
+    let (_, errors) = check(&merged);
+    assert!(errors.is_empty(), "{:?}", errors);
+}
