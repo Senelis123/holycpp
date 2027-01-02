@@ -119,3 +119,60 @@ fn a_plain_function_has_no_argc() {
     let (stats, _) = check(&program("U0 F(I64 a)\n{\n  I64 n=argc;\n}\n"));
     assert_eq!(stats.unresolved_names, 1);
 }
+
+fn tag(items: &mut [holycpp::ast::Item], file: &str) {
+    for item in items.iter_mut() {
+        match item {
+            holycpp::ast::Item::Class(c) => c.file = file.to_string(),
+            holycpp::ast::Item::Function(f) => f.file = file.to_string(),
+            holycpp::ast::Item::Decl(d) => d.file = file.to_string(),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_class_in_a_parent_directory_is_the_one_a_subdirectory_means() {
+    // `Apps/ToTheFront/AIs/Human.HC` uses the `Unit` of
+    // `Apps/ToTheFront/TTFGlbls.HC`, and the tree also has a `Unit` in
+    // `Demo/Games/TreeCheckers.HC` with other fields. Asking only for the same
+    // directory left the subdirectory with the checkers `Unit` and reported every
+    // field of the app's one as missing.
+    let mut near = program("class Unit\n{\n  I64 row;\n  I64 col;\n};\n");
+    tag(&mut near.items, "Apps/ToTheFront/TTFGlbls.HC");
+    let mut far = program("class Unit\n{\n  I64 x;\n};\n");
+    tag(&mut far.items, "Demo/Games/TreeCheckers.HC");
+    let mut user = program("U0 F()\n{\n  Unit *u;\n  u->row=1;\n}\n");
+    tag(&mut user.items, "Apps/ToTheFront/AIs/Human.HC");
+    let mut merged = Program {
+        items: Vec::new(),
+        fn_sigs: Default::default(),
+    };
+    merged.items.extend(near.items);
+    merged.items.extend(far.items);
+    merged.items.extend(user.items);
+    let (_, errors) = check(&merged);
+    assert!(errors.is_empty(), "{:?}", errors);
+}
+
+#[test]
+fn a_function_in_a_parent_directory_sets_the_arity_a_subdirectory_calls_with() {
+    // `UnitFind(I64 row,I64 col)` is in `Apps/ToTheFront/TTFLib.HC` and a
+    // three-argument `UnitFind` is in `Demo/Games/TreeCheckers.HC`. The calls in
+    // `Apps/ToTheFront/AIs/Human.HC` are the two-argument one.
+    let mut near = program("Unit *UnitFind(I64 row,I64 col)\n{\n  return NULL;\n}\n");
+    tag(&mut near.items, "Apps/ToTheFront/TTFLib.HC");
+    let mut far = program("Unit *UnitFind(I64 x,I64 y,I64 player)\n{\n  return NULL;\n}\n");
+    tag(&mut far.items, "Demo/Games/TreeCheckers.HC");
+    let mut user = program("U0 F()\n{\n  UnitFind(1,2);\n}\n");
+    tag(&mut user.items, "Apps/ToTheFront/AIs/Human.HC");
+    let mut merged = Program {
+        items: Vec::new(),
+        fn_sigs: Default::default(),
+    };
+    merged.items.extend(near.items);
+    merged.items.extend(far.items);
+    merged.items.extend(user.items);
+    let (_, errors) = check(&merged);
+    assert!(errors.is_empty(), "{:?}", errors);
+}
