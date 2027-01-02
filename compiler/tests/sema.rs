@@ -202,3 +202,34 @@ fn a_kernel_global_is_seen_by_a_file_that_includes_nothing() {
     let (_, errors) = check(&merged);
     assert!(errors.is_empty(), "{:?}", errors);
 }
+
+#[test]
+fn a_field_offset_is_a_builtin_and_not_an_unknown_name() {
+    // `offset(CDocBin.end)` is how the corpus asks for a field's byte offset: the
+    // argument names a class and a field, not a value. Counting `offset` and the
+    // class name as unresolved put 547 uses into the tree's unknown-name count.
+    let (stats, errors) = check(&program(
+        "class CDocBin\n{\n  I64 start;\n  I64 end;\n};\nU0 F()\n{\n  I64 i=offset(CDocBin.end);\n}\n",
+    ));
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(stats.unresolved_names, 0, "{:?}", stats.unresolved);
+}
+
+#[test]
+fn a_field_offset_names_a_field_the_class_does_not_have() {
+    let (_, errors) = check(&program(
+        "class CDocBin\n{\n  I64 start;\n};\nU0 F()\n{\n  I64 i=offset(CDocBin.end);\n}\n",
+    ));
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    assert!(errors[0].message.contains("has no field end"), "{:?}", errors);
+}
+
+#[test]
+fn the_unresolved_names_are_recorded_not_just_counted() {
+    // A count says how much is missing; the names say whether the front end dropped
+    // something or the definition is simply not in the tree.
+    let (stats, errors) = check(&program("U0 F()\n{\n  Nowhere(1);\n}\n"));
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(stats.unresolved_names, 1);
+    assert_eq!(stats.unresolved.get("Nowhere").copied(), Some(1));
+}
