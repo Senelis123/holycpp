@@ -331,10 +331,10 @@ it does not know reports the line it stopped on rather than guessing.
 the same file through the HolyC++ parser and compares the function and statement counts.
 
 ```
-123 files agree, 0 differ, 0 skipped
+125 files agree, 0 differ, 0 skipped
 ```
 
-Every one of the 123 example files now parses to exactly the function and statement counts
+Every one of the 125 example files now parses to exactly the function and statement counts
 the Rust parser produces, up from 40 in the first pass, 81 in the second and 103 in the
 third.
 
@@ -428,6 +428,7 @@ check stdlib_queue 155
 check stdlib_tokens 245
 check stdlib_lex 193
 check stdlib_fmt 140
+check calc 64
 ```
 
 Each expected code is an independent computation of the same answer: the sum of `k*k`
@@ -438,6 +439,13 @@ function modulo 251, and the sum of every byte of a five-row report modulo 251. 
 computed by an independent scan in Python before the program ran. The programs print their
 intermediate work as well (`keys 500 hits 500 sum 41541750`), so a wrong answer shows where
 it went wrong.
+
+`calc.HC` is the library doing a job: it tokenizes its own little language with `lex.HC`, evaluates
+`+ - * /`, parentheses and unary minus with the precedence everyone expects, and prints each
+answer right-aligned in eight bytes through `fmt.HC`. The answer is the sum of every byte
+printed, so the layout is checked as well as the arithmetic: Python evaluates the same six
+expressions with integers, formats the same `expr %d = %8d` lines and sums them to 5837, and
+5837 % 251 = 64 is the expected code.
 
 `stdlib_fmt.HC` is the report: a name left aligned in eight bytes, a count right aligned in
 six and a ratio with three places, built with `FmtI64Align` and `FmtF64`, and answered as the

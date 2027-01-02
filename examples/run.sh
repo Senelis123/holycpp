@@ -236,6 +236,7 @@ check stdlib_queue 155
 check stdlib_tokens 245
 check stdlib_lex 193
 check stdlib_fmt 140
+check calc 64
 
 if [ "$failed" = 0 ]; then
   echo "all $count examples passed"
