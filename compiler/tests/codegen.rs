@@ -1616,3 +1616,23 @@ fn a_field_that_is_an_array_and_an_unsized_class_array_take_their_values() {
         .expect("no frame size");
     assert!(frame >= 32, "a frame of {} cannot hold two 16-byte elements: {}", frame, b);
 }
+
+#[test]
+fn a_string_and_a_class_array_fill_their_fields() {
+    // `T a={f(5),"Name1"};` puts a call in one field and a string in the next: the string is
+    // bytes into the `U8` array, each one a store, with a terminator when there is room.
+    // `H h={9,{mk(1),{f(4),f(7)}}};` is an array of classes as a field, each element its
+    // own shape. Both are initialisers C runs, and both used to be refused. The runtime
+    // witness is `probes/l70.HC` (exit 10) and `probes/l71.HC` (exit 10), each printing
+    // what gcc prints.
+    let a = asm("class T\n{\n  I64 time;\n  U8 name[8];\n};\nI64 f(I64 n)\n{\n  return n*2;\n}\nU0 Main()\n{\n  T a = {f(5), \"Name1\"};\n  \"%d %s\\n\", a.time, a.name;\n}\n");
+    let main = &a[a.find("Main:").expect("no Main")..];
+    // The aggregate is zeroed first, then the call's value goes to the first field and the
+    // five characters and their terminator to the bytes after it.
+    assert!(main.contains("mov qword ptr [rbp-16], 0"), "{}", a);
+    assert!(main.contains("call f"), "{}", a);
+    assert_eq!(main.matches("mov byte ptr [rbp-").count(), 6, "{}", a);
+    for b in ["mov byte ptr [rbp-8], 78", "mov byte ptr [rbp-7], 97", "mov byte ptr [rbp-3], 0"] {
+        assert!(main.contains(b), "missing {} in {}", b, a);
+    }
+}
