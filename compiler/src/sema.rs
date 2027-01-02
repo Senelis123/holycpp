@@ -875,7 +875,17 @@ impl Type {
 /// is deliberately not included: it pulls in the build scripts too, and their
 /// globals are not the kernel's.
 fn is_shared_global(file: &str) -> bool {
-    file.trim_start_matches("./").starts_with("Kernel/")
+    // The kernel's globals are in every program, because a program compiles inside
+    // the running system, so a name the kernel defines beats a neighbour's. The
+    // path may be relative (`Kernel/KGlbls.HC`), prefixed (`./Kernel/...`) or
+    // absolute (`/somewhere/TempleOSCD/Kernel/KGlbls.HC`): what says "kernel" is a
+    // path component named `Kernel`, not how the tree was named on the command
+    // line. Checking only the leading `Kernel/` made the rule silently switch
+    // itself off for an absolute path, and `Demo/Games/Maze.HC`'s `U32 text[...]`
+    // then beat `Kernel/KGlbls.HC`'s `CTextGlbls text` in the very files that
+    // needed it: `U32 has no field font`.
+    file.split(['/', '\\'])
+        .any(|part| part == "Kernel")
 }
 
 fn span_of_expr(expr: &Expr) -> Span {
