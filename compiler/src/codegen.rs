@@ -3509,29 +3509,27 @@ impl Codegen {
         // A label inside the block - `NAME::` or `NAME:` - becomes a label of this
         // block's own, so two functions can use the same name. Forward jumps are why
         // every name is read before anything is emitted.
-        let mut labels: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        // Every definition, in the order it is written, because a name may be defined
+        // more than once in a block: `Adam/Gr/GrAsm.HC` writes `@@05:` twice in one block
+        // and each jump reaches the next one after it. So a jump resolves to the first
+        // definition that follows it, and to the last one before it when nothing follows -
+        // which is how the corpus writes its loops.
+        let mut labels: Vec<(String, usize, String)> = Vec::new();
         let mut i = 0;
         while i < tokens.len() {
             if let Some((name, used)) = asm_label(tokens, i) {
-                if labels.contains_key(&name) {
-                    // Two definitions of one name would make every jump to it a guess.
-                    self.error(
-                        Span::default(),
-                        format!("the asm block defines the label `{}` twice", name),
-                    );
-                    return;
-                }
                 self.asm_label_seq += 1;
-                // `@@05` is a label name with two characters gas reads as its own, so the
-                // emitted name spells them out.
-                labels.insert(
+                // `@@05` has characters gas reads as its own, so the emitted name spells
+                // them out.
+                labels.push((
                     name.clone(),
+                    i,
                     format!(
                         ".Lasm{}_{}",
                         self.asm_label_seq,
                         name.trim_start_matches('@')
                     ),
-                );
+                ));
                 i += used;
                 continue;
             }
@@ -3549,13 +3547,20 @@ impl Codegen {
             while end < tokens.len() && tokens[end].kind != Kind::Semicolon {
                 if end > start
                     && tokens[end].span.start.line != tokens[end - 1].span.end.line
-                    && tokens[end - 1].kind != Kind::Comma
+                    && (tokens[end - 1].kind != Kind::Comma
+                        // A label starts a statement even after a line that ended in a
+                        // comma, which is how `GrAsm.HC` writes a wrapped operand list
+                        // followed by the label its jump reaches.
+                        || asm_label(tokens, end).is_some())
                 {
                     break;
                 }
                 end += 1;
             }
             let mut line = &tokens[start..end];
+            // Where this statement began, before `start` moves on to the next one: a label
+            // is looked up by the position it was written at.
+            let stmt_start = start;
             if end < tokens.len() && tokens[end].kind == Kind::Semicolon {
                 start = end + 1;
             } else {
@@ -3565,10 +3570,12 @@ impl Codegen {
                 continue;
             }
             // A label: `TOP::` starts the rest of its line, which is the instruction
-            // after it, so the label comes off the front and the line carries on.
+            // after it, so the label comes off the front and the line carries on. `base`
+            // follows the line through the block so a jump can say where it stands.
+            let mut base = stmt_start;
             while let Some((name, used)) = asm_label(line, 0) {
-                match labels.get(&name) {
-                    Some(emitted) => {
+                match labels.iter().find(|(n, at, _)| *n == name && *at == base) {
+                    Some((_, _, emitted)) => {
                         let _ = writeln!(self.out, "{}:", emitted);
                     }
                     None => {
@@ -3577,6 +3584,7 @@ impl Codegen {
                     }
                 }
                 line = &line[used..];
+                base += used;
             }
             if line.is_empty() {
                 continue;
@@ -3595,7 +3603,7 @@ impl Codegen {
                     return;
                 }
             };
-            let mut operands: Vec<&[Token]> = Vec::new();
+            let mut operands: Vec<(usize, &[Token])> = Vec::new();
             if most > 0 {
                 let mut current = 1;
                 let mut i = 1;
@@ -3604,7 +3612,7 @@ impl Codegen {
                         // `RET` takes none or one operand, and an instruction with none
                         // written leaves nothing between the name and the end of the line.
                         if current < i {
-                            operands.push(&line[current..i]);
+                            operands.push((current, &line[current..i]));
                         }
                         current = i + 1;
                     }
@@ -3612,7 +3620,7 @@ impl Codegen {
                 }
             } else if line.len() > 1 {
                 // `NOP 5` is not a NOP with an operand this backend writes.
-                operands.push(&line[1..]);
+                operands.push((1, &line[1..]));
             }
             if operands.len() < least || operands.len() > most {
                 let wants = if least == most {
@@ -3631,18 +3639,21 @@ impl Codegen {
                 );
                 return;
             }
-            let mut text = String::new();
-            for (n, op) in operands.iter().enumerate() {
+            let mut parts: Vec<String> = Vec::new();
+            for (n, (at, op)) in operands.iter().enumerate() {
+                let at = base + at;
                 // A jump goes to a label of this block, not to an address this backend
                 // would have to guess.
                 if (name.starts_with('J') || name.starts_with("LOOP")) && n == 0 {
                     let target = match asm_name(op, 0) {
-                        Some((written, used)) if used == op.len() => labels.get(&written).cloned(),
+                        Some((written, used)) if used == op.len() => {
+                            asm_resolve(&labels, &written, at)
+                        }
                         _ => None,
                     };
                     match target {
                         Some(emitted) => {
-                            text.push_str(&emitted);
+                            parts.push(emitted);
                             continue;
                         }
                         None => {
@@ -3671,14 +3682,20 @@ impl Codegen {
                             );
                             return;
                         }
-                        if !text.is_empty() {
-                            text.push_str(", ");
-                        }
-                        text.push_str(&written);
+                        parts.push(written);
                     }
                     None => return,
                 }
             }
+            // The x87 arithmetic takes its first operand from the stack, and GNU as writes
+            // the memory form with that operand left out: `FSUB ST0,U64 [RBX]` is
+            // `fsub qword ptr [rbx]`, while `FMUL ST0,ST0` keeps both.
+            if is_x87_arithmetic(&name) && parts.len() == 2 && parts[0] == "st(0)" {
+                if parts[1].contains("ptr") || parts[1].starts_with('[') {
+                    parts.remove(0);
+                }
+            }
+            let mut text = parts.join(", ");
             // Some of the corpus's names are spelled differently by GNU as, and two of
             // them the table itself settles: `IRET` is 0xCF with REX.W in
             // `Compiler/OpCodes.DD`, so it is `iretq`, and `RETF` is 0xCB with no
@@ -3718,6 +3735,11 @@ impl Codegen {
                     return;
                 }
                 _ => {}
+            }
+            // `FSTSW` on its own is the `ax` form (0xDF 0xE0 in the table), and GNU as
+            // will not write it without that operand.
+            if (name == "FSTSW" || name == "FNSTSW") && text.is_empty() {
+                text.push_str("ax");
             }
             if let Some(extra) = implied {
                 if !text.is_empty() {
@@ -3851,6 +3873,11 @@ impl Codegen {
         }
         if rest.len() == 1 {
             let token = &rest[0];
+            if is_name(token) {
+                if let Some(stack) = x87_register(&token.text) {
+                    return Some(stack);
+                }
+            }
             if token.kind == Kind::Ident {
                 let lower = token.text.to_ascii_lowercase();
                 if is_register_name(&lower) {
@@ -4560,6 +4587,42 @@ pub fn size_of(ty: &Type) -> i64 {
 /// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
+/// The label a jump at `at` reaches: the first definition of that name after it, and the
+/// last one before it when the block has nothing after it. A name the block never defines
+/// has no target, and the caller refuses the jump rather than inventing one.
+fn asm_resolve(labels: &[(String, usize, String)], name: &str, at: usize) -> Option<String> {
+    if let Some((_, _, emitted)) = labels.iter().find(|(n, pos, _)| n == name && *pos > at) {
+        return Some(emitted.clone());
+    }
+    labels
+        .iter()
+        .rev()
+        .find(|(n, pos, _)| n == name && *pos < at)
+        .map(|(_, _, emitted)| emitted.clone())
+}
+
+/// `ST0`..`ST7`, and a bare `ST`, as the x87 stack register GNU as spells `st(0)`.
+fn x87_register(name: &str) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    let rest = lower.strip_prefix("st")?;
+    if rest.is_empty() {
+        return Some("st(0)".to_string());
+    }
+    match rest.parse::<u8>() {
+        Ok(n) if n < 8 => Some(format!("st({})", n)),
+        _ => None,
+    }
+}
+
+/// The x87 instructions whose first operand is the stack top, which GNU as leaves out of
+/// the memory form.
+fn is_x87_arithmetic(name: &str) -> bool {
+    matches!(
+        name,
+        "FADD" | "FSUB" | "FSUBR" | "FMUL" | "FDIV" | "FDIVR" | "FCOM" | "FCOMP"
+    )
+}
+
 /// The label written at `from`: `NAME:` or `NAME::`, and the corpus's numeric local
 /// labels `@@05:` / `@@10:`, which are three tokens before their colon (`@`, `@`, `05`).
 /// Returns the name and how many tokens the name and its colon take, so a label and the
@@ -4628,6 +4691,19 @@ fn asm_arity(name: &str) -> Option<(usize, usize)> {
         | "XCHG" | "LEA" | "MOVZX" | "MOVSX" | "MOVSXD" | "BT" | "BTS" | "BTR" | "BTC"
         | "SHL" | "SHR" | "SAR" | "SAL" | "ROL" | "ROR" | "RCL" | "RCR" | "SHLD" | "SHRD"
         | "CMPXCHG" => (2, 2),
+        // x87. The corpus writes the stack operands out - `FMUL ST0,ST0`, `FADDP ST1,ST0` -
+        // and the memory forms with a size keyword, which is what GNU as wants too.
+        "FINCSTP" | "FDECSTP" | "FLD1" | "FLDZ" | "FLDPI" | "FLDL2E" | "FLDL2T" | "FLDLG2"
+        | "FLDLN2" | "FCHS" | "FABS" | "FSQRT" | "FTST" | "FXAM" | "FPATAN" | "FPTAN" | "FSIN"
+        | "FCOS" | "FSINCOS" | "F2XM1" | "FYL2X" | "FSCALE" | "FRNDINT" | "FNINIT" | "FCOMPP"
+        | "FUCOMPP" => (0, 0),
+        "FLD" | "FST" | "FSTP" | "FILD" | "FIST" | "FISTP" | "FISTTP" | "FFREE" | "FLDCW"
+        | "FNSTCW" | "FLDENV" | "FNSTENV" => (1, 1),
+        "FSTSW" | "FNSTSW" | "FXCH" => (0, 1),
+        "FADD" | "FSUB" | "FSUBR" | "FMUL" | "FDIV" | "FDIVR" | "FCOM" | "FCOMP" => (1, 2),
+        "FADDP" | "FSUBP" | "FSUBRP" | "FMULP" | "FDIVP" | "FDIVRP" | "FCOMIP" | "FUCOMIP" => {
+            (0, 2)
+        }
         _ if is_setcc(name) => (1, 1),
         _ => return None,
     };
