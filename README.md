@@ -834,6 +834,14 @@ compares printed output separates exactly five probes, and neither group is a fa
 from two arguments of one call that both have side effects, and C leaves the order of argument
 evaluation unspecified, so the lines come out in the other order with the same values.
 
+The probe files are a working set kept outside the repository: one `.HC` and its gcc-verified `.c`
+twin per probe, 647 of the 659 with both. The sweep is a shell loop: build the `.HC` with
+`holycpp build`, assemble the result with `gcc -no-pie ... -lm`, compile the twin with `gcc -w`, run
+both and compare the exit status. Four later shapes hold with identical printed output as well:
+`l52` passes a call's pointer result as a `%s` argument among six, `l53` switches on a
+class-returning call's field inside two loops, `l54` uses calls as both bounds of a case range, and
+`l55` holds a push across a `while` condition whose call takes a class.
+
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
 507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
