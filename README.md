@@ -119,6 +119,17 @@ were all this one truncation. The C twin in `scripts/diffgen.py` widens its own 
 same way, because its `%d` on a `long` printed the same low half; 600 programs, seed 120000,
 agree again. A backend test holds the widening, the narrow case and the already-widened one.
 
+A conditional that yields a class lost the class's second word. `t = c ? a : b;` for a class
+of two `I64` fields answered 10 where C answers 12, `sum(c?a:b)` answered 4202540, and
+`sumb(c?p:q)` for a twenty-four byte class segfaulted: each branch was evaluated as one
+value and only the first word reached the consumer. A branch now produces what the consumer
+reads - both words for a class of nine to sixteen bytes, the address for one of more than
+sixteen - and an argument of that type counts as the two registers the C ABI gives it.
+`return c ? a : b;` was refused as "not a variable" and now hands the two words back the way
+a call's result does. Four probes compare with gcc on assignment, a declaration initialiser,
+a call argument, a return, a nested conditional, a twenty-four byte class and a one-word
+class: same answers, and three backend tests hold the shape.
+
 `examples/abi.sh` checks the calling convention against gcc itself: three programs written
 twice, once in HolyC and once in C, both linked against the same gcc-compiled `examples/abi/lib.c`,
 their output compared line for line. `calls` covers scalar arguments and returns, a class of two
