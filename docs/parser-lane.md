@@ -679,6 +679,43 @@ file starts failing. No semantic error appears and none goes away.
 `a_function_flag_number_and_a_pointer_return_type`) fail on `fb057c8`; the third
 (`a_function_without_an_interrupt_number_records_none`) pins the empty case.
 
+## 2027-01-02 (second step): a flag between two modifiers
+
+`Kernel/KernelC.HH:17` declares
+
+```
+public argpop extern I64 CallStkGrow(I64 stk_size_threshold,I64 stk_size,
+	/*argpop*/I64 (*fp_addr)(...),...);
+```
+
+which puts the function flag between two keyword modifiers. `skip_modifiers` ran two
+passes: one for `public`/`extern`/`static`/`const`, then one for the flags, so after
+`public` the flag `argpop` sat in front of `extern` and the flag pass did not
+recognise it. It stayed where it was and was read as the return type, `argpop`
+reached the backend as a name, and the declaration fell apart into statements.
+
+One loop now consumes both classes (`is_modifier` names the four keywords), and
+`looks_like_decl` accepts a modifier after a flag word for the same reason. The shape
+is rare: one declaration in the corpus.
+
+Measured, same commit (`41bf4c9`), one binary built from each:
+
+```
+holycpp files .                     before   after
+  compiled to assembly                387      388
+holycpp build Kernel/KernelC.HH       refused  clean
+
+holycpp project .                   before   after
+  items                              13240    13238
+  unresolved names                    1976     1974
+  backend refusals                     975      973
+  semantic errors                       41       41
+```
+
+The one file that flips is `Kernel/KernelC.HH`, and nothing starts failing. `cargo
+test`: 261 before, 262 after, and the new test
+(`a_function_flag_can_sit_between_modifiers`) fails on `41bf4c9`.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
