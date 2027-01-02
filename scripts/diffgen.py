@@ -196,6 +196,13 @@ class Gen:
             self.emit("  c.w=1.5;")
             self.emit("  return c;")
             self.emit("}")
+        # A global class instance and a global double array: both live in the data
+        # section, which is a different path from a local in a frame.
+        if nclasses > 0:
+            self.emit("C0 gc;")
+            self.emit("C0 gca[2];")
+        self.emit("F64 gfarr[3];")
+        self.lines.append("")
         if nclasses > 0:
             # A class value returned from a recursive call: the frame of the recursive
             # step holds a class argument and a class local at the same time.
@@ -347,7 +354,8 @@ class Gen:
                              "ptrassign", "reclass",
                              "argspill", "fprint",
                              "swcall", "loopclass", "tern3", "twoclass",
-                             "unionmix", "narrowsigned"])
+                             "unionmix", "narrowsigned",
+                             "globalclass", "globalfloat"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -755,6 +763,22 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "globalclass" and self.classes:
+                # A global class instance and a global array of classes.
+                self.emit("gc.x = %s & 63;" % r.choice(self.ints))
+                self.emit("gc.y = %d;" % r.randrange(0, 40))
+                self.emit("gca[1].x = %s & 31;" % r.choice(self.ints))
+                self.emit("%s = (%s + gc.x + gc.y + gca[1].x) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("gca[0].y = gc.x + 1;")
+                self.emit("%s = (%s + gca[0].y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+            elif kind == "globalfloat":
+                # A global double array, read and written.
+                self.emit("gfarr[%d] = %s;" % (r.randrange(0, 3), r.choice(self.floats)))
+                self.emit("gfarr[0] = gfarr[0] + 1.5;")
+                self.emit("%s = (%s + (I64)(gfarr[0] * 2.0)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
             elif kind == "narrowsigned":
                 # Narrow signed class fields, stored negative and read back extended.
                 self.emit("NS ns%d;" % step)
