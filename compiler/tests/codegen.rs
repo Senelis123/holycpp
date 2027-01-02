@@ -1822,3 +1822,28 @@ fn an_asm_block_names_its_labels_with_numbers() {
     assert!(body.contains(".Lasm2_05:"), "{}", a);
     assert!(body.contains("jmp .Lasm2_05"), "{}", a);
 }
+
+#[test]
+fn an_asm_block_writes_data_into_the_stream() {
+    // A data directive puts bytes in the middle of a function, which is how the corpus
+    // keeps a table next to the code that reads it: `DU32 0x00027D00,0,0` is a row of
+    // constants, `DU8 "text",0` a string, `DU8 256 DUP(0)` a zero fill. The string's bytes
+    // are written out rather than passed to `.ascii`, so the escapes cannot be read two
+    // ways. `probes/l95.HC` jumps over a table of every width and prints `table=5 field=8`
+    // like its C twin.
+    let a = asm("class CBox\n{\n  I64 a, b;\n};\nCBox gbox;\nI64 f()\n{\n  asm {\n    JMP AFTER\nTAB::\n    DU32 0x00027D00,0\n    DU8 \"hi\",0\n    DU8 3 DUP(0)\n    DU16 0x1234\n    DU64 1\nAFTER::\n    NOP\n  }\n  return 0;\n}\n");
+    let body = &a[a.find("f:").expect("no f")..];
+    assert!(body.contains(".long 0x00027D00"), "{}", a);
+    assert!(body.contains(".long 0"), "{}", a);
+    assert!(body.contains(".byte 104,105"), "{}", a);
+    assert!(body.contains(".zero 3"), "{}", a);
+    assert!(body.contains(".word 0x1234"), "{}", a);
+    assert!(body.contains(".quad 1"), "{}", a);
+    assert!(body.contains("jmp .Lasm2_AFTER"), "{}", a);
+    // A class field in a data directive is the field's offset, and a string in anything
+    // wider than a byte has no meaning here.
+    let a = asm("class CBox\n{\n  I64 a, b;\n};\nCBox gbox;\nI64 f()\n{\n  asm {\n    DU32 CBox.b-CBox.a\n  }\n  return 0;\n}\n");
+    assert!(a.contains(".long 8-0"), "{}", a);
+    let (_, errs) = compile(&program("I64 f()\n{\n  asm { DU32 \"hi\"; }\n  return 0;\n}\n"));
+    assert!(!errs.is_empty(), "a string in DU32 was not refused: {:?}", errs);
+}
