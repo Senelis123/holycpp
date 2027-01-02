@@ -12,6 +12,7 @@
 #include "math.HC"
 #include "str.HC"
 #include "fmt.HC"
+#include "bigint.HC"
 #include "vec.HC"
 #include "list.HC"
 #include "sort.HC"

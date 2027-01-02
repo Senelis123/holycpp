@@ -19,6 +19,7 @@ arithmetic probe.
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
 | `stdlib/fmt.HC` | numbers written into a buffer the caller owns: `FmtU64`, `FmtI64`, `FmtI64Pad` (zeros, with the sign in front of them) and `FmtI64Align` (spaces, either side) in any base from 2 to 36, `FmtF64` for a float with a fixed number of places rounded the way printf rounds, and `FmtDigits`, `FmtMagnitude`, `FmtDigitsIn`, `FmtReverse` underneath them |
+| `stdlib/bigint.HC` | whole numbers wider than a register: `Big` (16 limbs of 32 bits, a sign and a limb count, one fixed record, nothing allocated), `BigInit`, `BigSetI64`, `BigSetU64`, `BigAdd`, `BigSub`, `BigMul`, `BigCmp`, `BigCmpMag`, `BigToStr`, `BigFromStr`, and `BigTrim`, `BigMagnitude`, `BigAddMag`, `BigSubMag`, `BigDivSmall` underneath |
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`), and `RVec`, the same array holding records inline (`RVecInit`, `RVecReserve`, `RVecPush`, `RVecGet`, `RVecSet`, `RVecIn`, `RVecLen`, `RVecCap`, `RVecSize`, `RVecClear`, `RVecFree`) |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
@@ -68,6 +69,28 @@ exact half, where the multiply lands on the half and loses the difference. print
 the double exactly and answers from that; this writer works in doubles and answers from what
 the double looks like. The script names them every run rather than hiding them.
 
+`bigint.HC` is a whole number wider than a register: 16 limbs of 32 bits and a sign, one
+fixed record with nothing allocated. Addition,
+subtraction, multiplication, comparison and decimal text in both directions. The carries are
+where the bugs live, so the check is Python: `bignum_check.py` writes one program that adds,
+subtracts, multiplies and compares a fixed set of random values up to forty digits, plus the
+edges at a limb boundary (2^32-1, 2^32, 2^64-1, 2^64, 10^40 and their negatives), and diffs
+every answer against Python's integers, which have no width and cannot carry wrong.
+
+```
+300 of 300 answers agree with Python
+```
+
+`tests/test_bigint.HC` is the hand-checked half: 2^64, 2^127+1, (2^64-1)^2, 20!, 80! (119
+digits), subtraction that goes negative both ways, a negative product, and the three
+comparison outcomes. It has no C twin, because a second bignum in C would be a second
+implementation rather than a check; `verify.sh` says which script checks it instead.
+
+Two bugs of my own turned up in it, both about signs. `BigMul` cleared `r->neg` before
+reading `a->neg`, and `r` may be `a`, so a product's sign was lost; and `BigFromStr` set the
+sign on the value before multiplying it up from zero, where zero has no sign to carry. Both
+were caught by the Python check, not by the hand-written test.
+
 ## The heap, and why there is one
 
 TempleOS gives a task a fixed address space and the kernel carves it up; HolyC never had
@@ -98,6 +121,7 @@ expects exit code 42. A test returns 42 when every check inside it passed and 1 
 did not, so the exit code is the answer and nothing has to be read by eye.
 
 ```
+ok   test_bigint (12 lines)
 ok   test_fmt (19 lines)
 ok   test_fmtfloat (15 lines)
 ok   test_lex (171 lines)
@@ -115,7 +139,7 @@ ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 17 stdlib tests passed
+all 18 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -140,6 +164,7 @@ different implementation on purpose:
 Both programs print one line per answer and the lines must match:
 
 ```
+ok   test_bigint: no C twin, checked by bignum_check.py against Python's integers
 ok   test_fmt agrees with gcc (19 lines)
 ok   test_fmtfloat agrees with gcc (15 lines)
 ok   test_lex agrees with gcc (171 lines)
