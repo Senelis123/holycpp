@@ -692,3 +692,21 @@ fn a_function_flag_can_sit_between_modifiers() {
         other => panic!("expected a function, got {:?}", other),
     }
 }
+
+#[test]
+fn a_dolldoc_line_of_its_own_is_markup_and_not_code() {
+    // `Demo/Games/Stadium.HC` puts `$SP,"<1>",BI=1$` in front of `CDC *background;`.
+    // Reading the command as an expression made the declaration part of a print
+    // statement, so the global disappeared and every `background->flags` was an
+    // unknown name.
+    let items = items("$SP,\"<1>\",BI=1$\nCDC *background;\nU0 F()\n{\n}\n");
+    assert_eq!(items.len(), 2, "items were {:?}", items);
+    match &items[0] {
+        Item::Decl(d) => {
+            assert_eq!(d.name, "background");
+            assert_eq!(d.ty.base, "CDC");
+            assert_eq!(d.ty.pointers, 1);
+        }
+        other => panic!("expected a declaration, got {:?}", other),
+    }
+}
