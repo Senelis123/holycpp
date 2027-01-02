@@ -1133,6 +1133,20 @@ already right, because a call leaves both words in rax:rdx; the declaration path
 never asked. `probes/classinitcopy.HC` holds the case with its C twin, and the probe sweep is
 581 pass, 0 refused, 13 skipped.
 
+A comparison against a NaN is false, like C. `ucomisd` sets ZF, PF and CF together for an
+unordered pair, so `setb` and `sete` answered true: `nan==nan` printed 1 where C prints 0,
+`nan!=nan` printed 0 where C prints 1, and `nan<1.0` printed 1 where C prints 0. The four
+comparisons that would answer true for unordered consult the parity flag now; `seta` and `setae`
+already answered false. `probes/nancompare.HC` holds the case with its C twin.
+
+A call inside a binary expression keeps the stack aligned. `t = t + Row(5)` puts `t` on the stack
+while `Row` runs, and the padding a call computes for the sixteen-byte boundary did not know that
+slot was there: it padded a stack that had already moved by eight, and the `printf` inside `Row`
+died on a `movaps` - a segfault with nothing said at compile time. Found by the stdlib lane, which
+hit it in `fmt.HC`. The two pushes the arithmetic does (integer and float) are counted now.
+`probes/callinbinary.HC` holds four variants with a C twin, and the probe sweep is 583 pass,
+0 refused, 13 skipped.
+
 Every one of those 359 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 The script reads the compiler's summary from a file rather than through a pipe: `head -1`
