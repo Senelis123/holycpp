@@ -989,9 +989,11 @@ a class - it read an `I32` field as a class value and refused two initialisers i
 one function now. With it the project's refusals are 951, the same as before this work, and the
 counts above are read from the tool on this commit. The probe sweep is 670 pass, 0 fail, 12
 skipped, the codegen tests are 154, the examples are 125, and the compiled count is still 391.
-`scripts/diffgen.py` grew a shape for the same seam - an array of classes from calls, a class
-local whose fields come from calls, and an array only partly filled - and 300 programs at seed
-4242, 400 at seed 120000 and 300 at seed 900000 all agree with gcc line for line and on the
+`scripts/diffgen.py` grew two shapes: one for the same seam - an array of classes from calls, a
+class local whose fields come from calls, and an array only partly filled - and one for a field
+assigned inside a `while` condition beside a compound assignment on a field through a call,
+where a value stays on the stack while a call runs. 300 programs at seed 4242, 400 at seed
+120000, 300 at seed 900000 and 300 at seed 555000 all agree with gcc line for line and on the
 exit code.
 
 That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
