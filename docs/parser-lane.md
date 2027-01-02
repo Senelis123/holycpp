@@ -1266,6 +1266,35 @@ The measurement that started this is still owed: with the phantom classes gone, 
 strict argument-type check has to be measured again before it is worth writing, and
 that is the next step.
 
+## 2027-01-02 (eighteenth step): the strict argument-type check, measured and not built
+
+The seventeenth step left one question open: now that builtin names are not classes,
+is a strict argument-type check worth having? Measured first, as it should be.
+
+`project` mode, the whole tree, counting three buckets - a class where another class
+is expected, a class where a scalar is expected, a scalar where a class is expected:
+
+```
+strict argument types: 1964 class-vs-class, 2938 class-vs-scalar, 1312 scalar-vs-class
+```
+
+6214 hits, and the samples say what they are:
+
+* `QueInit(CPlannedDrv -> CQue)`, `HashVal(CHashSrcSym -> CHash)`: TempleOS builds
+  "inheritance" by putting one class first inside another and passing the outer
+  pointer where the inner is expected. Enforcing the check would fail the kernel.
+* `BlkRead(CDirEntry -> U8)`, `MemSet(CMasterBoot -> U8)`: a class pointer passed
+  where `U8 *` is expected, which HolyC allows without a cast.
+
+So the answer is no: the check would report real, working code as wrong. The counts
+are now printed by `holycpp project` on every run, not as errors and not as a claim in
+a document, so anyone can repeat the measurement and see the same three numbers. A
+test pins the first bucket.
+
+No other number moves: 13120 items, 50001 calls, 86035 members, 1405 unresolved names,
+0 semantic errors, 945 backend refusals, `files` 498 type-checked and 392 compiled,
+examples 130/130.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
