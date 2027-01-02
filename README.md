@@ -1313,6 +1313,15 @@ hit it in `fmt.HC`. The two pushes the arithmetic does (integer and float) are c
 `probes/callinbinary.HC` holds four variants with a C twin, and the probe sweep is 583 pass,
 0 refused, 13 skipped.
 
+A call inside a `printf` argument list is the same fault one level out, and it was still there.
+`printf("%ld\n", run(6))` pushes the format, then evaluates `run`; the pushes a printf is holding
+were not counted while its arguments were evaluated, so `run` was entered with `rsp` eight bytes
+off sixteen and the `printf` inside `run` died on an aligned move - no output, exit 139, and
+nothing said at compile time. Every word a printf holds is counted now, including its own pad
+word, so a nested call pads against the stack it actually has. Found by a probe that puts a
+switch, a class array, a double accumulator and a recursion in one program; `probes/l36.HC` holds
+it with its C twin, and the sweep is 629 pass, 0 refused, 12 skipped.
+
 Every one of those 359 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 The script reads the compiler's summary from a file rather than through a pipe: `head -1`
