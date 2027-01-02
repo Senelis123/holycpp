@@ -1553,3 +1553,22 @@ fn a_local_array_started_from_calls_is_stored_element_by_element() {
     assert!(main.contains("mov [rbp-32], rax"), "{}", a);
     assert!(main.contains("mov [rbp-8], rax"), "{}", a);
 }
+
+#[test]
+fn a_class_local_started_from_calls_stores_each_field() {
+    // The same refusal covered `P q={f(10),f(20)};` and `P g[2]={mk(1),mk(4)};`: a class
+    // local, or an array of classes, started from values that are not constants. Fields
+    // are stored at the offsets the class layout gives them, and a class value is copied
+    // into its own element. The runtime witness is `probes/l65.HC`, which starts a
+    // sixteen-byte class array from calls, a brace list from calls, and a twenty-four
+    // byte class array from calls, printing and exiting the way gcc does.
+    let a = asm("class P\n{\n  I64 a;\n  I64 b;\n};\nI64 f(I64 n)\n{\n  return n+1;\n}\nP mk(I64 n)\n{\n  P p;\n  p.a=n;\n  p.b=n*2;\n  return p;\n}\nU0 Main()\n{\n  P q = {f(10), f(20)};\n  P g[2] = {mk(3), mk(4)};\n  \"%d %d %d %d\\n\", q.a, q.b, g[1].a, g[1].b;\n}\n");
+    let main = &a[a.find("Main:").expect("no Main")..];
+    // The brace local's fields go to their own offsets from two calls, and each class
+    // value is copied into its element's slot.
+    assert_eq!(main.matches("call f").count(), 2, "{}", a);
+    assert_eq!(main.matches("call mk").count(), 2, "{}", a);
+    for at in ["mov [rbp-16], rax", "mov [rbp-8], rax"] {
+        assert!(main.contains(at), "missing {} in {}", at, a);
+    }
+}
