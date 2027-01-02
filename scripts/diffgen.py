@@ -117,6 +117,16 @@ class Gen:
         self.emit("  U8 qb[3];")
         self.emit("};")
         self.lines.append("")
+        # A union: three views of the same eight bytes. Layout is the one thing a union
+        # cannot get wrong quietly, because the wrong offset reads a different number
+        # rather than a slightly different one.
+        self.emit("union UV")
+        self.emit("{")
+        self.emit("  I64 i;")
+        self.emit("  F64 f;")
+        self.emit("  U8 b[8];")
+        self.emit("};")
+        self.lines.append("")
         # A class of twelve bytes: nine to sixteen bytes are the ones the C ABI hands
         # over in two registers, which is where a result passed straight to the next
         # call lost its second word.
@@ -326,7 +336,8 @@ class Gen:
                              "ptrdiff", "shfield",
                              "ptrassign", "reclass",
                              "argspill", "fprint",
-                             "swcall", "loopclass", "tern3", "twoclass"])
+                             "swcall", "loopclass", "tern3", "twoclass",
+                             "unionmix"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -734,6 +745,18 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "unionmix":
+                # The same eight bytes as a double, as an integer and as a byte.
+                self.emit("union UV um%d;" % step)
+                self.emit("um%d.f = %s;" % (step, r.choice(self.floats)))
+                self.emit("%s = (%s + (I64)(um%d.f * 4.0)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
+                self.emit("um%d.i = (I64)(um%d.f * 8.0);" % (step, step))
+                self.emit("%s = (%s + (I64)(um%d.f * 4.0) + um%d.i) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("um%d.b[3] = 65;" % step)
+                self.emit("%s = (%s + (I64)um%d.b[3]) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
             elif kind == "swcall" and self.classes:
                 # A class-returning call as the `switch` value.
                 self.emit("switch (mkC0(%s & 3, 0).x)" % r.choice(self.ints))
