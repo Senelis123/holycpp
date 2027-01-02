@@ -794,6 +794,60 @@ compiled). `cargo test`: 268 before, 269 after, and the new test
 (`a_kernel_global_is_seen_by_a_file_that_includes_nothing`) fails on `d55321c` with
 exactly the corpus's message.
 
+## 2027-01-02 (fifth step): the unresolved names, listed
+
+`holycpp project` printed one number for the names nobody defined. A number cannot say
+whether the front end dropped a definition or the definition is simply not in the 507
+files of the mirror, so `HOLYC_DEBUG_UNRESOLVED=1` now prints every name with its
+count, most frequent first (`Stats.unresolved`, filled where the counter was).
+
+The first run answered one question and raised another. 1974 uses over 90 distinct
+names, and the top name was `offset` at 547. `offset` is HolyC's field-offset builtin
+(`offset(CDocBin.end)` in `Adam/DolDoc/DocFile.HC:13`), and its argument names a class
+and a field, not a value: the checker counted both `offset` and the class name as names
+nobody defined. The backend already answered it — the field offset was in the emitted
+code — so only the checker was in the dark. `field_offset_call` now answers
+`offset(CFoo.bar)` with `I64`, checks that the field exists (through the parents), and
+leaves every other shape to the ordinary call check.
+
+Measured, project mode, the tree at `5ccc509`:
+
+```
+                       before   after
+unresolved names         1974     1427
+distinct names             90       89
+calls checked           49448    49995
+semantic errors             0        0
+```
+
+`holycpp files .` does not move (507 read / 496 parsed / 496 type-checked / 388
+compiled). What the remaining 1427 uses are, classified against the corpus itself:
+
+```
+  uses  what
+   669  bare x86 mnemonics used as statements: POPFD 204, CLI 199, PUSHFD 173,
+        PAUSE 83, CLD 4, STI 3, WBINVD 2, STC 1. Assembly in a HolyC body, not
+        names.
+   487  names with no definition anywhere in the mirror: TEXT_COLS 215,
+        TEXT_ROWS 150, CIRCLE_RAD 32, dc2 16, TOS_DBG_DISTRO 9, BORDER_X 7,
+        BORDER_Y 6, TOS_HDS 6, and the tail.
+   262  names the corpus does define, as assembly labels: BDVD_START 36,
+        SYS_RAM_REBOOT 15, BDVD_BLK_CNT 12, BHD_CODE 10, BMHD2_START 10, and the
+        rest. The parser does not turn `NAME::` into a symbol, so a `JMP NAME`
+        or an address difference sees an unknown name.
+     9  macros defined in a file the user does not include: CFG_DBG_DISTRO 5,
+        DYING_JIFFIES 2, TOS_CFG 1, TOS_DVD_DBG_CFG 1. That is the documented
+        sharing policy — only literal-valued macros travel the tree.
+```
+
+So the front end is not dropping names: 1156 of the 1427 uses are assembly or
+definitions the mirror does not have. The 262 label uses are a real gap of a different
+kind, and an open question rather than a bug: an assembly label is an address inside a
+blob the backend does not compile, so making it a symbol would quiet the count without
+making anything run.
+
+`cargo test`: 271 before, 274 after.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
