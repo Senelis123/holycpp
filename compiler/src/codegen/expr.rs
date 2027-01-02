@@ -559,7 +559,7 @@ impl Codegen {
                         // and not the bit pattern.
                         BinOp::Rem => {
                             self.out.push_str(
-                                "  movapd xmm3, xmm0\n  movapd xmm2, xmm0\n  divsd xmm2, xmm1\n  cvttsd2si rax, xmm2\n  cvtsi2sd xmm2, rax\n  mulsd xmm2, xmm1\n  subsd xmm0, xmm2\n  movq rax, xmm3\n  mov rcx, 0x8000000000000000\n  and rax, rcx\n  movq xmm4, rax\n  xorpd xmm5, xmm5\n  cmpeqsd xmm5, xmm0\n  andpd xmm4, xmm5\n  andnpd xmm5, xmm0\n  orpd xmm0, xmm4\n",
+                                "  movapd xmm3, xmm0\n  movapd xmm3, xmm0\n  movapd xmm2, xmm0\n  divsd xmm2, xmm1\n  cvttsd2si rax, xmm2\n  cvtsi2sd xmm2, rax\n  mulsd xmm2, xmm1\n  subsd xmm0, xmm2\n  movq rax, xmm3\n  mov rcx, 0x8000000000000000\n  and rax, rcx\n  movq xmm4, rax\n  xorpd xmm5, xmm5\n  cmpeqsd xmm5, xmm0\n  andpd xmm4, xmm5\n  andnpd xmm5, xmm0\n  orpd xmm0, xmm4\n  movq rax, xmm3\n  mov rcx, 0x8000000000000000\n  and rax, rcx\n  movq xmm4, rax\n  xorpd xmm5, xmm5\n  cmpeqsd xmm5, xmm0\n  andpd xmm4, xmm5\n  andnpd xmm5, xmm0\n  orpd xmm0, xmm4\n",
                             );
                         }
                         // A shift or a bit operation on a value typed F64 works on
@@ -902,7 +902,7 @@ impl Codegen {
                         AssignOp::Mul => self.out.push_str("  mulsd xmm0, xmm1\n"),
                         AssignOp::Div => self.out.push_str("  divsd xmm0, xmm1\n"),
                         _ => self.out.push_str(
-                            "  movapd xmm3, xmm0\n  movapd xmm2, xmm0\n  divsd xmm2, xmm1\n  cvttsd2si rax, xmm2\n  cvtsi2sd xmm2, rax\n  mulsd xmm2, xmm1\n  subsd xmm0, xmm2\n  movq rax, xmm3\n  mov rcx, 0x8000000000000000\n  and rax, rcx\n  movq xmm4, rax\n  xorpd xmm5, xmm5\n  cmpeqsd xmm5, xmm0\n  andpd xmm4, xmm5\n  andnpd xmm5, xmm0\n  orpd xmm0, xmm4\n",
+                            "  movapd xmm3, xmm0\n  movapd xmm3, xmm0\n  movapd xmm2, xmm0\n  divsd xmm2, xmm1\n  cvttsd2si rax, xmm2\n  cvtsi2sd xmm2, rax\n  mulsd xmm2, xmm1\n  subsd xmm0, xmm2\n  movq rax, xmm3\n  mov rcx, 0x8000000000000000\n  and rax, rcx\n  movq xmm4, rax\n  xorpd xmm5, xmm5\n  cmpeqsd xmm5, xmm0\n  andpd xmm4, xmm5\n  andnpd xmm5, xmm0\n  orpd xmm0, xmm4\n  movq rax, xmm3\n  mov rcx, 0x8000000000000000\n  and rax, rcx\n  movq xmm4, rax\n  xorpd xmm5, xmm5\n  cmpeqsd xmm5, xmm0\n  andpd xmm4, xmm5\n  andnpd xmm5, xmm0\n  orpd xmm0, xmm4\n",
                         ),
                     }
                     self.out.push_str("  movq rax, xmm0\n");
