@@ -3592,47 +3592,172 @@ impl Codegen {
     }
 
     /// One asm operand, or a refusal naming what was written. See `asm_block`.
+    ///
+    /// The corpus writes operands the way TempleOS's own assembler reads them: an
+    /// optional size keyword (`U64`, `U8`, `DWORD`), then either a register, an
+    /// immediate, `&name` for an address, `[rax]`/`[rax+rdx]`, or the `disp[base]` order
+    /// (`16[RSP]`, `-8[RBP]`) which GNU as wants the other way round. The rendered text
+    /// is GNU as Intel syntax, which is what this file already emits.
     fn asm_operand(&mut self, tokens: &[Token]) -> Option<String> {
-        if tokens.len() == 1 {
-            let token = &tokens[0];
+        let mut rest = tokens;
+        let mut size: Option<&'static str> = None;
+        if let Some(first) = rest.first() {
+            let word = first.text.to_ascii_uppercase();
+            size = match word.as_str() {
+                "U8" | "I8" | "BYTE" => Some("byte ptr"),
+                "U16" | "I16" | "WORD" => Some("word ptr"),
+                "U32" | "I32" | "DWORD" => Some("dword ptr"),
+                "U64" | "I64" | "QWORD" => Some("qword ptr"),
+                _ => None,
+            };
+            if size.is_some() {
+                rest = &rest[1..];
+            }
+        }
+        if rest.is_empty() {
+            self.asm_refuse(tokens);
+            return None;
+        }
+        // `&name` is the address of a symbol.
+        if rest[0].kind == Kind::Amp && rest.len() == 2 && rest[1].kind == Kind::Ident {
+            return Some(format!("offset {}", symbol(&rest[1].text)));
+        }
+        // A bracketed memory operand.
+        if rest[0].kind == Kind::LBracket {
+            let inside = self.asm_address(&rest[1..])?;
+            return Some(format!("{}[{}]", size.map(|s| format!("{} ", s)).unwrap_or_default(), inside));
+        }
+        // `disp[base]`: a displacement before the brackets is the same operand.
+        if let Some(at) = rest.iter().position(|t| t.kind == Kind::LBracket) {
+            let disp = self.asm_displacement(&rest[..at])?;
+            let inside = self.asm_address(&rest[at + 1..])?;
+            let joined = format!("{}+{}", inside, disp).replace("+-", "-");
+            return Some(format!(
+                "{}[{}]",
+                size.map(|s| format!("{} ", s)).unwrap_or_default(),
+                joined
+            ));
+        }
+        if rest.len() == 1 {
+            let token = &rest[0];
             if token.kind == Kind::Ident {
                 let lower = token.text.to_ascii_lowercase();
                 if is_register_name(&lower) {
                     return Some(lower);
                 }
+                if size.is_some() {
+                    // A bare symbol with a size keyword is either the address or the
+                    // value at it, and this backend cannot tell which from here.
+                    self.error(
+                        Span::default(),
+                        format!(
+                            "the asm block uses `{}` as a sized operand, and this backend cannot tell an address from the value at it",
+                            token.text
+                        ),
+                    );
+                    return None;
+                }
                 return Some(symbol(&token.text));
             }
             if token.kind == Kind::Int {
-                let written = token.text.replace('_', "");
-                let reads = if let Some(hex) = written
-                    .strip_prefix("0x")
-                    .or_else(|| written.strip_prefix("0X"))
-                {
-                    i64::from_str_radix(hex, 16).is_ok() || u64::from_str_radix(hex, 16).is_ok()
-                } else {
-                    written.parse::<i64>().is_ok() || written.parse::<u64>().is_ok()
-                };
-                if reads {
-                    return Some(written);
+                if let Some(written) = self.asm_number(token) {
+                    return Some(format!(
+                        "{}{}",
+                        size.map(|s| format!("{} ", s)).unwrap_or_default(),
+                        written
+                    ));
                 }
-                self.error(
-                    Span::default(),
-                    format!(
-                        "the asm block uses the number `{}`, which this backend does not read",
-                        token.text
-                    ),
-                );
                 return None;
             }
-            self.error(
-                Span::default(),
-                format!(
-                    "the asm block uses `{}` as an operand, which this backend does not write yet",
-                    token.text
-                ),
-            );
+        }
+        self.asm_refuse(tokens);
+        None
+    }
+
+    /// The inside of a memory operand: registers, integers and `+`/`-`/`*` only.
+    fn asm_address(&mut self, tokens: &[Token]) -> Option<String> {
+        let mut out = String::new();
+        let mut i = 0;
+        while i < tokens.len() && tokens[i].kind != Kind::RBracket {
+            let token = &tokens[i];
+            match token.kind {
+                Kind::Ident => {
+                    let lower = token.text.to_ascii_lowercase();
+                    if !is_register_name(&lower) {
+                        self.asm_refuse(tokens);
+                        return None;
+                    }
+                    out.push_str(&lower);
+                }
+                Kind::Int => {
+                    let written = self.asm_number(token)?;
+                    out.push_str(&written);
+                }
+                Kind::Plus => out.push('+'),
+                Kind::Minus => out.push('-'),
+                Kind::Star => out.push('*'),
+                _ => {
+                    self.asm_refuse(tokens);
+                    return None;
+                }
+            }
+            i += 1;
+        }
+        if out.is_empty() {
+            self.asm_refuse(tokens);
             return None;
         }
+        // `[rbp+-8]` is `[rbp-8]`, which is what a reader expects to see.
+        Some(out.replace("+-", "-"))
+    }
+
+    /// A displacement before the brackets: a signed number, or a symbol.
+    fn asm_displacement(&mut self, tokens: &[Token]) -> Option<String> {
+        let mut out = String::new();
+        for token in tokens {
+            match token.kind {
+                Kind::Ident => out.push_str(&symbol(&token.text)),
+                Kind::Int => out.push_str(&self.asm_number(token)?),
+                Kind::Minus => out.push('-'),
+                Kind::Plus => out.push('+'),
+                _ => {
+                    self.asm_refuse(tokens);
+                    return None;
+                }
+            }
+        }
+        if out.is_empty() {
+            self.asm_refuse(tokens);
+            return None;
+        }
+        Some(out)
+    }
+
+    /// An integer immediate, as written.
+    fn asm_number(&mut self, token: &Token) -> Option<String> {
+        let written = token.text.replace('_', "");
+        let reads = if let Some(hex) = written
+            .strip_prefix("0x")
+            .or_else(|| written.strip_prefix("0X"))
+        {
+            i64::from_str_radix(hex, 16).is_ok() || u64::from_str_radix(hex, 16).is_ok()
+        } else {
+            written.parse::<i64>().is_ok() || written.parse::<u64>().is_ok()
+        };
+        if reads {
+            return Some(written);
+        }
+        self.error(
+            Span::default(),
+            format!(
+                "the asm block uses the number `{}`, which this backend does not read",
+                token.text
+            ),
+        );
+        None
+    }
+
+    fn asm_refuse(&mut self, tokens: &[Token]) {
         let written: String = tokens.iter().map(|t| t.text.as_str()).collect();
         self.error(
             Span::default(),
@@ -3641,7 +3766,6 @@ impl Codegen {
                 written
             ),
         );
-        None
     }
 
     fn span_of(&self, _stmt: &Stmt) -> Span {
