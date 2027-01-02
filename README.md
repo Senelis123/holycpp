@@ -148,6 +148,13 @@ followed it, and `argv[1]` read past the array and answered a number that looked
 argument - so a class that is not eight bytes through a `...` list is refused, and the mirror
 keeps its 388 files because every class it passes that way is `CDate`.
 
+A conditional with a float on one side and an integer on the other was neither: its type came
+from the first branch alone, so `c ? 1 : 2.5` reached the caller as an integer and the double's
+bits printed as 4612811918334230528.000000, while `c ? 2.5 : 1` printed the integer 1 as a
+double's bits - 0.000000. A float on either side now makes the conditional a float and converts
+the other branch, and a probe of six such shapes plus float division, unsigned loop counts and
+comparisons against 2^64-1 agrees with gcc line for line.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
