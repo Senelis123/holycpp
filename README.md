@@ -229,6 +229,9 @@ passes two classes where the callee mutates its copy of the first; both seeds ag
 An eighteenth reads the same eight bytes of a union as a double, as an integer and as a byte;
 both seeds agree.
 
+A nineteenth stores negative values in `I8`, `I16` and `I32` class fields and reads them back
+sign-extended; both seeds agree.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
