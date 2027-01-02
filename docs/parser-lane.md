@@ -987,6 +987,48 @@ to name: the span is the class's definition, not the use, and no file in the mir
 has `class U32`, so the name `U32` is reaching `class_for` from somewhere the
 collector should not have put it.
 
+## 2027-01-02 (tenth step): the kernel's globals, however the tree is named
+
+The four semantic errors left over from the ninth step were all `U32 has no field
+font`, and they were an artefact of how the tree was named on the command line.
+`holycpp project /path/to/TempleOSCD` reported 4, `holycpp project .` run from inside
+the same tree reported 0.
+
+The rule itself is right: the kernel's globals are in every program, because a
+program compiles inside the running system, so `CTextGlbls text` in
+`Kernel/KGlbls.HC` beats `U32 text[...]` in `Demo/Games/Maze.HC` for
+`Demo/Games/CharDemo.HC`'s `text.font`. The test for "is this the kernel" was
+`file.starts_with("Kernel/")`, which only matches a relative path. Handed an
+absolute one, the rule switched itself off, the nearest-directory rule took over, the
+neighbour's `U32` array won, and `text.font` became `U32 has no field font`. A
+correct rule that turns itself off depending on how you typed the path is the shape
+of bug this lane exists to catch.
+
+The check is now a path component: any component named `Kernel`, relative or
+absolute, prefixed or not.
+
+Measured at `9f3c3c7` plus this change, same-commit binaries, the 507-file mirror:
+
+```
+holycpp project /abs/path/mirror     before            after
+  semantic errors                    4                 0
+  items, functions, globals          13118, 8320, 1512 unchanged
+  unresolved names, refusals         1406, 949         unchanged
+```
+
+`holycpp project .` from inside the tree is 0 both before and after, which is what
+makes this a fix and not a change of behaviour: the two spellings of the same tree now
+agree. `holycpp files` and `holycpp corpus` do not move (496 type-checked, 391
+compiled; 507/507, 0 failed).
+
+One thing this does not fix, because it is the backend's file and not mine: in a
+three-file reduction (`Kernel/KGlbls.HC` with `CTextGlbls text`, `Demo/Games/Maze.HC`
+with `U32 text[4]`, `Demo/Games/CharDemo.HC` using `text.font`), codegen still refuses
+with `U32 has no field font` after the semantic check is clean, so the backend picks
+its own global for `text` and does not use the rule the checker uses. It does not show
+up in the full mirror's top refusals, but it is there in the reduction and it belongs
+to whoever owns `codegen.rs`.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
