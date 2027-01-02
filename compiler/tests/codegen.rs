@@ -1031,6 +1031,18 @@ fn a_wide_class_cannot_be_passed_through_a_vararg_list() {
 }
 
 #[test]
+fn a_conditional_with_one_float_branch_is_a_float() {
+    // A float on either side makes the whole conditional a float and converts the
+    // integer branch: `c ? 1 : 2.5` handed the caller an integer, so the double's
+    // bits printed as 4612811918334230528.000000, and `c ? 2.5 : 1` printed the
+    // integer 1 as a double's bits - 0.000000.
+    let a = asm("F64 F(I64 c)\n{\n  return c ? 1 : 2.5;\n}\n");
+    assert!(a.contains("cvtsi2sd xmm0, rax"), "{}", a);
+    let b = asm("F64 G(I64 c)\n{\n  return c ? 2.5 : 1;\n}\n");
+    assert!(b.contains("cvtsi2sd xmm0, rax"), "{}", b);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
