@@ -558,4 +558,192 @@ I64 FmtF64G(U8 *buf, F64 v, I64 precision)
   return at;
 }
 
+// Does the decimal `digits` (p of them) times 10^(x-p+1) read back as `mant * 2^e2`? That is
+// the round-trip test a shortest writer needs, and it is exact: both sides are scaled to whole
+// numbers in a Big and compared, so there is no epsilon to choose.
+//
+// The decimal is D = dig * 10^(p-1-x) and the value is v = mant * 2^e2. Multiplying through by
+// 10^(x-p+1) and by 2^max(0,-e2) turns the comparison into integers; the distance the decimal
+// may be from the value is half the gap to the next double, and a power of two has half that
+// gap below it.
+I64 FmtRoundTrips(U64 mant, I64 e2, U8 *digits, I64 p, I64 x)
+{
+  Big dig;
+  Big a;
+  Big b;
+  Big lim;
+  Big t;
+  Big ten;
+  I64 s;
+  I64 kk;
+  I64 kp;
+  I64 i;
+  s = x - p + 1;
+  kk = 0;
+  if (s < 0)
+    kk = 0 - s;
+  kp = 0;
+  if (s > 0)
+    kp = s;
+  BigFromStr(&dig, digits);
+  BigSetI64(&ten, 10);
+  // A = dig * 10^kp * 2^max(0,-e2), B = mant * 10^kk * 2^max(0,e2), and the bound is half the
+  // gap to the next double in the same units.
+  a = dig;
+  b = dig;
+  BigSetU64(&b, mant);
+  i = 0;
+  while (i < kp) {
+    BigMul(&a, &a, &ten);
+    i = i + 1;
+  }
+  i = 0;
+  while (i < kk) {
+    BigMul(&b, &b, &ten);
+    i = i + 1;
+  }
+  if (e2 < 0)
+    BigShl(&a, 0 - e2);
+  else if (e2 > 0)
+    BigShl(&b, e2);
+  if (BigCmp(&a, &b) >= 0) {
+    BigSub(&t, &a, &b);
+  } else {
+    BigSub(&t, &b, &a);
+  }
+  BigSetI64(&lim, 1);
+  i = 0;
+  while (i < kk) {
+    BigMul(&lim, &lim, &ten);
+    i = i + 1;
+  }
+  if (e2 > 0)
+    BigShl(&lim, e2);
+  // A power of two has half the gap below it, so a decimal under it has to be closer.
+  if (mant == 4503599627370496 && BigCmp(&a, &b) < 0) {
+    if (lim.w[0] % 2 == 0) {
+      lim.w[0] = lim.w[0] / 2;
+    } else {
+      BigShl(&t, 1);
+    }
+  }
+  // 2 * |a - b| < lim, in integers.
+  BigShl(&t, 1);
+  if (BigCmp(&t, &lim) < 0)
+    return 1;
+  return 0;
+}
+
+// The shortest decimal that reads back as `v`, laid out the way printf's "%g" lays out a
+// number: the fewest significant digits that round-trip, trailing zeros gone, and the exponent
+// form once the decimal exponent is below -4 or at least 16. Sixteen is where Python's repr
+// switches too, and repr is what this is checked against, because it is the shortest round-trip
+// form there is a plain oracle for.
+I64 FmtF64Shortest(U8 *buf, F64 v)
+{
+  U8 digits[BIG_LIMBS * 10 + 4];
+  U64 mant;
+  I64 e2;
+  I64 neg;
+  I64 x;
+  I64 p;
+  I64 n;
+  I64 at;
+  I64 i;
+  FmtUnpack(v, &mant, &e2, &neg);
+  at = 0;
+  if (neg) {
+    buf[at] = '-';
+    at = at + 1;
+  }
+  if (mant == 0) {
+    buf[at] = '0';
+    at = at + 1;
+    buf[at] = 0;
+    return at;
+  }
+  p = 1;
+  while (p < 17) {
+    FmtSigDigits(mant, e2, p, digits, &x);
+    if (FmtRoundTrips(mant, e2, digits, p, x))
+      break;
+    p = p + 1;
+  }
+  if (p >= 17) {
+    p = 17;
+    FmtSigDigits(mant, e2, p, digits, &x);
+  }
+  n = p;
+  while (n > 1 && digits[n - 1] == '0')
+    n = n - 1;
+  digits[n] = 0;
+  if (x < 0 - 4 || x >= 16) {
+    buf[at] = digits[0];
+    at = at + 1;
+    if (n > 1) {
+      buf[at] = '.';
+      at = at + 1;
+      i = 1;
+      while (i < n) {
+        buf[at] = digits[i];
+        at = at + 1;
+        i = i + 1;
+      }
+    }
+    buf[at] = 'e';
+    at = at + 1;
+    if (x < 0) {
+      buf[at] = '-';
+      at = at + 1;
+      x = 0 - x;
+    } else {
+      buf[at] = '+';
+      at = at + 1;
+    }
+    at = at + FmtI64Pad(buf + at, x, 10, 2);
+    return at;
+  }
+  if (x >= 0) {
+    i = 0;
+    while (i <= x) {
+      if (i < n) {
+        buf[at] = digits[i];
+      } else {
+        buf[at] = '0';
+      }
+      at = at + 1;
+      i = i + 1;
+    }
+    if (n > x + 1) {
+      buf[at] = '.';
+      at = at + 1;
+      i = x + 1;
+      while (i < n) {
+        buf[at] = digits[i];
+        at = at + 1;
+        i = i + 1;
+      }
+    }
+  } else {
+    buf[at] = '0';
+    at = at + 1;
+    buf[at] = '.';
+    at = at + 1;
+    i = 0;
+    while (i < (0 - x) - 1) {
+      buf[at] = '0';
+      at = at + 1;
+      i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+      buf[at] = digits[i];
+      at = at + 1;
+      i = i + 1;
+    }
+  }
+  buf[at] = 0;
+  return at;
+}
+
 #endif

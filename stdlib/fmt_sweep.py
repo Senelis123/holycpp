@@ -59,6 +59,49 @@ def program(values, places, holy, exponent=False, general=False):
     return "\n".join(lines) + "\n"
 
 
+def shortest(values, args):
+    """FmtF64Shortest against repr(), which is Python's shortest round-trip form.
+
+    repr writes a float with a trailing .0 when it has no fraction (100.0) and this writer
+    follows %g and writes 100, so the .0 is dropped from the expected line before comparing.
+    """
+    lines = ['#include "std.HC"', 'U8 b[400];', 'I64 Main()', '{', '  MemInit();']
+    want = []
+    for v in values:
+        lines.append('  FmtF64Shortest(b, %r);' % v)
+        lines.append('  "%s\\n", b;')
+        text = repr(v)
+        if text.endswith(".0"):
+            text = text[:-2]
+        want.append(text)
+    lines += ['  return 0;', '}']
+    with tempfile.TemporaryDirectory(prefix="holycpp-short-") as work:
+        src = os.path.join(work, "short.HC")
+        with open(src, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        asm = os.path.join(work, "short.s")
+        with open(asm, "w") as f:
+            run = subprocess.run([COMPILER, "build", src, "--include", HERE],
+                                 stdout=f, stderr=subprocess.PIPE, text=True)
+        if run.returncode != 0:
+            print("the compiler refused the check: %s" % run.stderr.strip().splitlines()[:2])
+            return 1
+        binary = os.path.join(work, "short")
+        run = subprocess.run(["gcc", "-no-pie", "-o", binary, asm], capture_output=True, text=True)
+        if run.returncode != 0:
+            print("gcc refused: %s" % run.stderr.strip().splitlines()[:2])
+            return 1
+        got = subprocess.run([binary], capture_output=True, text=True).stdout.splitlines()
+    if len(got) != len(want):
+        print("the program printed %d lines, expected %d" % (len(got), len(want)))
+        return 1
+    bad = [(i, w, g) for i, (w, g) in enumerate(zip(want, got)) if w != g]
+    for i, w, g in bad[:10]:
+        print("differs: %r: repr %s, FmtF64Shortest %s" % (values[i], w, g))
+    print("%d of %d shortest forms agree with repr" % (len(want) - len(bad), len(want)))
+    return 1 if bad else 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--values", type=int, default=200)
@@ -69,6 +112,8 @@ def main(argv):
                     help="check FmtF64Exp against printf's %%.*e instead of FmtF64 against %%.*f")
     ap.add_argument("--general", action="store_true",
                     help="check FmtF64G against printf's %%.*g")
+    ap.add_argument("--shortest", action="store_true",
+                    help="check FmtF64Shortest against Python's repr, the shortest round-trip form")
     args = ap.parse_args(argv[1:])
     places = [int(p) for p in args.places.split(",")]
     if not os.path.exists(COMPILER):
@@ -77,6 +122,8 @@ def main(argv):
     values = [round(rng.uniform(-1000, 1000), 6) for _ in range(args.values)] + HARD
     if args.wide:
         values = values + WIDE
+    if args.shortest:
+        return shortest(values, args)
     cases = len(values) * len(places)
     with tempfile.TemporaryDirectory(prefix="holycpp-fmt-") as work:
         src = os.path.join(work, "sweep.HC")
