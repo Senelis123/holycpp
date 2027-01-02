@@ -1867,13 +1867,34 @@ fn a_naked_function_is_one_asm_block_that_builds_a_frame() {
         "{:?}",
         errs
     );
-    // `RET1 N` drops N bytes of arguments, and the callers this backend writes pass their
-    // arguments in registers and pop nothing, so a return that pops would take N bytes off
-    // the caller's frame.
-    let (_, errs) = compile(&program("I64 f(I64 a)\n{\n  asm {\n    PUSH RBP\n    MOV RBP,RSP\n    MOV RAX,RDI\n    POP RBP\n    RET1 8\n  }\n}\n"));
+    // `RET1 N` drops N bytes of arguments. That works only when N is eight bytes for every
+    // parameter the function declares, because that is exactly what its callers push; a
+    // return that took off more or less would cut the caller's frame.
+    let (_, errs) = compile(&program("I64 f(I64 a)\n{\n  asm {\n    PUSH RBP\n    MOV RBP,RSP\n    MOV RAX,RDI\n    POP RBP\n    RET1 16\n  }\n}\n"));
     assert!(
         errs.iter().any(|e| e.message.contains("pop nothing")),
         "{:?}",
         errs
     );
+}
+
+#[test]
+fn a_callee_that_drops_its_arguments_gets_them_on_the_stack() {
+    // A naked function that ends in `RET1 N` with N = eight bytes per parameter is the
+    // convention TempleOS's own compiler uses (`Ff_RET1`/`Ff_ARGPOP`, and
+    // `Compiler/PrsExp.HC:572-584` pops in the caller only when the callee lacks them):
+    // the caller pushes the arguments - last one first, so the first lands at `rbp+16`,
+    // which is `SF_ARG1` - the callee's return drops them, and the caller releases only
+    // its own alignment pad. `probes/l97.HC` calls a three-argument and a two-argument
+    // callee, keeps a local across both calls, and prints `x=6 y=30 g=6 keep=111` like its
+    // C twin.
+    let a = asm("I64 g;\nI64 add2(I64 a, I64 b)\n{\n  asm {\n    PUSH RBP\n    MOV RBP,RSP\n    MOV RAX,SF_ARG1[RBP]\n    ADD RAX,SF_ARG2[RBP]\n    POP RBP\n    RET1 16\n  }\n}\nI64 f()\n{\n  return add2(10,20);\n}\n");
+    let body = &a[a.find("f:").expect("no f")..];
+    assert!(body.contains("mov rax, 20"), "{}", a);
+    assert!(body.contains("push rax\n  mov rax, 10\n  push rax\n  call add2"), "{}", a);
+    // The callee reads its arguments where the header puts them.
+    let callee = &a[a.find("add2:").expect("no add2")..];
+    assert!(callee.contains("mov rax, [rbp+16]"), "{}", a);
+    assert!(callee.contains("add rax, [rbp+24]"), "{}", a);
+    assert!(callee.contains("ret 16"), "{}", a);
 }
