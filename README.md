@@ -163,6 +163,13 @@ value is its address - while `(*pp)(x)` for a pointer to a function pointer stil
 because `*pp` is the pointer itself. The depth of the callee's inner type tells the two apart,
 and the three shapes plus a pointer held in a class field agree with gcc now.
 
+A chain of class assignments handed on the wrong thing. `c = d = e = mk(5,6);` copies into
+`e`, then `d`, then `c`, and each step's own value is the class that was assigned - but the
+copy path left `rax` holding the address of its temporary, so `c` received that address's
+bytes and the chain broke. The copy now ends with the value in `rax:rdx` the way the other
+assignment paths already did, and a probe of the chain, `*p = *q` on class pointers, a
+pointer to a field, and shifts by a `U8` field agrees with gcc line for line.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
