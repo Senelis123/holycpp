@@ -933,6 +933,20 @@ Every assembler file the compiler emits is one GNU `as` accepts. That says nothi
 whether the code does the right thing, only that the backend's output is assembler and
 not a plausible-looking string.
 
+## 2027-01-02 (eighth step): `sizeof` takes the declaration keyword
+
+`sizeof(union V)` did not parse: "expected an expression, found union". `sizeof(V)`
+worked, which is why the gap stayed quiet. The type argument is recognised by a builtin
+type keyword, a name, or a name with a star after it, and `union`, `class` or `enum` in
+front of the name matched none of those, so the paren was read as an expression and the
+parser stopped on the keyword. The keyword is accepted and skipped now, and the type is
+the one behind it.
+
+The corpus uses neither `sizeof(union ...)` nor `sizeof(class ...)` anywhere, so nothing
+moves: 391 compiled, 13118 items, 1406 unresolved names, 949 refusals, 0 semantic
+errors, before and after. This closes a latent gap rather than a measured one, and it is
+written down as such.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
