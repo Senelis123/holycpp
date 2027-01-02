@@ -621,8 +621,12 @@ impl Codegen {
                 // An array of classes takes one shape per element, the same way the local
                 // array does: a class value, or a brace list of its fields.
                 if self.is_class_ty(&inner) {
-                    let Expr::Init(items) = &list[k] else {
-                        return false;
+                    // The elements come from a brace list of their own, or straight out of
+                    // the enclosing list when the braces are elided: `H h={9,{mk(1),mk(2)}};`
+                    // and `H h={9,mk(1),mk(2)};` are the same initialiser.
+                    let (items, braced) = match &list[k] {
+                        Expr::Init(items) => (items.clone(), true),
+                        _ => (list[k..].to_vec(), false),
                     };
                     if items.len() > count {
                         return false;
@@ -655,7 +659,7 @@ impl Codegen {
                             }
                         }
                     }
-                    k += 1;
+                    k += if braced { 1 } else { items.len() };
                     continue;
                 }
                 let Expr::Init(items) = &list[k] else {
