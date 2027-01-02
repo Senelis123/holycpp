@@ -930,6 +930,18 @@ list padded with zeros - and refuses what it cannot represent. Two examples hold
 shapes that work, both gcc-verified: `examples/globalinit.HC` exits 203 and
 `examples/globdata.HC` exits 170.
 
+A local is a different case, and it was refused rather than zeroed: `I64 a[4]={f(1),f(2),9,4};`
+is not a table of constants, so the same emitter stopped the file with "this initialiser is
+not data the backend can write", even though C runs it and the comma form `I64 a[3]=1,2,3;`
+already stored element by element. A flat array of scalars or pointers whose list fits the
+declared length is now evaluated element by element into the frame, each element at its own
+offset; a nested list or a class element that is not constant keeps the refusal, because a
+guess there would be a silently wrong value. `probes/l62.HC` holds the shape with its C twin -
+an `I64` array from calls, a `U8 *` array from calls, and a class local started from a call -
+printing `2 7 6 9 4 8`, `abc de` and `36`, exit 36 the same as gcc. The probe sweep is 655
+pass, 0 fail, 12 skipped, and the compiled count stays at 391 because no corpus file needed
+the path.
+
 That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
 fifty-two files had globals the backend was zeroing. A pointer slot now takes an address
 as well as a number - a string literal, `&global`, or a function's name - so
