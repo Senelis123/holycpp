@@ -1101,6 +1101,26 @@ through two of these labels and prints `loop4=4 countdown=6` like its C twin. Th
 moves again: **942** refusals and **393** of 507 files compiled, one more file than before, with
 the probe sweep at 685 pass, 0 refused, 12 skipped and 162 backend tests.
 
+Stage eight is x87 and the repeated local label. The floating-point set is in: `FLD`, `FST`,
+`FSTP`, `FILD`, `FIST`, `FISTP`, `FISTTP`, `FFREE`, `FLDCW`, `FNSTCW`, `FLDENV` and `FNSTENV` with
+one operand; `FADD`, `FSUB`, `FSUBR`, `FMUL`, `FDIV`, `FDIVR`, `FCOM` and `FCOMP` with one or two;
+the popping forms and `FCOMIP`/`FUCOMIP` with none or two; and the constants and stack
+instructions with none. `ST0`..`ST7` become `st(0)`..`st(7)`, `FSTSW` on its own is the `ax` form
+the table gives it, and the memory form of the arithmetic drops the `st(0)` GNU as will not write:
+`FSUB ST0,U64 [RBX]` is `fsub qword ptr [rbx]`, which is the same instruction and the only
+spelling gas accepts. `probes/l94.HC` multiplies and subtracts two doubles through the stack and
+prints `z=-4.500000` like its C twin. The other half is the label: `Adam/Gr/GrAsm.HC` defines
+`@@05:` twice in one block, so a definition is no longer unique - a jump reaches the first
+definition after it, and the last one before it when the block has nothing after it, which is how
+the corpus writes its loops. A line that begins with a label also starts a statement even after a
+line that ended in a comma, because that is how GrAsm writes a wrapped operand list followed by
+the label its jump reaches. The corpus count does not move - 942 refusals, 393 of 507 files - and
+the reason is worth writing down: with the labels resolved, `GrAsm.HC` refuses at `the asm block
+writes rbp`, because its functions build their own frame (`PUSH RBP; MOV RBP,RSP; ... POP RBP;
+RET1 32`) and this backend refuses any block that touches the frame pointer it built. Letting a
+block own its frame means a naked function, which is its own feature and not something to fake.
+The probe sweep is 686 pass, 0 refused, 12 skipped, and the backend tests are 162.
+
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
 running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
