@@ -1134,6 +1134,25 @@ refusals, 393 of 507 files - and the files that write these directives are the b
 reach `USE16` and the frame rule first. The probe sweep is 687 pass, 0 refused, 12 skipped, and the
 backend tests are 163.
 
+Stage ten is the naked function, and it is the first change here that touches how a function is
+compiled rather than what an operand means. A body that is solely one `asm` block and that builds
+its own frame - `PUSH RBP`, then `MOV RBP,RSP`, and a `POP RBP` after it - is written with no
+prologue and no epilogue of this backend's. With one, the stack would be eight bytes off and the
+block's own return would go into the frame pointer it had just popped. Only that shape counts: a
+block that moves the stack some other way, `MOV RSP,5`, is still refused by the ordinary rule,
+which is the one thing that keeps a block from destroying the stack under its own function.
+`probes/l96.HC` calls a naked function with one argument, reads it from `rdi`, and prints
+`v=42 g=42` like its C twin, so the call and the return are shown working rather than argued.
+The argument convention is where this stops, and it is worth writing down exactly: `RET1 N`
+returns and then drops N bytes of arguments, which is what TempleOS's own callers expect, while
+the callers this backend writes pass their arguments in registers and pop nothing - so a naked
+block that ends in `RET1 N` for a non-zero N is refused with that reason instead of being written
+into a caller whose frame it would cut. That is now what `Adam/Gr/GrAsm.HC` hits: it got past the
+frame rule and stops at `RET1 32`. Matching TempleOS's stack-argument convention would mean
+changing how every call in this backend passes arguments, which is a decision about the whole
+language and not a stage of the assembler. The corpus count is unchanged - 942 refusals, 393 of
+507 files - the probe sweep is 688 pass, 0 refused, 12 skipped, and the backend tests are 164.
+
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
 running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
