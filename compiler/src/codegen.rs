@@ -370,6 +370,25 @@ impl Codegen {
     /// not a size on its own: `Item a[4]` is four of them, and treating it as one
     /// gave a local array of a class eight bytes of stack and wrote over the saved
     /// frame pointer.
+    /// Cut a value in rax to the width and signedness of `ty`. A cast to a narrow
+    /// integer truncates: `(U8)540` is 28. The same cut applies when the value came
+    /// from a float, where it used to be skipped: `(U8)(-2.9)` kept the whole -2
+    /// where the same cast of an integer gives 254, and `(U32)(-2.9)` answered -2
+    /// where gcc answers 4294967294.
+    fn narrow_to(&mut self, ty: &Type) {
+        let size = self.size_of_ty(ty);
+        let unsigned = matches!(ty.base.as_str(), "U8" | "U16" | "U32" | "U64" | "Bool");
+        match (size, unsigned) {
+            (1, true) => self.out.push_str("  movzx rax, al\n"),
+            (1, false) => self.out.push_str("  movsx rax, al\n"),
+            (2, true) => self.out.push_str("  movzx rax, ax\n"),
+            (2, false) => self.out.push_str("  movsx rax, ax\n"),
+            (4, true) => self.out.push_str("  mov eax, eax\n"),
+            (4, false) => self.out.push_str("  movsxd rax, eax\n"),
+            _ => {}
+        }
+    }
+
     fn size_of_ty(&self, ty: &Type) -> i64 {
         // A typedef name stands for a type, and its size is that type's: reading
         // `typedef I64 MyInt;` as an unknown class gave it eight bytes by luck, and
