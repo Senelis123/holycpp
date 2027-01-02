@@ -203,6 +203,10 @@ call, and a two-dimensional class array read through a row pointer. 600 programs
 A third shape passes a class of two integers and a double by value, so the double travels in
 a vector register while the integers take two integer ones; 600 programs at seed 120000 agree.
 
+A fourth calls a class-returning function through a function-pointer array element, and a fifth
+walks two levels of class pointer (`(*q)->x` and `(**q).y`); 600 programs at seed 120000 and
+600 at seed 777000 agree.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
