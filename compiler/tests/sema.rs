@@ -268,3 +268,27 @@ fn an_offset_of_a_field_inherited_from_a_missing_parent_is_not_an_error() {
     ));
     assert!(errors.is_empty(), "{:?}", errors);
 }
+
+#[test]
+fn the_kernel_global_wins_however_the_tree_is_named_on_the_command_line() {
+    // `CTextGlbls text;` is in `Kernel/KGlbls.HC` and `U32 text[...]` is in
+    // `Demo/Games/Maze.HC`; `Demo/Games/CharDemo.HC` uses `text.font`. The kernel's
+    // global is the one every program sees, so it wins. With the tree named by an
+    // absolute path the old check (`starts_with("Kernel/")`) never matched, the
+    // neighbour won, and `text.font` came out as `U32 has no field font`.
+    let mut kernel = program("class CTextGlbls\n{\n  U8 *font;\n};\nCTextGlbls text;\n");
+    tag(&mut kernel.items, "/srv/TempleOSCD/Kernel/KGlbls.HC");
+    let mut neighbour = program("U32 text[4];\n");
+    tag(&mut neighbour.items, "/srv/TempleOSCD/Demo/Games/Maze.HC");
+    let mut user = program("U0 F()\n{\n  text.font=0;\n}\n");
+    tag(&mut user.items, "/srv/TempleOSCD/Demo/Games/CharDemo.HC");
+    let mut merged = Program {
+        items: Vec::new(),
+        fn_sigs: Default::default(),
+    };
+    merged.items.extend(kernel.items);
+    merged.items.extend(neighbour.items);
+    merged.items.extend(user.items);
+    let (_, errors) = check(&merged);
+    assert!(errors.is_empty(), "{:?}", errors);
+}
