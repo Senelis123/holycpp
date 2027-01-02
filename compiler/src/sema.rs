@@ -286,10 +286,24 @@ impl Sema {
         }
         variants
             .iter()
-            .filter_map(|(file, ty)| self.distance_from(file).map(|d| (d, ty)))
-            .min_by_key(|(d, _)| *d)
+            .find(|(file, _)| !file.is_empty() && *file == self.current_file)
+            // The kernel's globals are in every program: TempleOS compiles each
+            // program inside the running system, against the kernel's symbol
+            // table, so `Kernel/KGlbls.HC`'s `CTextGlbls text` is visible to a
+            // demo that includes nothing at all, while another program's global
+            // of the same name is not visible to it. `Demo/Games/CharDemo.HC`
+            // means the kernel's `text`, and `Demo/Games/Maze.HC` declares a
+            // `U32 text[TEXT_ROWS][TEXT_COLS]` beside it.
+            .or_else(|| variants.iter().find(|(file, _)| is_shared_global(file)))
+            .or_else(|| {
+                variants
+                    .iter()
+                    .filter_map(|v| self.distance_from(&v.0).map(|d| (d, v)))
+                    .min_by_key(|(d, _)| *d)
+                    .map(|(_, v)| v)
+            })
+            .or_else(|| variants.last())
             .map(|(_, ty)| ty.clone())
-            .or_else(|| variants.last().map(|(_, ty)| ty.clone()))
     }
 
     /// The function a call means: the one defined in the same file, else in the
@@ -762,6 +776,14 @@ impl Type {
         inner.array = None;
         inner
     }
+}
+
+/// Whether a file holds the globals every program sees. `Kernel/KGlbls.HC` declares
+/// the kernel's own, and `Kernel/KernelC.HH` repeats them as `extern`. `StartOS.HC`
+/// is deliberately not included: it pulls in the build scripts too, and their
+/// globals are not the kernel's.
+fn is_shared_global(file: &str) -> bool {
+    file.trim_start_matches("./").starts_with("Kernel/")
 }
 
 fn span_of_expr(expr: &Expr) -> Span {
