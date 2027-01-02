@@ -942,6 +942,16 @@ printing `2 7 6 9 4 8`, `abc de` and `36`, exit 36 the same as gcc. The probe sw
 pass, 0 fail, 12 skipped, and the compiled count stays at 391 because no corpus file needed
 the path.
 
+A class element is the same refusal one step on: `P q={f(10),f(20)};` fills fields at the
+offsets the layout gives them, `P g[2]={mk(1),mk(4)};` copies each class value into its own
+element, one brace per element works, and a flat stream fills fields in order across the
+elements. A field that is itself a class, or a shape that mixes the forms, keeps the refusal
+rather than storing a guess, and a list with more values than the class has fields is refused
+the way gcc refuses it. `probes/l65.HC` holds all three shapes with its C twin - a
+sixteen-byte class array from calls, a brace list from calls, and a twenty-four byte class
+array from calls - printing the same lines and exiting 92 as gcc does. The probe sweep is
+658 pass, 0 fail, 12 skipped, the codegen tests are 150, and the compiled count is still 391.
+
 That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
 fifty-two files had globals the backend was zeroing. A pointer slot now takes an address
 as well as a number - a string literal, `&global`, or a function's name - so
