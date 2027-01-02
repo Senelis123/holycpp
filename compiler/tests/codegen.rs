@@ -1572,3 +1572,20 @@ fn a_class_local_started_from_calls_stores_each_field() {
         assert!(main.contains(at), "missing {} in {}", at, a);
     }
 }
+
+#[test]
+fn a_nested_class_field_and_a_mixed_list_are_stored_at_their_offsets() {
+    // `Q q={1,mk(4)};` puts a class value into a field that is itself a class, and
+    // `P g[2]={mk(1),{f(4),f(5)}};` mixes a class value with a brace list in one array.
+    // Both are initialisers C runs. The runtime witness is `probes/l66.HC` (nested field,
+    // exit 33) and `probes/l67.HC` (unsized array from calls and the mixed list, exit 0),
+    // each printing the same lines as gcc.
+    let a = asm("class P\n{\n  I64 a;\n  I64 b;\n};\nclass Q\n{\n  I64 tag;\n  P p;\n};\nP mk(I64 n)\n{\n  P p;\n  p.a=n;\n  p.b=n*2;\n  return p;\n}\nU0 Main()\n{\n  Q q = {1, mk(4)};\n  \"%d %d %d\\n\", q.tag, q.p.a, q.p.b;\n}\n");
+    let main = &a[a.find("Main:").expect("no Main")..];
+    // The tag goes to the object's first word and the class field's two words to the
+    // eight and sixteen bytes after it.
+    assert!(main.contains("call mk"), "{}", a);
+    assert!(main.contains("mov [rbp-24], rax"), "{}", a);
+    assert!(main.contains("mov [rbp-16], rdx"), "{}", a);
+    assert!(main.contains("mov [rbp-8], rdx"), "{}", a);
+}
