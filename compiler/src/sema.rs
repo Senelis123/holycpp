@@ -42,6 +42,10 @@ pub struct Stats {
     pub calls_checked: usize,
     pub members_checked: usize,
     pub unresolved_names: usize,
+    /// The unresolved names themselves, with how often each was seen. A count says
+    /// how much is missing; the names say whether it is missing from the corpus or
+    /// from the front end, which is the question worth answering.
+    pub unresolved: std::collections::HashMap<String, usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -321,6 +325,48 @@ impl Sema {
             .or_else(|| variants.last().map(|(_, sig)| sig.clone()))
     }
 
+    /// `offset(CFoo.bar)`: the byte offset of a field, one of HolyC's builtins.
+    /// The argument is a class name and a field, not a value. Returns the type the
+    /// call has, or `None` when the shape is something else and the call should be
+    /// checked the ordinary way.
+    fn field_offset_call(&mut self, callee: &Expr, args: &[Expr]) -> Option<Type> {
+        let Expr::Ident(name) = callee else {
+            return None;
+        };
+        if name != "offset" || args.len() != 1 {
+            return None;
+        }
+        let Expr::Member {
+            base,
+            name: field,
+            arrow: false,
+        } = &args[0]
+        else {
+            return None;
+        };
+        let Expr::Ident(class_name) = &**base else {
+            return None;
+        };
+        let mut current = Some(self.class_for(class_name)?);
+        let mut depth = 0;
+        while let Some(class) = current {
+            if class.fields.contains_key(field) {
+                self.stats.calls_checked += 1;
+                return Some(Type::named("I64", Span::default()));
+            }
+            depth += 1;
+            if depth > 16 {
+                break;
+            }
+            current = class.parent.as_ref().and_then(|p| self.class_for(p));
+        }
+        self.error(
+            Span::default(),
+            format!("{} has no field {}", class_name, field),
+        );
+        Some(Type::named("I64", Span::default()))
+    }
+
     fn collect(&mut self, item: &Item) {
         match item {
             Item::Function(f) => {
@@ -590,6 +636,7 @@ impl Sema {
                     None => {
                         if !self.symbols.contains_key(name) {
                             self.stats.unresolved_names += 1;
+                            *self.stats.unresolved.entry(name.clone()).or_insert(0) += 1;
                         }
                         None
                     }
@@ -638,6 +685,14 @@ impl Sema {
                 t.or(o)
             }
             Expr::Call { callee, args } => {
+                // `offset(CDocBin.end)` is HolyC's field-offset builtin. Its
+                // argument names a class and one of its fields, not a value, so
+                // the ordinary pass counted both `offset` and `CDocBin` as names
+                // nobody defined. The backend already answers it with the byte
+                // offset; only the checker was in the dark.
+                if let Some(ty) = self.field_offset_call(callee, args) {
+                    return Some(ty);
+                }
                 for a in args {
                     self.expr(a);
                 }
@@ -680,6 +735,7 @@ impl Sema {
                         }
                         _ => {
                             self.stats.unresolved_names += 1;
+                            *self.stats.unresolved.entry(name.clone()).or_insert(0) += 1;
                             None
                         }
                     }

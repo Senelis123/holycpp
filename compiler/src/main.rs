@@ -565,6 +565,21 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
             eprintln!("sema-error: {}", e.message);
         }
     }
+    // The names nobody defined, most frequent first. A count says how much is
+    // missing; the names say whether the front end dropped something or the
+    // definition is simply not in the tree.
+    if std::env::var("HOLYC_DEBUG_UNRESOLVED").is_ok() {
+        let mut names: Vec<(&String, &usize)> = stats.unresolved.iter().collect();
+        names.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        eprintln!(
+            "unresolved names: {} distinct, {} uses",
+            names.len(),
+            stats.unresolved_names
+        );
+        for (name, count) in names.iter().take(200) {
+            eprintln!("unresolved: {} {}", name, count);
+        }
+    }
     // The first ten errors say what broke first, not what breaks most. A grouped
     // tally says where the work is, which is what a whole-tree run is for.
     let mut sema_kinds: Vec<(String, usize)> = Vec::new();
