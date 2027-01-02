@@ -637,6 +637,13 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         stats.members_checked,
         stats.unresolved_names
     );
+    // What a strict argument-type check would flag. Never an error, because the
+    // corpus's answer is thousands of idioms; printed so the number is a measurement
+    // anyone can repeat rather than a claim in a document.
+    println!(
+        "  strict argument types: {} class-vs-class, {} class-vs-scalar, {} scalar-vs-class",
+        stats.strict_types[0], stats.strict_types[1], stats.strict_types[2]
+    );
     println!(
         "{} files failed to read or parse, {} semantic errors, {} backend refusals",
         failed,

@@ -46,6 +46,14 @@ pub struct Stats {
     /// how much is missing; the names say whether it is missing from the corpus or
     /// from the front end, which is the question worth answering.
     pub unresolved: std::collections::HashMap<String, usize>,
+    /// What a strict argument-type check would flag, in three buckets: a class
+    /// where another class is expected, a class where a scalar is expected, and a
+    /// scalar where a class is expected. Counted, never reported as an error: the
+    /// corpus answers 6214 of them and every sample is a TempleOS idiom (a class
+    /// whose first field is another class passed as that class, a class pointer
+    /// passed where `U8 *` is expected), so enforcing this would fail real code.
+    /// The count is here so the claim can be re-measured instead of believed.
+    pub strict_types: [usize; 3],
 }
 
 #[derive(Clone, Debug)]
@@ -731,8 +739,9 @@ impl Sema {
                 if let Some(ty) = self.field_offset_call(callee, args) {
                     return Some(ty);
                 }
+                let mut arg_types: Vec<Option<Type>> = Vec::new();
                 for a in args {
-                    self.expr(a);
+                    arg_types.push(self.expr(a));
                 }
                 if let Expr::Ident(name) = &**callee {
                     let given = args.iter().filter(|a| !matches!(a, Expr::Missing)).count();
@@ -751,6 +760,21 @@ impl Sema {
                     match target {
                         Some(Symbol::Function(sig)) => {
                             self.stats.calls_checked += 1;
+                            for (i, at) in arg_types.iter().enumerate() {
+                                let (Some(at), Some(pt)) = (at, sig.params.get(i)) else {
+                                    continue;
+                                };
+                                let a_class = self.class_for(&at.base).is_some();
+                                let p_class = self.class_for(&pt.base).is_some();
+                                match (a_class, p_class) {
+                                    (true, true) if at.base != pt.base => {
+                                        self.stats.strict_types[0] += 1
+                                    }
+                                    (true, false) => self.stats.strict_types[1] += 1,
+                                    (false, true) => self.stats.strict_types[2] += 1,
+                                    _ => {}
+                                }
+                            }
                             let mut arities = vec![(sig.params.len(), sig.optional)];
                             arities.extend(sig.other_arities.iter().copied());
                             let fits = arities.iter().any(|(params, optional)| {
