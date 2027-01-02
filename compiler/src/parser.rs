@@ -626,21 +626,84 @@ impl<'a> Parser<'a> {
     fn parse_typedef_item(&mut self) -> Item {
         let span = self.span();
         self.bump(); // 'typedef'
-        if let Some(ty) = self.parse_type() {
-            if let Kind::Ident = self.peek() {
-                let name = self.bump().text;
-                self.type_names.insert(name.clone());
-                self.eat(Kind::Semicolon);
-                return Item::Typedef { name, ty, span };
-            }
+        let Some(ty) = self.parse_type() else {
+            self.eat(Kind::Semicolon);
+            return Item::Directive {
+                name: "typedef".to_string(),
+                tokens: Vec::new(),
+                span,
+            };
+        };
+        if let Kind::Ident = self.peek() {
+            let name = self.bump().text;
+            self.type_names.insert(name.clone());
+            self.eat(Kind::Semicolon);
+            return Item::Typedef { name, ty, span };
         }
         // `typedef F64 (*Fp)(F64);` puts the name inside a declarator instead of
-        // after the type, and this path only reads `typedef <type> <name>;`. It used
-        // to drop the typedef silently, which left the name unknown to everything
-        // below it; nothing in the corpus or the examples writes one, so the honest
-        // answer is to refuse it until the declarator path is shared with typedefs.
-        if self.at(Kind::LParen) {
-            self.error("a typedef of a parenthesised declarator is not supported yet");
+        // after the type. Reading only `typedef <type> <name>;` dropped the typedef
+        // silently, so every use of `Fp` below it was an unknown name. The shape is
+        // the one a declaration already knows how to read, so it is read here too:
+        // the pointer type carries the declarator's span, and the signature goes into
+        // the program's function-pointer table, which is what a call through a
+        // variable of this typedef'd type needs.
+        if self.at(Kind::LParen) && self.peek_at(1) == Kind::Star {
+            let fp_span = self.span();
+            self.bump(); // '('
+            let mut fp_ty = ty;
+            while self.eat(Kind::Star) {
+                fp_ty.pointers += 1;
+            }
+            let name = if let Kind::Ident = self.peek() {
+                self.bump().text
+            } else {
+                self.error("expected a name in the typedef's declarator");
+                String::new()
+            };
+            while self.eat(Kind::LBracket) {
+                let mut n = 0usize;
+                if !self.at(Kind::RBracket) {
+                    n = self.array_bound();
+                }
+                self.expect(Kind::RBracket, "]");
+                if fp_ty.array.is_some() {
+                    fp_ty.more.push(n);
+                } else {
+                    fp_ty.array = Some(n);
+                }
+            }
+            self.expect(Kind::RParen, ")");
+            // `I64 (*Matrix)[4]` is a pointer to a row, not a function pointer: the
+            // brackets after the parens belong to the pointee, so there is no
+            // signature to record.
+            if self.at(Kind::LBracket) && fp_ty.array.is_none() {
+                let mut dims: Vec<usize> = Vec::new();
+                while self.eat(Kind::LBracket) {
+                    let mut n = 0usize;
+                    if !self.at(Kind::RBracket) {
+                        n = self.array_bound();
+                    }
+                    self.expect(Kind::RBracket, "]");
+                    dims.push(n);
+                }
+                fp_ty.more = dims;
+            }
+            if self.at(Kind::LParen) {
+                let (params, varargs) = self.parse_params();
+                fp_ty.span = fp_span;
+                self.fn_sigs.insert(
+                    &fp_ty,
+                    FnSig {
+                        params: params.into_iter().map(|p| p.ty).collect(),
+                        varargs,
+                    },
+                );
+            }
+            self.eat(Kind::Semicolon);
+            if !name.is_empty() {
+                self.type_names.insert(name.clone());
+            }
+            return Item::Typedef { name, ty: fp_ty, span };
         }
         self.eat(Kind::Semicolon);
         Item::Directive {

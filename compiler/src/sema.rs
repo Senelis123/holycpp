@@ -805,8 +805,30 @@ impl Sema {
                             // return type the pointer points at. Without this the
                             // variable read as "not a function" and ten of the
                             // project's own examples stopped at the type check.
-                            match self.fn_sigs.get(&ty).cloned() {
-                                Some(sig) => {
+                            // A typedef can name the pointer type:
+                            // `typedef F64 (*Fp)(F64);` then `Fp fp=Twice; fp(1.5);`.
+                            // The variable's type is the typedef's name, so the
+                            // signature is found through it, and the return type is the
+                            // one the typedef's declarator points at.
+                            let through_typedef = match self.symbols.get(&ty.base) {
+                                Some(Symbol::Typedef(inner)) => Some(inner.clone()),
+                                _ => None,
+                            };
+                            let found = self
+                                .fn_sigs
+                                .get(&ty)
+                                .cloned()
+                                .map(|sig| (sig, ty.clone()))
+                                .or_else(|| {
+                                    through_typedef.as_ref().and_then(|inner| {
+                                        self.fn_sigs
+                                            .get(inner)
+                                            .cloned()
+                                            .map(|sig| (sig, inner.clone()))
+                                    })
+                                });
+                            match found {
+                                Some((sig, behind)) => {
                                     self.stats.calls_checked += 1;
                                     let required = sig.params.len();
                                     if !sig.varargs && given != required {
@@ -818,7 +840,7 @@ impl Sema {
                                             ),
                                         );
                                     }
-                                    let mut ret = ty.clone();
+                                    let mut ret = behind;
                                     ret.pointers = ret.pointers.saturating_sub(1);
                                     Some(ret)
                                 }
