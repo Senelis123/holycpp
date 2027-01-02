@@ -1589,3 +1589,30 @@ fn a_nested_class_field_and_a_mixed_list_are_stored_at_their_offsets() {
     assert!(main.contains("mov [rbp-16], rdx"), "{}", a);
     assert!(main.contains("mov [rbp-8], rdx"), "{}", a);
 }
+
+#[test]
+fn a_field_that_is_an_array_and_an_unsized_class_array_take_their_values() {
+    // `A s={7,{f(1),f(2),f(3)}};` starts a field that is an array of scalars from a brace
+    // list, and `P g[]={mk(1),mk(2)};` is an unsized array of classes, whose frame slot
+    // was sized from an array of no length before. The runtime witness is `probes/l69.HC`,
+    // which prints the same four lines as gcc and exits 0.
+    let a = asm("class A\n{\n  I64 tag;\n  I64 v[3];\n};\nI64 f(I64 n)\n{\n  return n+1;\n}\nU0 Main()\n{\n  A s = {7, {f(1), f(2), f(3)}};\n  \"%d %d %d %d\\n\", s.tag, s.v[0], s.v[1], s.v[2];\n}\n");
+    let main = &a[a.find("Main:").expect("no Main")..];
+    // The tag goes to the object's first word and the three elements to the words after
+    // it, each from its own call.
+    assert_eq!(main.matches("call f").count(), 3, "{}", a);
+    for at in ["mov [rbp-32], rax", "mov [rbp-24], rax", "mov [rbp-16], rax", "mov [rbp-8], rax"] {
+        assert!(main.contains(at), "missing {} in {}", at, a);
+    }
+    let b = asm("class P\n{\n  I64 a;\n  I64 b;\n};\nP mk(I64 n)\n{\n  P p;\n  p.a=n;\n  p.b=n*2;\n  return p;\n}\nU0 Main()\n{\n  P g[] = {mk(1), mk(2)};\n  \"%d %d\\n\", g[0].a, g[1].b;\n}\n");
+    let main = &b[b.find("Main:").expect("no Main")..];
+    // Two elements, each with room for its two words: the frame is 32 bytes, not none.
+    assert_eq!(main.matches("call mk").count(), 2, "{}", b);
+    let frame: i64 = main
+        .split("sub rsp, ")
+        .nth(1)
+        .and_then(|rest| rest.split('\n').next())
+        .and_then(|n| n.trim().parse().ok())
+        .expect("no frame size");
+    assert!(frame >= 32, "a frame of {} cannot hold two 16-byte elements: {}", frame, b);
+}
