@@ -954,6 +954,41 @@ fn a_printed_double_goes_in_a_vector_register() {
 }
 
 #[test]
+fn a_conditional_that_yields_a_class_hands_over_both_words() {
+    // A class of nine to sixteen bytes is two words, and each branch of `c ? a : b`
+    // has to produce both: loading only the first word left the second field at
+    // whatever rdx held, so `t = c ? a : b;` answered 10 for fields 1 and 2 where C
+    // answers 12.
+    let a = asm(
+        "class P\n{\n  I64 x;\n  I64 y;\n};\nI64 F(I64 c)\n{\n  P a;\n  P b;\n  P t;\n  a.x=1;\n  a.y=2;\n  b.x=3;\n  b.y=4;\n  t = c ? a : b;\n  return t.x+t.y;\n}\n",
+    );
+    assert!(a.contains("mov rdx, [rax+8]\n  mov rax, [rax]"), "{}", a);
+    assert!(a.contains("mov [rcx+8], rdx"), "{}", a);
+}
+
+#[test]
+fn a_conditional_that_yields_a_class_passes_it_as_two_registers() {
+    // The argument has to be counted as two registers, or the callee reads its second
+    // field out of whatever rsi happened to hold: `sum(c?a:b)` answered 4202540.
+    let a = asm(
+        "class P\n{\n  I64 x;\n  I64 y;\n};\nI64 sum(P p)\n{\n  return p.x*10+p.y;\n}\nI64 F(I64 c)\n{\n  P a;\n  P b;\n  return sum(c ? a : b);\n}\n",
+    );
+    assert!(a.contains("push rax\n  push rdx"), "{}", a);
+    assert!(a.contains("pop rsi\n  pop rdi"), "{}", a);
+}
+
+#[test]
+fn a_conditional_that_yields_a_class_can_be_returned() {
+    // `return c ? a : b;` was refused as "not a variable"; the value is already the
+    // two words the caller reads.
+    let a = asm(
+        "class P\n{\n  I64 x;\n  I64 y;\n};\nP ret(I64 c, P a, P b)\n{\n  return c ? a : b;\n}\n",
+    );
+    assert!(a.contains("mov rdx, [rax+8]"), "{}", a);
+    assert!(a.contains(".Lret_ret:"), "{}", a);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
