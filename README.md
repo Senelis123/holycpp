@@ -180,6 +180,16 @@ The generator carries two more shapes so the two class fixes stay covered: a con
 yields a class, read both as a variable and as a field of the conditional, and a chain
 `cc = cd = ce = mk(...)`. 600 programs at seed 120000 agree again.
 
+A field read on the result of a call made through a field had no type at all. `f.fp(q).x`,
+where `fp` is a field of type `P (*fp)(P)`, was refused as "this member access needs a type
+the backend cannot resolve yet", because the return type was only looked up when the callee
+was a name. The callee's own type gives it: a pointer to a function returns the pointer's
+target. The same lookup had to leave `(*fp)(x)` alone - the deref has already left the
+function's return type, and stripping it again read the `CDocEntry *` of
+`doc=(*fp_doc_put)(Fs)` in `Kernel/StrB.HC` as the class itself, which turned a working file
+into "a class of more than sixteen bytes cannot be assigned to a smaller target". Both shapes
+are in a backend test, and the mirror keeps its 388 files.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
