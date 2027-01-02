@@ -364,3 +364,15 @@ fn a_class_can_still_be_named_like_a_typedef() {
     assert!(errors.is_empty(), "{:?}", errors);
     assert_eq!(stats.members_checked, 1);
 }
+
+#[test]
+fn a_strict_argument_type_check_would_flag_these_and_is_not_an_error() {
+    // Counted, never reported: the corpus answers thousands of these and every sample
+    // is a TempleOS idiom - a class whose first field is another class passed as that
+    // class, or a class pointer where `U8 *` is expected.
+    let (stats, errors) = check(&program(
+        "class CInner\n{\n  I64 a;\n};\nclass COuter\n{\n  CInner inner;\n};\nU0 Takes(CInner *p)\n{\n}\nU0 F()\n{\n  COuter *o;\n  Takes(o);\n}\n",
+    ));
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(stats.strict_types[0], 1, "{:?}", stats.strict_types);
+}
