@@ -989,6 +989,17 @@ fn a_conditional_that_yields_a_class_can_be_returned() {
 }
 
 #[test]
+fn a_conditional_that_yields_a_class_can_be_a_field_or_an_element() {
+    // A class value with no address of its own is spilled into a temporary when a
+    // field or an element is what the program asks for: `v[0] = c ? a : b;` and
+    // `(c?a:b).x` were refused as "this class value needs a variable, a field, an
+    // element or a call that returns one".
+    let a = asm("class P\n{\n  I64 x;\n  I64 y;\n};\nI64 F(I64 c)\n{\n  P a;\n  P b;\n  P v[2];\n  a.x=1;\n  a.y=2;\n  b.x=3;\n  b.y=4;\n  v[0] = c ? a : b;\n  return v[0].x + (c?a:b).y;\n}\n");
+    assert!(a.contains("mov [rbp"), "{}", a);
+    assert!(a.contains("lea rax, [rbp"), "{}", a);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
