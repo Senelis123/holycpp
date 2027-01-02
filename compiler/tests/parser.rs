@@ -758,3 +758,25 @@ fn sizeof_takes_a_union_or_class_keyword() {
         other => panic!("expected a sizeof of a type, got {:?}", other),
     }
 }
+
+#[test]
+fn a_typedef_of_a_parenthesised_declarator_is_refused_rather_than_dropped() {
+    // `typedef F64 (*Fp)(F64);` puts the name inside a declarator, and the typedef
+    // path only reads `typedef <type> <name>;`. It used to drop the typedef silently,
+    // so every use of `Fp` below it read as an unknown name. Nothing in the corpus or
+    // the examples writes one; when one does, it should say so.
+    let tokens = lex("typedef F64 (*Fp)(F64);\n").expect("lex");
+    let (_, errors) = parse(&tokens, "typedef F64 (*Fp)(F64);\n");
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    assert!(
+        errors[0].message.contains("parenthesised declarator"),
+        "{:?}",
+        errors
+    );
+}
+
+#[test]
+fn a_plain_typedef_is_still_a_typedef() {
+    assert_eq!(errors("typedef I64 MyInt;\n"), 0);
+    assert_eq!(errors("typedef U8 *Str;\n"), 0);
+}
