@@ -217,61 +217,79 @@ impl Sema {
 
     // ---- pass one: what the file defines ---------------------------------
 
+    /// How far a definition's file sits from the using file, counted upwards from
+    /// the using file's own directory: 0 for the file itself, 1 for its directory,
+    /// 2 for the parent, and so on. `None` when the definition is in no directory
+    /// above the using file at all.
+    ///
+    /// The ancestor walk matters because an app puts its shared globals in the app
+    /// directory and its pieces in subdirectories: `Apps/ToTheFront/AIs/Human.HC`
+    /// means the `Unit` in `Apps/ToTheFront/TTFGlbls.HC`, and asking only for the
+    /// same directory left it with `Demo/Games/TreeCheckers.HC`'s `Unit`, which has
+    /// eight fields instead of twenty.
+    fn distance_from(&self, file: &str) -> Option<usize> {
+        if file.is_empty() {
+            return None;
+        }
+        if file == self.current_file {
+            return Some(0);
+        }
+        let dir = |path: &str| {
+            std::path::Path::new(path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let theirs = dir(file);
+        let mut mine = dir(&self.current_file);
+        let mut up = 1usize;
+        loop {
+            if mine == theirs {
+                return Some(up);
+            }
+            match std::path::Path::new(&mine).parent() {
+                Some(p) if !p.as_os_str().is_empty() => {
+                    mine = p.to_string_lossy().into_owned();
+                    up += 1;
+                }
+                _ => return None,
+            }
+        }
+    }
+
     /// The class a member access means: the one defined in the same file, else the
-    /// one in the nearest directory, else any of them. TempleOS has one namespace
-    /// and no cross-file rule, and in practice a file that uses `MyMass` means the
-    /// `MyMass` written beside it, so the using file wins.
+    /// one in the nearest directory above it, else any of them. TempleOS has one
+    /// namespace and no cross-file rule, and in practice a file that uses `MyMass`
+    /// means the `MyMass` written beside it, so the using file wins.
     fn class_for(&self, name: &str) -> Option<ClassInfo> {
         let variants = self.class_variants.get(name)?;
         if variants.len() == 1 {
             return variants.first().cloned();
         }
-        let dir = |path: &str| {
-            std::path::Path::new(path)
-                .parent()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
-        let mine = dir(&self.current_file);
         variants
             .iter()
-            .find(|c| !c.file.is_empty() && c.file == self.current_file)
-            .or_else(|| {
-                variants
-                    .iter()
-                    .find(|c| !c.file.is_empty() && dir(&c.file) == mine)
-            })
+            .filter_map(|c| self.distance_from(&c.file).map(|d| (d, c)))
+            .min_by_key(|(d, _)| *d)
+            .map(|(_, c)| c.clone())
             // With no file to go on, the last definition still wins, which is what
             // the single-symbol table did before the variants were kept.
-            .or_else(|| variants.last())
-            .cloned()
+            .or_else(|| variants.last().cloned())
     }
 
     /// The global a name means: the one declared in the same file, else the one in
-    /// the nearest directory, else the last declaration, which is what the single
-    /// symbol table gave before the variants were kept.
+    /// the nearest directory above it, else the last declaration, which is what the
+    /// single symbol table gave before the variants were kept.
     fn global_for(&self, name: &str) -> Option<Type> {
         let variants = self.global_variants.get(name)?;
         if variants.len() == 1 {
             return variants.first().map(|(_, ty)| ty.clone());
         }
-        let dir = |path: &str| {
-            std::path::Path::new(path)
-                .parent()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
-        let mine = dir(&self.current_file);
         variants
             .iter()
-            .find(|(file, _)| !file.is_empty() && *file == self.current_file)
-            .or_else(|| {
-                variants
-                    .iter()
-                    .find(|(file, _)| !file.is_empty() && dir(file) == mine)
-            })
-            .or_else(|| variants.last())
+            .filter_map(|(file, ty)| self.distance_from(file).map(|d| (d, ty)))
+            .min_by_key(|(d, _)| *d)
             .map(|(_, ty)| ty.clone())
+            .or_else(|| variants.last().map(|(_, ty)| ty.clone()))
     }
 
     /// The function a call means: the one defined in the same file, else in the
@@ -281,23 +299,12 @@ impl Sema {
         if variants.len() == 1 {
             return variants.first().map(|(_, sig)| sig.clone());
         }
-        let dir = |path: &str| {
-            std::path::Path::new(path)
-                .parent()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
-        let mine = dir(&self.current_file);
         variants
             .iter()
-            .find(|(file, _)| !file.is_empty() && *file == self.current_file)
-            .or_else(|| {
-                variants
-                    .iter()
-                    .find(|(file, _)| !file.is_empty() && dir(file) == mine)
-            })
-            .or_else(|| variants.last())
+            .filter_map(|(file, sig)| self.distance_from(file).map(|d| (d, sig)))
+            .min_by_key(|(d, _)| *d)
             .map(|(_, sig)| sig.clone())
+            .or_else(|| variants.last().map(|(_, sig)| sig.clone()))
     }
 
     fn collect(&mut self, item: &Item) {
