@@ -196,6 +196,10 @@ whatever `rsi` held; a dereference counts as an lvalue in the argument list now,
 name, a field and an element already did. A probe of nested conditionals as call arguments
 and a class array filled through a pointer agrees with gcc.
 
+The generator carries two more: `fc0(*(dpv+1))`, a dereferenced class pointer handed to a
+call, and a two-dimensional class array read through a row pointer. 600 programs at seed
+120000 agree.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
