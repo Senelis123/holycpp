@@ -210,6 +210,9 @@ walks two levels of class pointer (`(*q)->x` and `(**q).y`); 600 programs at see
 A sixth divides a class field as unsigned, and a seventh switches on a field of a class array
 element reached through two levels of pointer; both seeds agree on those too.
 
+An eighth scales class pointer arithmetic and takes a difference of two class pointers, and a
+ninth shifts a class field both as signed and as unsigned; both seeds agree.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
