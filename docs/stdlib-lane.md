@@ -334,8 +334,8 @@ sum of every byte printed. Python formats the same five rows with `"%-8s%6d%8.3f
 them to 6164, so 6164 % 251 = 140 is the expected code, and the program prints the same five
 lines to show where a disagreement would come from.
 
-Writing it turned up a compiler bug, and the example is written around it. A call whose
-result is added into a local, where the callee itself prints, crashes the compiler's output:
+Writing it turned up a compiler bug, now fixed. A call whose result is added into a local,
+where the callee itself prints, crashed the compiled program:
 
 ```c
 I64 Row(I64 c)
@@ -347,13 +347,18 @@ I64 Main()
 {
   I64 t;
   t = 0;
-  t = t + Row(5);   // segfault here; `t = Row(5);` is fine, and so is Row without the print
+  t = t + Row(5);   // segfault: the left side went on the stack without room for it
   return 0;
 }
 ```
 
-That is reported to the backend lane; the example keeps its sum in a global and calls `Row`
-on its own line, which compiles and runs.
+`t = Row(5);` ran fine, and so did the same add when `Row` did not print, and it crashed with
+two `I64` parameters or one `F64` parameter alike - so the float ABI was not involved. The
+backend lane found it: the left side of the add was pushed without `stack_extra` being
+raised for the call, so the call reached `printf` on a misaligned stack and `movaps` faulted.
+Fixed in `b0d6734`, "Test: a call inside a binary expression keeps the stack aligned", and
+this example keeps the natural shape - the row's answer added into a local - as the check
+that it stays fixed.
 
 ## What is not here yet
 

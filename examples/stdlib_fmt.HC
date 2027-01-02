@@ -9,13 +9,13 @@
 
 U8 line[64];
 U8 cell[32];
-I64 total;
 
-// One row, printed, adding the sum of its bytes including the newline to `total`. It adds
-// to the global rather than returning the sum: a call whose result is added into a local
-// (`t = t + Row(...)`) crashes the compiler when the callee prints, so the example keeps
-// the sum in a global and calls Row on its own. See docs/stdlib-lane.md.
-U0 Row(U8 *name, I64 count, F64 ratio)
+// One row, printed, answering the sum of its bytes including the newline. The answer is
+// added into a local at the call site, which is the shape that used to crash the compiler:
+// the left side of the add went on the stack without room being made for it, so the call
+// reached printf with a misaligned stack. Fixed in b0d6734; this example keeps the shape
+// because it is the natural way to write it.
+I64 Row(U8 *name, I64 count, F64 ratio)
 {
   I64 n;
   I64 i;
@@ -55,18 +55,19 @@ U0 Row(U8 *name, I64 count, F64 ratio)
     sum = sum + line[i];
     i = i + 1;
   }
-  total = total + sum;
+  return sum;
 }
 
 I64 Main()
 {
+  I64 total;
   MemInit();
   total = 0;
-  Row("alpha", 1234, 0.125);
-  Row("beta", 7, 2.5);
-  Row("gamma", 90210, 99.5);
-  Row("delta", 0, 0.0);
-  Row("epsilon", 42, 3.14159);
+  total = total + Row("alpha", 1234, 0.125);
+  total = total + Row("beta", 7, 2.5);
+  total = total + Row("gamma", 90210, 99.5);
+  total = total + Row("delta", 0, 0.0);
+  total = total + Row("epsilon", 42, 3.14159);
   "bytes %d\n", total;
   return total % 251;
 }
