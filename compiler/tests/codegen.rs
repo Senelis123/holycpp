@@ -1898,3 +1898,18 @@ fn a_callee_that_drops_its_arguments_gets_them_on_the_stack() {
     assert!(callee.contains("add rax, [rbp+24]"), "{}", a);
     assert!(callee.contains("ret 16"), "{}", a);
 }
+
+#[test]
+fn the_address_of_an_argument_dropping_callee_is_refused() {
+    // A call through a pointer has no callee at the call site to know the convention from:
+    // it would put the arguments in registers while the callee's `RET1 N` took N bytes off
+    // a frame they were never put on. So the name may not become an address at all, which
+    // is the one place that keeps such a call from existing.
+    let src = "I64 add2(I64 a, I64 b)\n{\n  asm {\n    PUSH RBP\n    MOV RBP,RSP\n    MOV RAX,SF_ARG1[RBP]\n    ADD RAX,SF_ARG2[RBP]\n    POP RBP\n    RET1 16\n  }\n}\nI64 (*fp)(I64,I64);\nI64 f()\n{\n  fp = &add2;\n  return fp(4,5);\n}\n";
+    let (_, errs) = compile(&program(src));
+    assert!(
+        errs.iter().any(|e| e.message.contains("drops its own arguments")),
+        "{:?}",
+        errs
+    );
+}
