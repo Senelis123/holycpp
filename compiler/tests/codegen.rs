@@ -1847,3 +1847,33 @@ fn an_asm_block_writes_data_into_the_stream() {
     let (_, errs) = compile(&program("I64 f()\n{\n  asm { DU32 \"hi\"; }\n  return 0;\n}\n"));
     assert!(!errs.is_empty(), "a string in DU32 was not refused: {:?}", errs);
 }
+
+#[test]
+fn a_naked_function_is_one_asm_block_that_builds_a_frame() {
+    // A body that is solely one asm block and that builds its own frame - `PUSH RBP`, then
+    // `MOV RBP,RSP`, and a `POP RBP` after it - is written without a prologue or an
+    // epilogue of this backend's. With one, the stack would be eight bytes off and the
+    // block's own return would go into the frame pointer it just popped.
+    // `probes/l96.HC` calls such a function with one argument, reads it from rdi and
+    // prints `v=42 g=42` like its C twin.
+    let a = asm("I64 g;\nI64 f(I64 a)\n{\n  asm {\n    PUSH RBP\n    MOV RBP,RSP\n    MOV RAX,RDI\n    ADD RAX,7\n    POP RBP\n    RET\n  }\n}\n");
+    let body = &a[a.find("f:").expect("no f")..];
+    assert!(body.contains("  push rbp\n  mov rbp, rsp\n  mov rax, rdi\n"), "{}", a);
+    assert!(!body.contains("leave"), "a naked function got an epilogue: {}", a);
+    // A block that moves the stack some other way is not a frame and stays refused.
+    let (_, errs) = compile(&program("I64 f()\n{\n  asm { MOV RSP,5; }\n}\n"));
+    assert!(
+        errs.iter().any(|e| e.message.contains("frame lives there")),
+        "{:?}",
+        errs
+    );
+    // `RET1 N` drops N bytes of arguments, and the callers this backend writes pass their
+    // arguments in registers and pop nothing, so a return that pops would take N bytes off
+    // the caller's frame.
+    let (_, errs) = compile(&program("I64 f(I64 a)\n{\n  asm {\n    PUSH RBP\n    MOV RBP,RSP\n    MOV RAX,RDI\n    POP RBP\n    RET1 8\n  }\n}\n"));
+    assert!(
+        errs.iter().any(|e| e.message.contains("pop nothing")),
+        "{:?}",
+        errs
+    );
+}
