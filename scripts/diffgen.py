@@ -318,7 +318,7 @@ class Gen:
                              "udivfield", "swfield",
                              "ptrdiff", "shfield",
                              "ptrassign", "reclass",
-                             "argspill"])
+                             "argspill", "fprint"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -726,6 +726,12 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "fprint" and self.floats:
+                # `%f` through a variadic call: the caller has to say how many vector
+                # registers it used, and a backend that leaves that count alone prints
+                # a stale register or nothing.
+                self.emit('printf("%%f %%f\\n", %s, %s * 2.0);' %
+                          (r.choice(self.floats), r.choice(self.floats)))
             elif kind == "argspill" and self.classes:
                 # A class argument that straddles the register and stack boundary.
                 self.emit("%s = (%s + spill6(%s & 15, %s & 15, %d, %d, %d, mkC0(%s & 15, %d), %d)) & %s;" %
