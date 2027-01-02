@@ -1204,3 +1204,13 @@ fn a_class_result_past_the_sixth_register_goes_on_the_stack() {
     );
     assert!(a.contains("  push rdx\n  push rax\n"), "{}", a);
 }
+
+#[test]
+fn a_signed_byte_field_is_read_with_a_sign() {
+    // `class T{I8 a;}` holds -1 as 0xff, and reading it back with a zero extension
+    // printed 255 - a silent wrong answer, and the same for a byte reached through a
+    // pointer. The two-byte and four-byte paths already chose the extension by the
+    // type; the one-byte path did not.
+    let a = asm("class T\n{\n  I8 a;\n};\nU0 Main()\n{\n  T t;\n  t.a=-1;\n  \"%ld\\n\", t.a;\n}\n");
+    assert!(a.contains("movsx rax, byte ptr [rax]"), "{}", a);
+}
