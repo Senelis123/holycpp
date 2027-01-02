@@ -3671,18 +3671,39 @@ impl Codegen {
     fn asm_operand(&mut self, tokens: &[Token]) -> Option<String> {
         let mut rest = tokens;
         let mut size: Option<&'static str> = None;
-        if let Some(first) = rest.first() {
-            let word = first.text.to_ascii_uppercase();
-            size = match word.as_str() {
-                "U8" | "I8" | "BYTE" => Some("byte ptr"),
-                "U16" | "I16" | "WORD" => Some("word ptr"),
-                "U32" | "I32" | "DWORD" => Some("dword ptr"),
-                "U64" | "I64" | "QWORD" => Some("qword ptr"),
-                _ => None,
-            };
-            if size.is_some() {
-                rest = &rest[1..];
+        let mut segment: Option<&'static str> = None;
+        // The size keyword and the segment override come in either order: the corpus
+        // writes `FS:U64 CTask.last_except[RAX]` and `PUSH U64 GS:CCPU.addr[RAX]`.
+        loop {
+            let Some(first) = rest.first() else { break };
+            if rest.len() >= 2 && first.kind == Kind::Ident && rest[1].kind == Kind::Colon {
+                let word = first.text.to_ascii_uppercase();
+                if word == "FS" || word == "GS" {
+                    if segment.is_some() {
+                        self.asm_refuse(tokens);
+                        return None;
+                    }
+                    segment = Some(if word == "FS" { "fs" } else { "gs" });
+                    rest = &rest[2..];
+                    continue;
+                }
             }
+            if size.is_none() {
+                let word = first.text.to_ascii_uppercase();
+                let found = match word.as_str() {
+                    "U8" | "I8" | "BYTE" => Some("byte ptr"),
+                    "U16" | "I16" | "WORD" => Some("word ptr"),
+                    "U32" | "I32" | "DWORD" => Some("dword ptr"),
+                    "U64" | "I64" | "QWORD" => Some("qword ptr"),
+                    _ => None,
+                };
+                if found.is_some() {
+                    size = found;
+                    rest = &rest[1..];
+                    continue;
+                }
+            }
+            break;
         }
         if rest.is_empty() {
             self.asm_refuse(tokens);
@@ -3715,7 +3736,12 @@ impl Codegen {
         // A bracketed memory operand.
         if rest[0].kind == Kind::LBracket {
             let inside = self.asm_address(&rest[1..])?;
-            return Some(format!("{}[{}]", size.map(|s| format!("{} ", s)).unwrap_or_default(), inside));
+            return Some(format!(
+                "{}{}[{}]",
+                size.map(|s| format!("{} ", s)).unwrap_or_default(),
+                segment.map(|s| format!("{}:", s)).unwrap_or_default(),
+                inside
+            ));
         }
         // `disp[base]`: a displacement before the brackets is the same operand.
         if let Some(at) = rest.iter().position(|t| t.kind == Kind::LBracket) {
@@ -3723,10 +3749,17 @@ impl Codegen {
             let inside = self.asm_address(&rest[at + 1..])?;
             let joined = format!("{}+{}", inside, disp).replace("+-", "-");
             return Some(format!(
-                "{}[{}]",
+                "{}{}[{}]",
                 size.map(|s| format!("{} ", s)).unwrap_or_default(),
+                segment.map(|s| format!("{}:", s)).unwrap_or_default(),
                 joined
             ));
+        }
+        // A segment override on anything that does not read memory would say nothing,
+        // and this backend will not write an instruction whose prefix does nothing.
+        if segment.is_some() {
+            self.asm_refuse(tokens);
+            return None;
         }
         // A class field on its own, or a difference between two of them, is a constant:
         // `MOV AX,CGDT.ds` is `mov ax,<offset>` and `MOV RAX,CMemUsed.size-CMemUsed.start`
