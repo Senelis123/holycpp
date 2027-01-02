@@ -488,6 +488,12 @@ impl Codegen {
                     .map(|size| size > 8 && size <= 16)
                     .unwrap_or(false);
                 let memory = ty.as_ref().and_then(|t| self.memory_class(t)).is_some();
+                // A float on either side makes the whole conditional a float, and the
+                // integer branch is converted: `c ? 1 : 2.5` handed the caller an
+                // integer, so the double's bits printed as 4612811918334230528.000000,
+                // and `c ? 2.5 : 1` printed the integer 1 as a double's bits - 0.000000.
+                let float = self.value_is_float(then) == Some(true)
+                    || self.value_is_float(otherwise) == Some(true);
                 let n = self.next_label();
                 self.expr(cond);
                 self.out.push_str("  test rax, rax\n");
@@ -504,6 +510,14 @@ impl Codegen {
                     self.out.push_str("  mov rdx, [rax+8]\n  mov rax, [rax]\n");
                 } else {
                     self.expr(then);
+                    if float && self.value_is_float(then) == Some(false) {
+                        let unsigned64 = self
+                            .expr_type(then)
+                            .map(|t| Self::is_u64(&t))
+                            .unwrap_or(false);
+                        self.int_to_double(unsigned64);
+                        self.out.push_str("  movq rax, xmm0\n");
+                    }
                 }
                 let _ = writeln!(self.out, "  jmp .Lend{}", n);
                 let _ = writeln!(self.out, ".Lelse{}:", n);
@@ -519,6 +533,14 @@ impl Codegen {
                     self.out.push_str("  mov rdx, [rax+8]\n  mov rax, [rax]\n");
                 } else {
                     self.expr(otherwise);
+                    if float && self.value_is_float(otherwise) == Some(false) {
+                        let unsigned64 = self
+                            .expr_type(otherwise)
+                            .map(|t| Self::is_u64(&t))
+                            .unwrap_or(false);
+                        self.int_to_double(unsigned64);
+                        self.out.push_str("  movq rax, xmm0\n");
+                    }
                 }
                 let _ = writeln!(self.out, ".Lend{}:", n);
             }
