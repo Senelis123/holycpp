@@ -583,11 +583,80 @@ impl Codegen {
                 let count = inner.array.unwrap_or(0);
                 inner.array = None;
                 let iw = self.size_of_ty(&inner).max(1) as i32;
+                let class_element = self.is_class_ty(&inner);
                 if count == 0
-                    || !matches!(iw, 1 | 4 | 8)
-                    || self.memory_class(&inner).is_some()
+                    || (!class_element
+                        && (!matches!(iw, 1 | 4 | 8) || self.memory_class(&inner).is_some()))
                 {
                     return false;
+                }
+                // A string is bytes into a one-byte array: `T a={f(5),"Name1"};`, which is
+                // how the corpus writes a name field next to a value that is not constant.
+                if let Expr::Str(text) = &list[k] {
+                    if iw != 1 {
+                        return false;
+                    }
+                    let bytes = text.as_bytes();
+                    if bytes.len() > count {
+                        return false;
+                    }
+                    for (j, b) in bytes.iter().enumerate() {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov byte ptr [rbp{}], {}",
+                            dst + j as i32,
+                            b
+                        );
+                    }
+                    if bytes.len() < count {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov byte ptr [rbp{}], 0",
+                            dst + bytes.len() as i32
+                        );
+                    }
+                    k += 1;
+                    continue;
+                }
+                // An array of classes takes one shape per element, the same way the local
+                // array does: a class value, or a brace list of its fields.
+                if self.is_class_ty(&inner) {
+                    let Expr::Init(items) = &list[k] else {
+                        return false;
+                    };
+                    if items.len() > count {
+                        return false;
+                    }
+                    let size = self.size_of_ty(&inner);
+                    if size <= 0 {
+                        return false;
+                    }
+                    for (j, value) in items.iter().enumerate() {
+                        let at = dst + j as i32 * iw;
+                        match value {
+                            Expr::Init(inner_list) => {
+                                if !self.store_fields(&inner, inner_list, at) {
+                                    return false;
+                                }
+                            }
+                            item => {
+                                let is_value = self
+                                    .expr_type(item)
+                                    .map(|t| self.is_class_ty(&t))
+                                    .unwrap_or(false);
+                                if !is_value {
+                                    return false;
+                                }
+                                self.lvalue_from = "decl-memory";
+                                if !self.value_addr(item) {
+                                    return false;
+                                }
+                                self.copy_mem(("rbp", at as i64), ("rax", 0), size);
+                            }
+                        }
+                    }
+                    k += 1;
+                    continue;
                 }
                 let Expr::Init(items) = &list[k] else {
                     return false;
