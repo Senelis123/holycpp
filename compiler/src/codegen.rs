@@ -172,6 +172,8 @@ pub struct Codegen {
     hidden_ret: Option<i32>,
     /// Numbers the frame slots this function keeps class temporaries in.
     mem_temps: usize,
+    /// How many labels the assembler blocks have named, so each block's labels are its own.
+    asm_label_seq: usize,
 }
 
 impl Default for Codegen {
@@ -220,6 +222,7 @@ impl Codegen {
             user_label_count: 0,
             hidden_ret: None,
             mem_temps: 0,
+            asm_label_seq: 0,
         }
     }
 
@@ -3500,20 +3503,59 @@ impl Codegen {
     ///     segments, no macros, no labels;
     ///   * nothing writes rsp or rbp: the frame this backend builds would be gone.
     fn asm_block(&mut self, tokens: &[Token]) {
+        // A label inside the block - `NAME::` or `NAME:` - becomes a label of this
+        // block's own, so two functions can use the same name. Forward jumps are why
+        // every name is read before anything is emitted.
+        let mut labels: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut i = 0;
+        while i + 1 < tokens.len() {
+            if tokens[i].kind == Kind::Ident
+                && (tokens[i + 1].kind == Kind::Colon || tokens[i + 1].kind == Kind::ColonColon)
+            {
+                self.asm_label_seq += 1;
+                labels.insert(
+                    tokens[i].text.clone(),
+                    format!(".Lasm{}_{}", self.asm_label_seq, tokens[i].text),
+                );
+            }
+            i += 1;
+        }
         let mut start = 0;
         while start < tokens.len() {
             let mut end = start;
             while end < tokens.len() && tokens[end].kind != Kind::Semicolon {
                 end += 1;
             }
-            let line = &tokens[start..end];
+            let mut line = &tokens[start..end];
             start = end + 1;
+            if line.is_empty() {
+                continue;
+            }
+            // A label: `TOP::` starts the rest of its line, which is the instruction
+            // after it, so the label comes off the front and the line carries on.
+            while line.len() >= 2
+                && line[0].kind == Kind::Ident
+                && (line[1].kind == Kind::Colon || line[1].kind == Kind::ColonColon)
+            {
+                match labels.get(&line[0].text) {
+                    Some(emitted) => {
+                        let _ = writeln!(self.out, "{}:", emitted);
+                    }
+                    None => {
+                        self.asm_refuse(line);
+                        return;
+                    }
+                }
+                line = &line[2..];
+            }
             if line.is_empty() {
                 continue;
             }
             let name = line[0].text.to_ascii_uppercase();
             let arity = match name.as_str() {
                 "NOP" | "LEAVE" => 0,
+                "JMP" | "JE" | "JNE" | "JZ" | "JNZ" | "JL" | "JLE" | "JG" | "JGE" | "JB"
+                | "JBE" | "JA" | "JAE" => 1,
                 "PUSH" | "POP" | "INC" | "DEC" | "NEG" | "NOT" | "CALL" => 1,
                 "MOV" | "ADD" | "SUB" | "XOR" | "AND" | "OR" | "CMP" => 2,
                 _ => {
@@ -3556,6 +3598,31 @@ impl Codegen {
             }
             let mut text = String::new();
             for (n, op) in operands.iter().enumerate() {
+                // A jump goes to a label of this block, not to an address this backend
+                // would have to guess.
+                if name.starts_with('J') && n == 0 {
+                    let target = if op.len() == 1 && op[0].kind == Kind::Ident {
+                        labels.get(&op[0].text).cloned()
+                    } else {
+                        None
+                    };
+                    match target {
+                        Some(emitted) => {
+                            text.push_str(&emitted);
+                            continue;
+                        }
+                        None => {
+                            self.error(
+                                Span::default(),
+                                format!(
+                                    "the asm block jumps to `{}`, which is not a label in this block",
+                                    op.iter().map(|t| t.text.as_str()).collect::<String>()
+                                ),
+                            );
+                            return;
+                        }
+                    }
+                }
                 match self.asm_operand(op) {
                     Some(written) => {
                         // The first operand of a two-operand instruction is where the
