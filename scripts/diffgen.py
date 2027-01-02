@@ -389,7 +389,7 @@ class Gen:
                              "arrayptr", "callidx",
                              "unionnest", "bitops",
                              "compound", "assignarg", "callinprint",
-                             "swcallptr", "callindex", "initcall"])
+                             "swcallptr", "callindex", "initcall", "fieldcall"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -1225,6 +1225,29 @@ class Gen:
                           " + icp%d[0].x + icp%d[1].y) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, step,
                            step, step, step, MASK32))
+            elif kind == "fieldcall" and self.classes:
+                # A field assigned inside a while condition, and a compound assignment on
+                # a field through a call: both hold a value on the stack while a call runs,
+                # which is where the alignment fault family lives.
+                name, fields = self.classes[0]
+                self.emit("%s fcv%d[2];" % (name, step))
+                self.emit("fcv%d[0]=mk%s(%s,%s);" % (step, name, self.expr_int(),
+                                                    self.expr_int()))
+                self.emit("fcv%d[1]=mk%s(%s,%s);" % (step, name, self.expr_int(),
+                                                    self.expr_int()))
+                self.emit("fcv%d[0].x = fcv%d[0].x %% 20;" % (step, step))
+                self.emit("fcv%d[1].x = fcv%d[1].x %% 20;" % (step, step))
+                self.emit("I64 fcw%d = 0;" % step)
+                self.emit("while ((fcv%d[fcw%d].x = fcv%d[fcw%d].x + 1) < 20)" %
+                          (step, step, step, step))
+                self.emit("{")
+                self.emit("  fcv%d[fcw%d].y += mk%s(%s,%s).x;" %
+                          (step, step, name, self.expr_int(), self.expr_int()))
+                self.emit("  fcw%d = 1 - fcw%d;" % (step, step))
+                self.emit("}")
+                self.emit("%s = (%s + fcv%d[0].x + fcv%d[1].y + fcw%d) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step,
+                           MASK32))
             elif kind == "deepnest":
                 a = "dn%d" % step
                 self.emit("I64 %s = 0;" % a)
