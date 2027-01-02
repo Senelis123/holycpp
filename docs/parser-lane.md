@@ -1295,6 +1295,47 @@ No other number moves: 13120 items, 50001 calls, 86035 members, 1405 unresolved 
 0 semantic errors, 945 backend refusals, `files` 498 type-checked and 392 compiled,
 examples 130/130.
 
+## 2027-01-02 (nineteenth step): the front end against an independent lexer and parser
+
+The stdlib lane added two harnesses that compare this compiler against a HolyC
+implementation written in HolyC++ itself: `stdlib/parse_check.py` (do the two parsers
+count a file the same) with `parse_fuzz.py` (random programs, fixed seed) on top of
+it, and `stdlib/corpus_check.py` (do the two *lexers* produce the same token stream).
+This is the first time the front end has been measured against something other than
+TempleOS's own source, so it is worth a record.
+
+Parser counts, random programs nobody chose:
+
+```
+stdlib/parse_fuzz.py                        20 of 20 agree
+stdlib/parse_fuzz.py --files 40 --statements 14   40 of 40 agree
+```
+
+Token streams, real files:
+
+```
+stdlib/corpus_check.py over the mirror's ASCII files
+  81 files token-for-token identical
+  23 files differ, in four shapes, none of them a bug:
+     9  __DIR__      this lexer writes the file's directory out; the stdlib lexer
+                     keeps the name
+     7  ::           this lexer has one token for TempleOS's `::/` root prefix
+     5  string       the harness's own escape encoding: this lexer keeps `\n` in a
+                     string token, the harness unescapes one side and not the other
+     2  $...$        a DolDoc markup line is one token here, several there
+```
+
+Two limits of the harness, so the number is not read as more than it is: it stops at
+a NUL byte, so it reached 104 of the 405 ASCII files before giving up, and 102 of the
+507 corpus files are CP437 and cannot be embedded at all. Neither limit is in the
+compiler.
+
+None of the four shapes is a wrong answer, and the two that are real design choices
+(`__DIR__` and `::`) are the ones this lane would have to change to make the streams
+identical. They are not worth changing: both are what the include resolver and the
+`#exe` runner already rely on, and the disagreement is with a lexer written to a
+different purpose, not with TempleOS.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
