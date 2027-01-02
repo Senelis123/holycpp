@@ -746,4 +746,201 @@ I64 FmtF64Shortest(U8 *buf, F64 v)
   return at;
 }
 
+// The nearest double to a decimal string, rounded to even on a tie, the way a reader has to
+// round to agree with the writer. `s` may carry a sign, digits, a point and an exponent
+// (`-1.5e-7`); anything that is not part of a number ends it, so a caller can stop at a space.
+//
+// The digits become a Big, and the value is that Big times a power of ten. Placing it on the
+// double's grid is a division: the quotient carries the mantissa and the remainder decides the
+// rounding, so nothing is approximated on the way in. Values outside the range of a double are
+// not handled: this answers the largest or the smallest double it can and does not claim
+// infinity or zero.
+F64 FmtParseF64(U8 *s, U8 **end)
+{
+  FmtBits b;
+  Big digits;
+  Big num;
+  Big den;
+  Big q;
+  Big rem;
+  Big two;
+  Big t;
+  Big num2;
+  Big den2;
+  U8 text[512];
+  U64 mant;
+  I64 nd;
+  I64 i;
+  I64 at;
+  I64 exp10;
+  I64 neg;
+  I64 scale;
+  I64 bl;
+  I64 e;
+  I64 c;
+  I64 up;
+  BigInit(&digits);
+  BigInit(&num);
+  BigInit(&den);
+  BigInit(&q);
+  BigInit(&rem);
+  BigSetI64(&two, 2);
+  i = 0;
+  neg = 0;
+  if (s[0] == '-') {
+    neg = 1;
+    i = 1;
+  } else if (s[0] == '+') {
+    i = 1;
+  }
+  nd = 0;
+  exp10 = 0;
+  // The digits go into a text buffer first: leading zeros and the point have to be dropped
+  // before the number is built, and the exponent only counts the digits after the point.
+  while (s[i] >= '0' && s[i] <= '9') {
+    if (nd < 500)
+      text[nd] = s[i];
+    nd = nd + 1;
+    i = i + 1;
+  }
+  if (s[i] == '.') {
+    i = i + 1;
+    while (s[i] >= '0' && s[i] <= '9') {
+      if (nd < 500)
+        text[nd] = s[i];
+      nd = nd + 1;
+      exp10 = exp10 - 1;
+      i = i + 1;
+    }
+  }
+  if (s[i] == 'e' || s[i] == 'E') {
+    i = i + 1;
+    at = 0;
+    if (s[i] == '-') {
+      at = 1;
+      i = i + 1;
+    } else if (s[i] == '+') {
+      i = i + 1;
+    }
+    scale = 0;
+    while (s[i] >= '0' && s[i] <= '9') {
+      scale = scale * 10 + (s[i] - '0');
+      i = i + 1;
+    }
+    if (at)
+      scale = 0 - scale;
+    exp10 = exp10 + scale;
+  }
+  if (end != NULL)
+    *end = s + i;
+  if (nd > 500)
+    nd = 500;
+  text[nd] = 0;
+  if (nd == 0) {
+    b.u = 0;
+    if (neg)
+      b.u = (U64)1 << 63;
+    return b.f;
+  }
+  BigFromStr(&digits, text);
+  if (BigIsZero(&digits)) {
+    b.u = 0;
+    if (neg)
+      b.u = (U64)1 << 63;
+    return b.f;
+  }
+  BigSetI64(&num, 1);
+  BigMul(&num, &num, &digits);
+  BigSetI64(&den, 1);
+  BigSetI64(&t, 10);
+  if (exp10 > 0) {
+    i = 0;
+    while (i < exp10) {
+      BigMul(&num, &num, &t);
+      i = i + 1;
+    }
+  } else {
+    i = 0;
+    while (i < 0 - exp10) {
+      BigMul(&den, &den, &t);
+      i = i + 1;
+    }
+  }
+  // The binary exponent, chosen so the quotient comes out 54 bits wide: one bit more than the
+  // mantissa holds, which is where the rounding decision lives. The estimate from the bit
+  // lengths can be a bit out, so the division is repeated until the width is right - it is two
+  // passes at most.
+  bl = BigBits(&num) - BigBits(&den);
+  e = bl - 54;
+  i = 0;
+  while (i < 3) {
+    BigInit(&num2);
+    BigInit(&den2);
+    num2 = num;
+    den2 = den;
+    if (e >= 0)
+      BigShl(&den2, e);
+    else
+      BigShl(&num2, 0 - e);
+    BigDivMod(&q, &rem, &num2, &den2);
+    if (BigBits(&q) == 54)
+      break;
+    e = e + (BigBits(&q) - 54);
+    i = i + 1;
+  }
+  // A 54-bit quotient rounds to 53: the bit that falls off is worth one unit where half a unit
+  // is the tie, and the remainder says whether it is more than a tie.
+  up = 0;
+  if (BigBit(&q, 0)) {
+    if (!BigIsZero(&rem))
+      up = 1;
+    else if (((q.w[0] >> 1) & 1) != 0)
+      up = 1;
+  }
+  BigShr(&q, 1, &t);
+  e = e + 1;
+  if (up) {
+    BigSetI64(&t, 1);
+    BigAdd(&q, &q, &t);
+    if (BigBits(&q) > 53) {
+      BigShr(&q, 1, &t);
+      e = e + 1;
+    }
+  }
+  mant = (U64)q.w[0] | ((U64)q.w[1] << 32);
+  // The mantissa is 53 bits with the leading one implicit, and the exponent field counts from
+  // -1074 as zero. Below that the value is subnormal: the field stays zero, the implicit one is
+  // gone, and the whole mantissa is what is left, so the division is done again in units of the
+  // smallest subnormal - the numerator shifted instead of the denominator, because the
+  // denominator of a tiny decimal is already as wide as the record holds.
+  scale = e + 1075;
+  if (scale < 1) {
+    num2 = num;
+    BigShl(&num2, 1074);
+    BigDivMod(&q, &rem, &num2, &den);
+    BigShl(&rem, 1);
+    c = BigCmpMag(&rem, &den);
+    up = 0;
+    if (c > 0)
+      up = 1;
+    else if (c == 0 && (q.w[0] & 1) != 0)
+      up = 1;
+    if (up) {
+      BigSetI64(&t, 1);
+      BigAdd(&q, &q, &t);
+    }
+    mant = (U64)q.w[0] | ((U64)q.w[1] << 32);
+    b.u = mant;
+    if (neg)
+      b.u = b.u | ((U64)1 << 63);
+    return b.f;
+  }
+  if (scale > 2046)
+    scale = 2046;
+  b.u = ((U64)scale << 52) | (mant & 4503599627370495);
+  if (neg)
+    b.u = b.u | ((U64)1 << 63);
+  return b.f;
+}
+
 #endif

@@ -18,7 +18,7 @@ arithmetic probe.
 | `stdlib/mem.HC` | the arena: `MemInit`, `MemAlloc`, `MemUsed`, `MemLeft`, `MemPeak`, `MemFailures`, `MemMark`, `MemRelease`, `Scratch`/`ScratchBegin`/`ScratchEnd` for a region a pass throws away, and `MemAllocHost`, `MemAllocHostZeroed`, `MemFreeHost` for blocks from the host allocator |
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
-| `stdlib/fmt.HC` | numbers written into a buffer the caller owns: `FmtU64`, `FmtI64`, `FmtI64Pad` (zeros, with the sign in front of them) and `FmtI64Align` (spaces, either side) in any base from 2 to 36, `FmtF64` for a float with a fixed number of places, `FmtF64Exp` for the exponent form and `FmtF64G` for printf's `%g` and `FmtF64Shortest` for the shortest round-trip form, all rounded the way printf rounds, and `FmtDigits`, `FmtMagnitude`, `FmtDigitsIn`, `FmtReverse` underneath them |
+| `stdlib/fmt.HC` | numbers written into a buffer the caller owns: `FmtU64`, `FmtI64`, `FmtI64Pad` (zeros, with the sign in front of them) and `FmtI64Align` (spaces, either side) in any base from 2 to 36, `FmtF64` for a float with a fixed number of places, `FmtF64Exp` for the exponent form and `FmtF64G` for printf's `%g`, `FmtF64Shortest` for the shortest round-trip form and `FmtParseF64` to read decimal text back to the nearest double, all rounded the way printf rounds, and `FmtDigits`, `FmtMagnitude`, `FmtDigitsIn`, `FmtReverse` underneath them |
 | `stdlib/bigint.HC` | whole numbers wider than a register: `Big` (64 limbs of 32 bits, 2048 bits, a sign and a limb count, one fixed record, nothing allocated), `BigInit`, `BigSetI64`, `BigSetU64`, `BigAdd`, `BigSub`, `BigMul`, `BigCmp`, `BigCmpMag`, `BigToStr`, `BigFromStr`, and `BigTrim`, `BigMagnitude`, `BigAddMag`, `BigSubMag`, `BigDivSmall`, `BigDivMod` (whole division, both ways), `BigShl`, `BigShr`, `BigSetPow2`, `BigBits`, `BigBit`, `BigSetBit` underneath |
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`), and `RVec`, the same array holding records inline (`RVecInit`, `RVecReserve`, `RVecPush`, `RVecGet`, `RVecSet`, `RVecIn`, `RVecLen`, `RVecCap`, `RVecSize`, `RVecClear`, `RVecFree`) |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
@@ -147,6 +147,30 @@ form at 16, which is where `repr` switches too. `tests/test_fmtshort.HC` pins th
 and has no C twin, because `printf` cannot spell the shortest form; `verify.sh` names
 `fmt_sweep.py --shortest` as its oracle instead.
 
+`FmtParseF64` reads the other way: decimal text to the nearest double, rounded to even on a
+tie. The digits become a `Big`, the value is that `Big` times a power of ten, and placing it on
+the double's grid is one division - the quotient carries the mantissa and the remainder decides
+the rounding, so nothing is approximated on the way in. The quotient is taken 54 bits wide on
+purpose, one more than the mantissa holds, because the bit that falls off is worth one unit
+where half a unit is the tie. Below the smallest normal the division is done again in units of
+the smallest subnormal, with the numerator shifted rather than the denominator, which is already
+as wide as the record holds.
+
+```
+$ ./fmt_sweep.py --parse
+432 of 432 parsed values agree with float()
+
+$ ./fmt_sweep.py --parse --wide
+462 of 462 parsed values agree with float()
+```
+
+Each value is written as `repr` and as a fixed-point string with six places, read back, and
+written again in its shortest form, so a reader that lands on the wrong double shows up as a
+different string rather than as a number that merely looks close. The wide set covers 5e-324 and
+1.7976931348623157e308, which is where the subnormal branch and the exponent clamp earn their
+keep. `tests/test_fmtparse.HC` pins twelve of those, including a parse that stops at the first
+byte that is not part of a number.
+
 `bigint.HC` is a whole number wider than a register: 64 limbs of 32 bits and a sign, one
 fixed record with nothing allocated. It was 16 limbs until the float writer needed the whole
 range of a double; 2048 bits is about 616 decimal digits, which holds the largest double
@@ -214,6 +238,7 @@ ok   test_fmtfloat (15 lines)
 ok   test_fmtexp (10 lines)
 ok   test_fmtg (11 lines)
 ok   test_fmtshort (13 lines)
+ok   test_fmtparse (12 lines)
 ok   test_lex (171 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
@@ -229,7 +254,7 @@ ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 21 stdlib tests passed
+all 22 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -260,6 +285,7 @@ ok   test_fmtfloat agrees with gcc (15 lines)
 ok   test_fmtexp agrees with gcc (10 lines)
 ok   test_fmtg agrees with gcc (11 lines)
 ok   test_fmtshort: no C twin, checked by fmt_sweep.py --shortest against Python's repr
+ok   test_fmtparse: no C twin, checked by fmt_sweep.py --parse against Python's float()
 ok   test_lex agrees with gcc (171 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
@@ -497,9 +523,9 @@ that it stays fixed.
 - Strings are `U8*` and nothing owns them. A `Str` with a length and an arena-backed
   buffer is the next file, and it is the one a parser will want.
 - No file I/O. `fmt.HC` writes integers in any base and floats four ways - fixed places,
-  exponent form, `%g` at a stated precision, and the shortest round-trip form - exactly, over
-  the whole range of a double. What it does not do is read a float back: there is no `strtod`,
-  so a program cannot parse the text it wrote.
+  exponent form, `%g` at a stated precision, and the shortest round-trip form - and reads
+  decimal text back, all exactly and over the whole range of a double. What it does not do is
+  read or write anything but decimal: no hexadecimal floats, and no infinity or NaN text.
 - `MemAllocHost` and `MemFreeHost` forward to the C ABI's `malloc` and `free` for a block
   that outgrows the pool, and `test_mem` proves it with a 1 MiB block written at its last
   byte. There is no `MemAllocHostZeroed`, and no size accounting on host blocks.

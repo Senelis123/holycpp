@@ -20,7 +20,7 @@ count=0
 # Tests whose oracle is not a C twin. The parsers are checked against the compiler's own
 # parser by parse_check.py over whole files, and the big integers against Python's by
 # bignum_check.py; a C twin would be a second implementation rather than a check on this one.
-twinless="test_parse test_parse_shapes test_bigint test_fmtshort"
+twinless="test_parse test_parse_shapes test_bigint test_fmtshort test_fmtparse"
 
 if [ ! -x "$compiler" ]; then
   echo "no compiler at $compiler - build it first, or set COMPILER"
@@ -38,6 +38,7 @@ for src in "$here"/tests/*.HC; do
         case "$name" in
           test_bigint) oracle="bignum_check.py against Python's integers" ;;
           test_fmtshort) oracle="fmt_sweep.py --shortest against Python's repr" ;;
+          test_fmtparse) oracle="fmt_sweep.py --parse against Python's float()" ;;
           *) oracle="parse_check.py against the compiler" ;;
         esac
         echo "ok   $name: no C twin, checked by $oracle"

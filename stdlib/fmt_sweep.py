@@ -102,6 +102,54 @@ def shortest(values, args):
     return 1 if bad else 0
 
 
+def parse_check(values, args):
+    """FmtParseF64 against float(), over the same decimals written both ways.
+
+    Each value is written as repr and as a fixed-point string with six places, then read back
+    and written again in its shortest form, so a reader that lands on the wrong double shows up
+    as a different shortest form rather than as a number that merely looks close.
+    """
+    texts = []
+    for v in values:
+        texts.append(repr(v))
+        texts.append("%.6f" % v)
+    lines = ['#include "std.HC"', 'U8 b[400];', 'I64 Main()', '{', '  MemInit();']
+    want = []
+    for t in texts:
+        lines.append('  FmtF64Shortest(b, FmtParseF64("%s", NULL));' % t)
+        lines.append('  "%s\\n", b;')
+        text = repr(float(t))
+        if text.endswith(".0"):
+            text = text[:-2]
+        want.append(text)
+    lines += ['  return 0;', '}']
+    with tempfile.TemporaryDirectory(prefix="holycpp-parse-") as work:
+        src = os.path.join(work, "parse.HC")
+        with open(src, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        asm = os.path.join(work, "parse.s")
+        with open(asm, "w") as f:
+            run = subprocess.run([COMPILER, "build", src, "--include", HERE],
+                                 stdout=f, stderr=subprocess.PIPE, text=True)
+        if run.returncode != 0:
+            print("the compiler refused the check: %s" % run.stderr.strip().splitlines()[:2])
+            return 1
+        binary = os.path.join(work, "parse")
+        run = subprocess.run(["gcc", "-no-pie", "-o", binary, asm], capture_output=True, text=True)
+        if run.returncode != 0:
+            print("gcc refused: %s" % run.stderr.strip().splitlines()[:2])
+            return 1
+        got = subprocess.run([binary], capture_output=True, text=True).stdout.splitlines()
+    if len(got) != len(want):
+        print("the program printed %d lines, expected %d" % (len(got), len(want)))
+        return 1
+    bad = [(i, w, g) for i, (w, g) in enumerate(zip(want, got)) if w != g]
+    for i, w, g in bad[:10]:
+        print("differs: %r: float() %s, FmtParseF64 then FmtF64Shortest %s" % (texts[i], w, g))
+    print("%d of %d parsed values agree with float()" % (len(want) - len(bad), len(want)))
+    return 1 if bad else 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--values", type=int, default=200)
@@ -114,6 +162,8 @@ def main(argv):
                     help="check FmtF64G against printf's %%.*g")
     ap.add_argument("--shortest", action="store_true",
                     help="check FmtF64Shortest against Python's repr, the shortest round-trip form")
+    ap.add_argument("--parse", action="store_true",
+                    help="check FmtParseF64 against Python's float() on the same decimal strings")
     args = ap.parse_args(argv[1:])
     places = [int(p) for p in args.places.split(",")]
     if not os.path.exists(COMPILER):
@@ -124,6 +174,8 @@ def main(argv):
         values = values + WIDE
     if args.shortest:
         return shortest(values, args)
+    if args.parse:
+        return parse_check(values, args)
     cases = len(values) * len(places)
     with tempfile.TemporaryDirectory(prefix="holycpp-fmt-") as work:
         src = os.path.join(work, "sweep.HC")
