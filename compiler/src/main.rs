@@ -228,6 +228,7 @@ fn shared_per_dir(
     shared: &std::collections::HashMap<String, Vec<token::Token>>,
     declared: &std::collections::HashSet<String>,
     classes: &std::collections::HashSet<String>,
+    runs_exe: bool,
 ) -> std::collections::HashMap<String, std::collections::HashMap<String, Vec<token::Token>>> {
     let mut by_dir: std::collections::HashMap<
         String,
@@ -262,8 +263,14 @@ fn shared_per_dir(
                 }
             }
             if let Some((_, body)) = best {
-                if share::is_constant_body(body, shared, classes)
-                    || share::is_compile_time_body(name, body)
+                // A define whose body is a `#exe` block reaches this map from every
+                // file that includes the header that writes it, so the directory it
+                // is recorded under is the including file's, not the kernel's. It is
+                // still a compile-time action rather than a value, and a pipeline
+                // that does not run `#exe` must not paste it.
+                let compile_time = share::is_compile_time_body(name, body);
+                if (!compile_time && share::is_constant_body(body, shared, classes))
+                    || (compile_time && runs_exe)
                 {
                     map.insert(name.clone(), body.clone());
                 }
@@ -278,6 +285,7 @@ fn select_shared(
     defined: &std::collections::HashMap<String, Option<Vec<token::Token>>>,
     declared: &std::collections::HashSet<String>,
     classes: &std::collections::HashSet<String>,
+    runs_exe: bool,
 ) -> std::collections::HashMap<String, Vec<token::Token>> {
     let mut shared: std::collections::HashMap<String, Vec<token::Token>> =
         std::collections::HashMap::new();
@@ -300,6 +308,16 @@ fn select_shared(
             continue;
         }
         if let Some(body) = body {
+            // `#define __DATE__ #exe{StreamPrint("\"%D\"",Now);}` is a macro whose
+            // body is a compile-time block, not a value: it is worth sharing only
+            // where the pipeline runs `#exe` afterwards. `project` parses the tree as
+            // one program and never runs one, so pasting this body into
+            // `Demo/Directives.HC`'s `__DATE__` left a `#` where an expression
+            // belongs. There the name stays unresolved and counted, which is what it
+            // is in a pipeline that cannot answer it.
+            if !runs_exe && share::is_compile_time_body(name, body) {
+                continue;
+            }
             if !body.is_empty() {
                 candidates.push((name, body));
             }
@@ -468,9 +486,9 @@ fn project(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // file declares it as anything, and its body is a literal. Sharing every macro
     // broke about fifty files twice, and this is the shape that survived: what is
     // shared is a number, not code.
-    let shared = select_shared(&defined, &declared, &classes);
+    let shared = select_shared(&defined, &declared, &classes, false);
 
-    let project_shared = shared_per_dir(&defined_dirs, &shared, &declared, &classes);
+    let project_shared = shared_per_dir(&defined_dirs, &shared, &declared, &classes, false);
     for (path, src, tokens) in &sources {
         let dir = tree_dir(path);
         let map = project_shared.get(&dir).unwrap_or(&shared);
@@ -703,7 +721,7 @@ fn build_file(path: &str, search: &[std::path::PathBuf]) -> ExitCode {
         }
         if !files.is_empty() {
             let dir = tree_dir(path);
-            let (by_tree, by_dir, preludes, _classes) = tree_context(&files, search);
+            let (by_tree, by_dir, preludes, _classes) = tree_context(&files, search, true);
             shared = by_dir.get(&dir).cloned().unwrap_or(by_tree);
             if let Some(found) = preludes.get(&dir) {
                 prelude = found.clone();
@@ -1031,6 +1049,7 @@ fn collect(dir: &str, out: &mut Vec<String>) -> std::io::Result<()> {
 fn tree_context(
     paths: &[String],
     search: &[std::path::PathBuf],
+    runs_exe: bool,
 ) -> (
     std::collections::HashMap<String, Vec<token::Token>>,
     std::collections::HashMap<String, std::collections::HashMap<String, Vec<token::Token>>>,
@@ -1124,9 +1143,9 @@ fn tree_context(
             }
         }
     }
-    let shared = select_shared(&defined, &declared, &classes);
+    let shared = select_shared(&defined, &declared, &classes, runs_exe);
 
-    let shared_by_dir = shared_per_dir(&defined_dirs, &shared, &declared, &classes);
+    let shared_by_dir = shared_per_dir(&defined_dirs, &shared, &declared, &classes, runs_exe);
 
     // A second pass with the tree's constants pasted in, so `DefinePrint` calls can
     // be folded: their expressions are written in terms of shared constants like
@@ -1268,7 +1287,7 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     // The constants the whole tree agrees on, so a file compiled on its own still
     // sees what TempleOS would have shown it. This is the same rule `project`
     // uses, and it is what turns "one file alone" into "one file in its system".
-    let (shared, shared_by_dir, preludes, classes) = tree_context(&paths, &search);
+    let (shared, shared_by_dir, preludes, classes) = tree_context(&paths, &search, true);
     let (mut read, mut parsed, mut checked, mut built) = (0usize, 0usize, 0usize, 0usize);
     let mut first_exe_failure: Option<String> = None;
     let clock = ct::Clock::from_env_or_now();
