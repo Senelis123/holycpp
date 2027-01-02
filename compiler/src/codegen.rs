@@ -2332,10 +2332,17 @@ impl Codegen {
                     return false;
                 }
                 self.out.push_str("  push rax\n");
+                // The base address is on the stack while the index runs, and an index
+                // can be a call: `arr[printf("xy\n") % 2].x` put the base on the stack,
+                // then entered `printf` with rsp eight bytes off sixteen, and the
+                // program died on an aligned move with nothing printed. The push is
+                // counted now, so a call inside an index pads against it.
+                self.stack_extra += 1;
                 self.expr(index);
                 let _ = writeln!(self.out, "  mov rcx, {}", size);
                 self.out
                     .push_str("  imul rax, rcx\n  pop rcx\n  add rax, rcx\n");
+                self.stack_extra -= 1;
                 true
             }
             // `*ptr = x`: the value of the pointer is the address.
@@ -3050,8 +3057,10 @@ impl Codegen {
                             next += 1;
                             self.expr(low);
                             self.out.push_str("  push rax\n");
+                            self.stack_extra += 1;
                             self.expr(high);
                             self.out.push_str("  mov r9, rax\n  pop r8\n");
+                            self.stack_extra -= 1;
                             let _ = writeln!(self.out, "  mov rcx, [rbp{}]", slot);
                             self.out
                                 .push_str("  mov rdx, rcx\n  sub rdx, r8\n  sub r9, r8\n");
