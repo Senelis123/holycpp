@@ -740,9 +740,27 @@ def wrap_c(body):
                   lambda m: "typedef struct\n{\n%s\n} %s;" % (m.group(2), m.group(1)),
                   body, flags=re.S)
     # A HolyC print statement is C's `printf` with the same arguments, so each
-    # generated print line becomes the C twin of itself.
+    # generated print line becomes the C twin of itself. The integers are `long`
+    # on the C side, and C's `%d` reads a 32-bit `int`: HolyC's `%d` is 64-bit
+    # (TempleOS `Kernel/StrPrint.HC`), so the twin's format is widened to `%ld`
+    # the way the compiler widens the HolyC side. Without this the twin printed
+    # the low half of the value and the two sides disagreed on nothing real.
+    def widen(fmt):
+        out = []
+        i = 0
+        while i < len(fmt):
+            if fmt[i] == '%' and i + 1 < len(fmt) and fmt[i + 1] == '%':
+                out.append('%%')
+                i += 2
+            elif fmt[i] == '%' and i + 1 < len(fmt) and fmt[i + 1] in 'duxX':
+                out.append('%l' + fmt[i + 1])
+                i += 2
+            else:
+                out.append(fmt[i])
+                i += 1
+        return ''.join(out)
     body = re.sub(r'^(\s*)"([^"]*)",\s*(.+);\s*$',
-                  lambda m: '%sprintf("%s", %s);' % (m.group(1), m.group(2), m.group(3)),
+                  lambda m: '%sprintf("%s", %s);' % (m.group(1), widen(m.group(2)), m.group(3)),
                   body, flags=re.M)
     return "\n".join(head) + "\n" + body.replace("I64 main()", "int main()") + "\n"
 
