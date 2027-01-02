@@ -781,6 +781,15 @@ checker had already stopped saying it. One rule in two places drifted apart; `is
 declaration, then the kernel's, then the nearest neighbour. The refusal count fell from 949 to
 946 and the eight `field miss: class=U32 field=font` lines in `HOLYC_DEBUG_MEMBERS` are gone.
 
+A field of an assignment is the same value one step further. `(q = mk(7,8)).x` was refused with
+"this class value needs a variable, a field, an element or a call that returns one", because the
+spill that gives a class in registers an address covered a call and a conditional but not an
+assignment; an assignment leaves the assigned class in rax:rdx for a chain to read, so it needs
+the same spill. `probes/l37.HC` puts it beside a call inside another call's arguments, a call
+inside an array index inside a printf argument, a `while` condition with a side effect, and a
+recursion through a function pointer; all of it now agrees with gcc line for line, and the sweep
+is 630 pass, 0 refused, 12 skipped.
+
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
 507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
