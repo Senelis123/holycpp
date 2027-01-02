@@ -212,6 +212,19 @@ impl Codegen {
                 ),
             },
             Expr::Index { .. } => {
+                // An element that is itself an array is a row, and a row is its own
+                // address: `P g[2][3]; P *row = g[1];` loaded the first field of
+                // `g[1][0]` as if it were a pointer, so `row[2].y` read through 0 and
+                // segfaulted. The element's dimensions are what tell it apart from a
+                // plain element, which is a load.
+                let is_row = self
+                    .expr_type(expr)
+                    .map(|t| t.array.is_some() || !t.more.is_empty())
+                    .unwrap_or(false);
+                if is_row {
+                    self.lvalue_addr(expr);
+                    return;
+                }
                 let size = self.expr_type(expr).map(|t| size_of(&t)).unwrap_or(8);
                 // A four-byte load is signed or unsigned by its own type: reading
                 // `U32 v=4000000000` with a sign extension gave -294967296, and a
