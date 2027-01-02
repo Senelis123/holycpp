@@ -12,7 +12,7 @@
 use std::fmt::Write as _;
 
 use crate::ast::*;
-use crate::token::Span;
+use crate::token::{Kind, Span, Token};
 
 mod expr;
 
@@ -3474,6 +3474,12 @@ impl Codegen {
             // compile-time line: it has already done its work, so it emits nothing.
             Stmt::Directive { .. } => {}
             Stmt::Empty => {}
+            // `asm { MOV RAX,5; }` is stage one of the assembler: the plain instructions
+            // the corpus writes inline, translated to the Intel syntax this backend
+            // already emits. Anything outside the subset is refused by name - a wrong
+            // instruction is worse than a refusal, and a block that clobbered rsp or rbp
+            // would corrupt the frame this backend builds.
+            Stmt::Asm(tokens) => self.asm_block(tokens),
             other => {
                 self.error(
                     self.span_of(other),
@@ -3481,6 +3487,161 @@ impl Codegen {
                 );
             }
         }
+    }
+
+    /// One `asm { ... }` block, stage one. The instructions are emitted as written, in
+    /// the Intel syntax the whole file already uses. The subset is deliberately small
+    /// and every other shape is refused by name, because a silently wrong instruction
+    /// is the one outcome worse than a refusal:
+    ///   * MOV, ADD, SUB, XOR, AND, OR, CMP with two operands, PUSH, POP, INC, DEC, NEG,
+    ///     NOT, CALL with one, NOP and LEAVE with none;
+    ///   * an operand may be a named register, an integer immediate, or a symbol;
+    ///   * no memory operands (`[rax]`, `8[rbp]`), no `&name`, no data directives, no
+    ///     segments, no macros, no labels;
+    ///   * nothing writes rsp or rbp: the frame this backend builds would be gone.
+    fn asm_block(&mut self, tokens: &[Token]) {
+        let mut start = 0;
+        while start < tokens.len() {
+            let mut end = start;
+            while end < tokens.len() && tokens[end].kind != Kind::Semicolon {
+                end += 1;
+            }
+            let line = &tokens[start..end];
+            start = end + 1;
+            if line.is_empty() {
+                continue;
+            }
+            let name = line[0].text.to_ascii_uppercase();
+            let arity = match name.as_str() {
+                "NOP" | "LEAVE" => 0,
+                "PUSH" | "POP" | "INC" | "DEC" | "NEG" | "NOT" | "CALL" => 1,
+                "MOV" | "ADD" | "SUB" | "XOR" | "AND" | "OR" | "CMP" => 2,
+                _ => {
+                    self.error(
+                        Span::default(),
+                        format!(
+                            "the asm block uses `{}`, which this backend does not write yet",
+                            line[0].text
+                        ),
+                    );
+                    return;
+                }
+            };
+            let mut operands: Vec<&[Token]> = Vec::new();
+            if arity > 0 {
+                let mut current = 1;
+                let mut i = 1;
+                while i <= line.len() {
+                    if i == line.len() || line[i].kind == Kind::Comma {
+                        operands.push(&line[current..i]);
+                        current = i + 1;
+                    }
+                    i += 1;
+                }
+            } else if line.len() > 1 {
+                // `NOP 5` is not a NOP with an operand this backend writes.
+                operands.push(&line[1..]);
+            }
+            if operands.len() != arity {
+                self.error(
+                    Span::default(),
+                    format!(
+                        "the asm instruction `{}` takes {} operand(s), and this block writes {}",
+                        line[0].text,
+                        arity,
+                        operands.len()
+                    ),
+                );
+                return;
+            }
+            let mut text = String::new();
+            for (n, op) in operands.iter().enumerate() {
+                match self.asm_operand(op) {
+                    Some(written) => {
+                        // The first operand of a two-operand instruction is where the
+                        // value goes: rsp and rbp hold this backend's frame.
+                        if n == 0 && (written == "rsp" || written == "rbp") {
+                            self.error(
+                                Span::default(),
+                                format!(
+                                    "the asm block writes `{}`, and this backend's frame lives there",
+                                    written
+                                ),
+                            );
+                            return;
+                        }
+                        if !text.is_empty() {
+                            text.push_str(", ");
+                        }
+                        text.push_str(&written);
+                    }
+                    None => return,
+                }
+            }
+            let _ = writeln!(
+                self.out,
+                "  {}{}",
+                name.to_ascii_lowercase(),
+                if text.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", text)
+                }
+            );
+        }
+    }
+
+    /// One asm operand, or a refusal naming what was written. See `asm_block`.
+    fn asm_operand(&mut self, tokens: &[Token]) -> Option<String> {
+        if tokens.len() == 1 {
+            let token = &tokens[0];
+            if token.kind == Kind::Ident {
+                let lower = token.text.to_ascii_lowercase();
+                if is_register_name(&lower) {
+                    return Some(lower);
+                }
+                return Some(symbol(&token.text));
+            }
+            if token.kind == Kind::Int {
+                let written = token.text.replace('_', "");
+                let reads = if let Some(hex) = written
+                    .strip_prefix("0x")
+                    .or_else(|| written.strip_prefix("0X"))
+                {
+                    i64::from_str_radix(hex, 16).is_ok() || u64::from_str_radix(hex, 16).is_ok()
+                } else {
+                    written.parse::<i64>().is_ok() || written.parse::<u64>().is_ok()
+                };
+                if reads {
+                    return Some(written);
+                }
+                self.error(
+                    Span::default(),
+                    format!(
+                        "the asm block uses the number `{}`, which this backend does not read",
+                        token.text
+                    ),
+                );
+                return None;
+            }
+            self.error(
+                Span::default(),
+                format!(
+                    "the asm block uses `{}` as an operand, which this backend does not write yet",
+                    token.text
+                ),
+            );
+            return None;
+        }
+        let written: String = tokens.iter().map(|t| t.text.as_str()).collect();
+        self.error(
+            Span::default(),
+            format!(
+                "the asm block uses the operand `{}`, which this backend does not write yet",
+                written
+            ),
+        );
+        None
     }
 
     fn span_of(&self, _stmt: &Stmt) -> Span {
