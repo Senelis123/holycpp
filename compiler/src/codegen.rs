@@ -484,6 +484,56 @@ impl Codegen {
         }
     }
 
+    /// Store a brace list into the fields of one class at `base`, in order, descending
+    /// into a field that is itself a class. `Q q={1,mk(4)};` and `Q r={2,{f(10),f(20)}};`
+    /// are both this shape. Answers false for anything it does not write, so the caller
+    /// keeps its refusal.
+    fn store_fields(&mut self, ty: &Type, list: &[Expr], base: i32) -> bool {
+        let layout = match self.fields_of(&ty.base).cloned() {
+            Some(layout) => layout,
+            None => return false,
+        };
+        let mut k = 0;
+        for (_, foff, fty) in layout.iter() {
+            if k >= list.len() {
+                return true;
+            }
+            let dst = base + *foff as i32;
+            let is_class =
+                fty.pointers == 0 && fty.array.is_none() && self.layouts.contains_key(&fty.base);
+            if is_class {
+                match &list[k] {
+                    Expr::Init(inner) => {
+                        if !self.store_fields(fty, inner, dst) {
+                            return false;
+                        }
+                    }
+                    item => {
+                        let size = self.size_of_ty(fty);
+                        if size <= 0 {
+                            return false;
+                        }
+                        self.lvalue_from = "decl-memory";
+                        if !self.value_addr(item) {
+                            return false;
+                        }
+                        self.copy_mem(("rbp", dst as i64), ("rax", 0), size);
+                    }
+                }
+                k += 1;
+                continue;
+            }
+            let fw = self.size_of_ty(fty).max(1) as i32;
+            if !matches!(fw, 1 | 4 | 8) {
+                return false;
+            }
+            self.expr(&list[k]);
+            k += 1;
+            self.store_width(dst, fw);
+        }
+        k == list.len()
+    }
+
     /// A local brace initialiser whose values are not constants: `I64 a[4]={f(1),f(2)};`,
     /// `P q={f(10),f(20)};`, `P g[2]={mk(1),mk(4)};`. C runs these, so each value is
     /// evaluated in source order and stored into the frame slot the declaration already
@@ -520,26 +570,10 @@ impl Codegen {
             return true;
         }
         let size = width as i64;
-        // A list of class values: each one is copied into its own element, which is what
-        // `P g[2]={mk(1),mk(4)};` means.
-        let items_are_classes = list.iter().all(|i| {
-            self.expr_type(i)
-                .map(|t| t.pointers == 0 && t.array.is_none() && self.layouts.contains_key(&t.base))
-                .unwrap_or(false)
-        });
-        if items_are_classes {
-            if list.len() > count {
-                return false;
-            }
-            for (i, item) in list.iter().enumerate() {
-                let at = off + i as i32 * width;
-                self.lvalue_from = "decl-memory";
-                if !self.value_addr(item) {
-                    return false;
-                }
-                self.copy_mem(("rbp", at as i64), ("rax", 0), size);
-            }
-            return true;
+        // One class, not an array of them: the list is its fields, and a field that is a
+        // class takes a brace list or a class value of its own.
+        if ty.array.is_none() {
+            return self.store_fields(&element, list, off);
         }
         let layout = match self.fields_of(&element.base).cloned() {
             Some(layout) => layout,
@@ -549,44 +583,50 @@ impl Codegen {
             .iter()
             .map(|(_, _, fty)| self.size_of_ty(fty).max(1) as i32)
             .collect();
-        // A nested class field, or a partial word, is not a store this writes.
-        if field_widths.iter().any(|w| !matches!(w, 1 | 4 | 8)) {
-            return false;
-        }
-        // One brace per element: `P g[2]={{f(1),f(2)},{f(3),f(4)}};`.
-        let all_braces = list.iter().all(|i| matches!(i, Expr::Init(_)));
-        if all_braces {
-            if list.len() > count {
-                return false;
-            }
-            for (e, item) in list.iter().enumerate() {
-                let Expr::Init(inner) = item else { return false };
-                if inner.len() > layout.len() {
-                    return false;
-                }
-                let at = off + e as i32 * width;
-                for (j, value) in inner.iter().enumerate() {
-                    self.expr(value);
-                    let dst = at + layout[j].1 as i32;
-                    self.store_width(dst, field_widths[j]);
-                }
-            }
-            return true;
-        }
-        if list.iter().any(|i| matches!(i, Expr::Init(_))) {
-            return false;
-        }
-        // Fields in order across the elements: `P q={f(10),f(20)};`, `P g[2]={1,2,3,4};`.
+        // Each element is its own shape: a class value, a brace list, or scalars filling
+        // its fields in order. `P g[2]={mk(1),{f(4),f(5)}};` mixes the first two.
         let mut k = 0;
         for e in 0..count {
             let at = off + e as i32 * width;
-            for (j, (_, foff, _)) in layout.iter().enumerate() {
-                if k >= list.len() {
-                    return true;
+            if k >= list.len() {
+                return true;
+            }
+            match &list[k] {
+                Expr::Init(inner) => {
+                    if !self.store_fields(&element, inner, at) {
+                        return false;
+                    }
+                    k += 1;
                 }
-                self.expr(&list[k]);
-                k += 1;
-                self.store_width(at + *foff as i32, field_widths[j]);
+                item if self
+                    .expr_type(item)
+                    .map(|t| {
+                        t.pointers == 0
+                            && t.array.is_none()
+                            && self.layouts.contains_key(&t.base)
+                    })
+                    .unwrap_or(false) =>
+                {
+                    self.lvalue_from = "decl-memory";
+                    if !self.value_addr(item) {
+                        return false;
+                    }
+                    self.copy_mem(("rbp", at as i64), ("rax", 0), size);
+                    k += 1;
+                }
+                _ => {
+                    if field_widths.iter().any(|w| !matches!(w, 1 | 4 | 8)) {
+                        return false;
+                    }
+                    for (j, (_, foff, _)) in layout.iter().enumerate() {
+                        if k >= list.len() {
+                            return true;
+                        }
+                        self.expr(&list[k]);
+                        k += 1;
+                        self.store_width(at + *foff as i32, field_widths[j]);
+                    }
+                }
             }
         }
         k == list.len()
@@ -2750,6 +2790,16 @@ impl Codegen {
                 if ty.pointers == 0 && matches!(ty.array, None | Some(0)) {
                     if let Some(Expr::Str(text)) = &d.init {
                         ty.array = Some(text.as_bytes().len() + 1);
+                    }
+                    // `I64 a[]={f(1),f(2),f(3)};` is as long as its list. The frame slot was
+                    // sized from an array of no length, so the stores ran past it.
+                    if let Some(Expr::Init(list)) = &d.init {
+                        if !list.is_empty()
+                            && ty.array == Some(0)
+                            && !self.layouts.contains_key(&ty.base)
+                        {
+                            ty.array = Some(list.len());
+                        }
                     }
                 }
                 let size = self.size_of_ty(&ty);
