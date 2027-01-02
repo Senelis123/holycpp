@@ -1043,6 +1043,21 @@ fn a_conditional_with_one_float_branch_is_a_float() {
 }
 
 #[test]
+fn a_dereferenced_function_pointer_is_called_by_its_address() {
+    // `(*fp)(x)` is `fp(x)`: dereferencing a function pointer gives the function, and
+    // the function's value is its address. Emitting the load read the first eight
+    // bytes of the function's own code as an address and called that, so
+    // `(*f.fp)(4)` segfaulted.
+    let a = asm("class F\n{\n  I64 (*fp)(I64);\n  I64 tag;\n};\nI64 twice(I64 v)\n{\n  return v*2;\n}\nI64 G()\n{\n  F f;\n  f.fp=twice;\n  return (*f.fp)(4);\n}\n");
+    assert!(a.contains("lea rax, [rip+twice]"), "{}", a);
+    let calls = a.matches("call r11").count();
+    assert_eq!(calls, 1, "{}", a);
+    // The old shape read through rax twice - once for the pointer, once for the
+    // function's own code - and called whatever that was.
+    assert!(!a.contains("mov rax, [rax]\n  mov rax, [rax]"), "{}", a);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
