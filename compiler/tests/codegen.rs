@@ -1773,3 +1773,30 @@ fn an_asm_block_overrides_the_segment() {
     let (_, errs) = compile(&program("I64 f()\n{\n  asm { MOV RAX,FS:RDX; }\n  return 0;\n}\n"));
     assert!(!errs.is_empty(), "a segment on a register was not refused: {:?}", errs);
 }
+
+#[test]
+fn an_asm_block_takes_one_instruction_per_line() {
+    // The lexer drops newlines, so a block written the corpus's way - one instruction per
+    // line and no `;` anywhere - used to arrive as a single statement, whose second word
+    // looked like an operand of the first. The line now comes from the tokens' own
+    // positions, and a line ending in a comma carries on, which is how the corpus writes
+    // the 23 operand lists it wraps. `probes/l92.HC` has no `;` in its block at all and
+    // prints `work=166 shift1=12` like its C twin.
+    let a = asm("I64 g;\nI64 f()\n{\n  asm {\n    MOV RAX,&g\n    MOV U64 [RAX],6\n    IMUL RAX,RAX\n    SHL1 RAX\n    LOCK\n    INC U64 [RAX]\n  }\n  return g;\n}\n");
+    let body = &a[a.find("f:").expect("no f")..];
+    assert!(body.contains("mov qword ptr [rax], 6"), "{}", a);
+    assert!(body.contains("imul rax, rax"), "{}", a);
+    // `SHL1` is the shift by one with the count left out, and `LOCK` is a line of its own
+    // that GNU as applies to the instruction after it.
+    assert!(body.contains("shl rax, 1"), "{}", a);
+    assert!(body.contains("  lock\n"), "{}", a);
+    assert!(body.contains("inc qword ptr [rax]"), "{}", a);
+    // The flags push is written `PUSHFD` and the table gives it the 32-bit operand size,
+    // which in long mode is a 16-bit push: this backend will not guess which is meant.
+    let (_, errs) = compile(&program("I64 f()\n{\n  asm { PUSHFD; }\n  return 0;\n}\n"));
+    assert!(
+        errs.iter().any(|e| e.message.contains("will not guess")),
+        "{:?}",
+        errs
+    );
+}
