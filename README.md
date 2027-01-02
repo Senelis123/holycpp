@@ -752,12 +752,12 @@ never pasted next to a string literal, where it would stop being text, and never
 dot, where it names a field rather than a macro. A file also sees the classes written next to it before the rest of the tree, because
 several programs define the same class name differently: `Unit` is a checkers piece in one
 app and a soldier in another, and `MySpring` is defined in six files. On the full mirror
-that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 880 classes,
-1,507 globals, 49,448 checked calls and 87,549 checked member accesses, in about seven
+that is 507 files, 1,599,427 tokens, 13,118 top-level items, 8,320 functions, 880 classes,
+1,512 globals, 49,995 checked calls and 87,687 checked member accesses, in about seven
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
-on its own, in about twelve. 496 of
-the 507 files parse, 0 semantic errors are reported, and the backend refuses
-946 constructs. The largest single group in both is no longer the duplicate class names -
+on its own, in about twelve. All 507 files parse in project mode, 0 semantic errors are
+reported, and the backend refuses
+951 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
@@ -959,8 +959,22 @@ stores a brace list into it, and each element of an array of classes may be its 
 What is still refused is a field of a class that is itself not constant in a form this does not
 write, and a list longer than the class has fields. `probes/l66.HC` holds the nested field with
 its C twin (exit 33) and `probes/l67.HC` the unsized array and the mixed list (exit 0), both
-printing what gcc prints. The probe sweep is 660 pass, 0 fail, 12 skipped, the codegen tests
-are 151, and the compiled count is still 391.
+printing what gcc prints.
+
+A field that is an array of scalars takes its own brace list - `A s={7,{f(1),f(2),f(3)}};` -
+and an unsized array of classes takes its length from its list. A brace initialiser that fills
+only part of an aggregate writes zeroes over the rest first, because a frame slot holds what was
+there before and C zero-fills: `probes/l68.HC` prints `1 2 0 0 0 0` and `2 4 4 5 0 0` with its C
+twin, exit 0. `probes/l69.HC` holds the array field and the unsized class array, exit 0.
+
+One trap came out of measuring this. A name in the class table is not the same as a class the
+type system has: `KernelA.HH` writes `I64i union I64` and `I32i union I32`, so the table really
+does hold an "I64" of several hundred bytes, and a test that only asked the table took `I64` for
+a class - it read an `I32` field as a class value and refused two initialisers in
+`Demo/GlblVars.HC` that had compiled before. A built-in name is never a class, and the guard is
+one function now. With it the project's refusals are 951, the same as before this work, and the
+counts above are read from the tool on this commit. The probe sweep is 662 pass, 0 fail, 12
+skipped, the codegen tests are 152, the examples are 125, and the compiled count is still 391.
 
 That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
 fifty-two files had globals the backend was zeroing. A pointer slot now takes an address
