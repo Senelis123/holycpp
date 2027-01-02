@@ -1110,6 +1110,16 @@ for that file alone - and that is the honest answer, the same one `TreeCheckers`
 `PopUpRangeI64`. A compiler that guessed a branch of a runtime switch would be inventing the
 program it was handed.
 
+The `asm` blocks are refused for a reason worth writing down as a measurement rather than a
+shrug. Forty files in the mirror carry `asm {}`, forty-seven blocks in all. Handing each block to
+gcc with the three things gcc rejects for syntax fixed - `NAME::` to `NAME:`, `disp[REG]` to
+`[REG+disp]`, `@@05` to `.Lasm05` - leaves **one** file that assembles: `Compiler/PrsStmt.HC`.
+The rest are TempleOS assembler, not x86: `SF_ARG[RBP+1]` in six files, `use16`/`use32`/`use64`
+in six, `DU8`/`DU32`/`DU64` in six, `IMPORT`/`EXPORT` in two, `PUSH_C_REGS` in two, the `shl1`
+pseudo-instruction in three, `align 16,OC_NOP` in two, plus `ret1 8`, a `pushf` with a suffix, and
+operands like `Sin(1.0)*0x100000000`. A pass-through that wrote those out verbatim would produce
+assemblies gcc refuses, which is worse than a refusal that says so.
+
 Every one of those 359 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 The script reads the compiler's summary from a file rather than through a pipe: `head -1`
