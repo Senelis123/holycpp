@@ -827,6 +827,13 @@ count them now - the direct `call <symbol>` and the indirect `call r11` through 
 - and `probes/l43.HC` and `probes/l44.HC` hold the shapes with their C twins: seven printed lines
 and exit 42, the same as gcc. The sweep is 642 pass, 0 refused, 12 skipped.
 
+That sweep compares exit codes, which is what a probe is written to make visible. A sweep that also
+compares printed output separates exactly five probes, and neither group is a fault: `p4`, `p5` and
+`p6` print `F32` values, where this compiler keeps the documented eight-byte `F32` and so prints
+`0.99999999999999989` where C's four-byte float prints `1.0000001192092896`; `l46` and `l49` print
+from two arguments of one call that both have side effects, and C leaves the order of argument
+evaluation unspecified, so the lines come out in the other order with the same values.
+
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
 507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
