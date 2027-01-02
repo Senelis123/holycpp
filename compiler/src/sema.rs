@@ -273,6 +273,15 @@ impl Sema {
     /// namespace and no cross-file rule, and in practice a file that uses `MyMass`
     /// means the `MyMass` written beside it, so the using file wins.
     fn class_for(&self, name: &str) -> Option<ClassInfo> {
+        // A builtin type is not a class, whatever the tree says. `KernelA.HH` writes
+        // `U32i union U32 { ... };` for each width, which is a global variable of an
+        // anonymous union whose tag reuses the builtin's name, and the tag was read
+        // as `class U32`. That phantom class then answered member access on a plain
+        // `U32` value: `text.font` on a `U32 text[...]` array came out as
+        // `U32 has no field font` instead of an unresolved member.
+        if is_builtin_type_name(name) {
+            return None;
+        }
         let variants = self.class_variants.get(name)?;
         if variants.len() == 1 {
             return variants.first().cloned();
@@ -928,6 +937,15 @@ impl Type {
 /// the kernel's own, and `Kernel/KernelC.HH` repeats them as `extern`. `StartOS.HC`
 /// is deliberately not included: it pulls in the build scripts too, and their
 /// globals are not the kernel's.
+/// The names HolyC gives its own types. A class cannot have one of these names: a
+/// declaration that looks like it does is a union tag or a typedef written short.
+fn is_builtin_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "U0" | "U8" | "U16" | "U32" | "U64" | "I8" | "I16" | "I32" | "I64" | "F64" | "Bool"
+    )
+}
+
 fn is_shared_global(file: &str) -> bool {
     // The kernel's globals are in every program, because a program compiles inside
     // the running system, so a name the kernel defines beats a neighbour's. The
