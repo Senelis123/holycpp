@@ -264,6 +264,7 @@ I64 ParseExpr(Parser *p);
 I64 ParsePrimary(Parser *p)
 {
   I64 index;
+  I64 node;
   U8 text[64];
   U8 word[64];
   if (p->tok.kind == TK_NUMBER) {
@@ -316,6 +317,15 @@ I64 ParsePrimary(Parser *p)
       }
     }
     index = ParseExpr(p);
+    // `(a, b)` is a comma expression: the value is the last one, and the compiler reads it, so
+    // the tree keeps every operand rather than only the last.
+    while (ParseAtOp(p, ',')) {
+      ParseNext(p);
+      node = ParseNew(p, ND_BINARY, ',', 0, 0);
+      ParseAddChild(p, node, index);
+      ParseAddChild(p, node, ParseExpr(p));
+      index = node;
+    }
     ParseExpectOp(p, ')', "expected )");
     return index;
   }

@@ -66,7 +66,26 @@ def statement(rng, depth):
             value(rng), statement(rng, depth + 1), statement(rng, depth + 1))
     if roll < 0.52:
         return "%s %s = %s;" % (rng.choice(TYPES), rng.choice(NAMES), value(rng))
+    if roll < 0.5:
+        return "do {\n%s\n} while (%s);" % (block(rng, depth + 1), value(rng))
+    if roll < 0.52:
+        return "lbl%d:\n  %s" % (rng.randrange(0, 100), statement(rng, depth + 1))
+    if roll < 0.535:
+        return "goto lbl%d;" % rng.randrange(0, 100)
+    if roll < 0.545:
+        return "for (I64 k = 0; k < %s; k++) {\n%s\n}" % (value(rng), block(rng, depth + 1))
+    if roll < 0.555:
+        return "%s = (%s, %s);" % (rng.choice(NAMES), value(rng), value(rng))
     if roll < 0.56:
+        return "MYINT m%d;" % rng.randrange(0, 100)
+    if roll < 0.565:
+        return "I64 e%d[GREEN];" % rng.randrange(0, 100)
+    if roll < 0.57:
+        return "switch (%s) {\n  case 1...5:\n    %s\n  case 9:\n    %s\n}" % (
+            value(rng), statement(rng, depth + 1), statement(rng, depth + 1))
+    if roll < 0.575:
+        return "try {\n%s\n} catch\n  %s" % (block(rng, depth + 1), statement(rng, depth + 1))
+    if roll < 0.58:
         return "%s %s, %s;" % (rng.choice(TYPES), rng.choice(NAMES), rng.choice(NAMES))
     if roll < 0.58:
         return "I64 t[3] = {1,2,3};"

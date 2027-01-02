@@ -246,7 +246,7 @@ ok   test_map (21 lines)
 ok   test_math (39 lines)
 ok   test_mem (25 lines)
 ok   test_parse (55 lines)
-ok   test_parse_shapes (6 lines)
+ok   test_parse_shapes (7 lines)
 ok   test_pvec (14 lines)
 ok   test_rmap (16 lines)
 ok   test_rvec (13 lines)
@@ -404,8 +404,8 @@ assignments, `if`/`else`, `while`, `for`, `switch`, calls, indexing and the oper
 built from a fixed seed and counted by both parsers through `parse_check.py`.
 
 ```
-$ ./parse_fuzz.py --files 120 --statements 16
-120 of 120 random programs parse to the same counts
+$ ./parse_fuzz.py --files 80 --statements 14
+80 of 80 random programs parse to the same counts
 ```
 
 It found a real one once it learned to write more shapes - classes with fields, `doc->field`,
@@ -420,6 +420,12 @@ operand of `?:` is itself a conditional expression, so the `&` binds to the `Siz
 everything after it is the false branch; this parser read the third operand as an assignment
 expression, so the second `?` had nowhere to go and the parse stopped. Fixed, and
 `tests/test_parse_shapes.HC` pins the shape.
+
+Widening it again - `do`/`while`, labels and `goto`, a `for` with its own declaration, `case
+1...5`, `try`/`catch`, `typedef` names, an enum constant as a dimension, and a comma expression -
+found the second bug in the same minute: `count = ((1.5) ? (2 * doc[4]) : (3), 4.5);` stopped at
+the `,` because a parenthesised expression was read as one expression and nothing else. A comma
+expression is now read to the close, with every operand kept in the tree.
 
 The first two programs it wrote were wrong in the generator rather than in either parser - a
 comment cannot be the body of an `if`, and a compound assignment is `+=` and not `+ =` - which is

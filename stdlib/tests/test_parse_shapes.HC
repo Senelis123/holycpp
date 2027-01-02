@@ -47,6 +47,9 @@ I64 Main()
   CheckParse("U0 F()\n{\n  I64 a[B*20];\n  a[0]=1;\n}\n", 1, 3, 5);
   // The false branch of a conditional is a conditional expression, so the `&` binds inside it.
   CheckParse("U0 F()\n{\n  j = (1) ? (2) : (3) & (4) ? (5) : (6);\n}\n", 1, 2, 6);
+  // A comma expression inside parentheses: the value is the last operand and the parse carries
+  // on to the close.
+  CheckParse("U0 F()\n{\n  c = ((1.5) ? (2 * d[4]) : (3), 4.5);\n}\n", 1, 2, 7);
   if (fails)
     return 1;
   return 42;
