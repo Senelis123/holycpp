@@ -2046,10 +2046,23 @@ impl<'a> Parser<'a> {
             // name followed by a star or by another name is read as a type.
             let type_argument = self.at(Kind::LParen)
                 && (self.is_type_start(self.peek_at(1))
+                    // `sizeof(union V)`: the declaration keyword is part of the
+                    // type, and reading the paren as an expression failed on the
+                    // keyword. `sizeof(V)` worked, which is how the gap stayed.
+                    || (matches!(
+                        self.peek_at(1),
+                        Kind::KwClass | Kind::KwUnion | Kind::KwEnum
+                    ) && self.peek_at(2) == Kind::Ident)
                     || (self.peek_at(1) == Kind::Ident
                         && matches!(self.peek_at(2), Kind::Star | Kind::Ident)));
             if type_argument {
                 self.bump();
+                if matches!(
+                    self.peek(),
+                    Kind::KwClass | Kind::KwUnion | Kind::KwEnum
+                ) {
+                    self.bump();
+                }
                 let ty = self.parse_type()?;
                 self.expect(Kind::RParen, ")");
                 return Some(Expr::SizeofType(ty));
