@@ -128,7 +128,11 @@ sixteen - and an argument of that type counts as the two registers the C ABI giv
 `return c ? a : b;` was refused as "not a variable" and now hands the two words back the way
 a call's result does. Four probes compare with gcc on assignment, a declaration initialiser,
 a call argument, a return, a nested conditional, a twenty-four byte class and a one-word
-class: same answers, and three backend tests hold the shape.
+class: same answers, and three backend tests hold the shape. A class value that has no
+address of its own - a call's result, or a conditional's - is also spilled into a temporary
+when a field or an element is what is needed: `v[0] = c ? a : b;` and `(c?a:b).x` used to stop
+with "this class value needs a variable, a field, an element or a call that returns one", and
+a fifth probe now agrees with gcc on both.
 
 `examples/abi.sh` checks the calling convention against gcc itself: three programs written
 twice, once in HolyC and once in C, both linked against the same gcc-compiled `examples/abi/lib.c`,
