@@ -1998,7 +1998,28 @@ impl Codegen {
                             None
                         }
                     }),
-                _ => None,
+                // A call through anything else is a call through a function pointer
+                // too: `f.fp(q).x` reads a field of the result of a call made through
+                // a field, and the callee's type is the pointer whose target is the
+                // return type. Without this the field had no type to read and the
+                // statement was refused as a member access it could not resolve.
+                other => {
+                    let t = self.expr_type(other)?;
+                    // `(*fp)(x)`: the deref already left the function's return type,
+                    // so it is not stripped again - `CDocEntry *(*fp)(CDoc *)` returns
+                    // a pointer, and reading it as the class itself made
+                    // `doc=(*fp_doc_put)(Fs)` a class assignment of a smaller target.
+                    if matches!(other, Expr::Unary { op: UnOp::Deref, .. }) {
+                        Some(t)
+                    } else if t.pointers == 1 && t.array.is_none() {
+                        Some(Type {
+                            pointers: 0,
+                            ..t
+                        })
+                    } else {
+                        None
+                    }
+                }
             },
             Expr::Binary { op, lhs, rhs } => match op {
                 BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
