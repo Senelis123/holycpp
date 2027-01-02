@@ -1173,7 +1173,14 @@ so a broken rsp would show, and prints `x=6 y=30 g=6 keep=111` like its C twin; 
 5/5. The corpus count still does not move - 942 refusals, 393 of 507 files - because
 `Adam/Gr/GrAsm.HC` declares four parameters and returns with `RET1 32`, and its functions have
 more than the one statement this stage can read, so it is refused for the shape rather than the
-convention. The probe sweep is 689 pass, 0 refused, 12 skipped, and the backend tests are 165.
+convention. The probe sweep is 689 pass, 0 refused, 12 skipped, and the backend tests are 166.
+
+The address of one of those callees is refused, and that is the point where the convention could
+have gone quietly wrong. The parser lane landed function-pointer typedefs the same hour, so
+`fp = &add2; fp(4,5)` compiles now - and it would have handed the arguments over in registers
+while `add2`'s `RET1 16` took sixteen bytes off a frame they were never put on. A call through a
+pointer has no callee at the call site to know the convention from, so the name may not become an
+address at all: `the address of \`add2\` is taken, and that function drops its own arguments`.
 
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
