@@ -140,6 +140,14 @@ gcc answers 4294967294: the float-to-integer arm of the cast emitted the convers
 nothing after it. Both arms now cut to the target width the same way, and a backend test
 holds the three widths.
 
+A `...` function's extra arguments are eight-byte words, and a class is one only when it is
+exactly eight bytes: the kernel hands `CDate` (`{U32 time; I32 date;}`, eight bytes) to
+`Print` all the time, and that is the value's own bits in one word. A wider class has no word
+to pass - `F(1,p)` for a two-word class wrote the first word, left the second to whatever
+followed it, and `argv[1]` read past the array and answered a number that looked like the
+argument - so a class that is not eight bytes through a `...` list is refused, and the mirror
+keeps its 388 files because every class it passes that way is `CDate`.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
