@@ -814,6 +814,14 @@ No output, exit 139, nothing said at compile time. The base push is counted now,
 range counts the push of its low bound for the same reason. `probes/l42.HC` holds the shape with
 its C twin, and the sweep is 635 pass, 0 refused, 12 skipped.
 
+And a fourth time, in the call's own argument list. `seven(pr(1), 2, 3, 4, 5, 6, 7)` puts one word
+of stack argument on the stack and then evaluates the register arguments, and the first of them is
+a call: the stack-argument pushes, the pad word and the hidden return pointer were not counted
+while the arguments were evaluated, so `pr` was entered eight bytes off sixteen. Both call paths
+count them now - the direct `call <symbol>` and the indirect `call r11` through a function pointer
+- and `probes/l43.HC` and `probes/l44.HC` hold the shapes with their C twins: seven printed lines
+and exit 42, the same as gcc. The sweep is 637 pass, 0 refused, 12 skipped.
+
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
 507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
