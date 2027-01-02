@@ -389,7 +389,7 @@ class Gen:
                              "arrayptr", "callidx",
                              "unionnest", "bitops",
                              "compound", "assignarg", "callinprint",
-                             "swcallptr"])
+                             "swcallptr", "callindex"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -797,6 +797,16 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "callindex" and self.classes:
+                # A class-returning call used as an index: the class comes back in
+                # registers and its field is the subscript.
+                self.emit("I64 cx%d[4] = {7, 8, 9, 10};" % step)
+                self.emit("%s = (%s + cx%d[mkC0(%s & 3, 0).x]) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step,
+                           r.choice(self.ints), MASK32))
+                self.emit("%s = (%s + cx%d[mkC0(mkC0(%s & 3, 0).x & 3, 0).x]) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step,
+                           r.choice(self.ints), MASK32))
             elif kind == "swcallptr" and self.classes:
                 # A switch on a class field of an element a call returned a pointer to.
                 self.emit("gca[0].x = 0;")
