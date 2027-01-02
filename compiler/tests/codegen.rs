@@ -1652,3 +1652,23 @@ fn an_array_field_takes_class_values_with_the_braces_elided() {
         assert!(main.contains(at), "missing {} in {}", at, a);
     }
 }
+
+#[test]
+fn the_power_operator_computes_in_floating_point() {
+    // `2`3` with both operands integers was refused outright. TempleOS computes it in
+    // floating point - `SYS_POW` in `Kernel/KMathA.HC` takes base and exponent as
+    // doubles, answers in rax and truncates with `FISTTP` - so the integers are
+    // converted, libm's `pow` runs, and the result comes back truncated toward zero.
+    // The runtime witness is `probes/l86.HC`, which prints `8 64 512 1 0`, `-8 4 7`,
+    // `81 1024` and the float line like gcc, and exits 8.
+    let a = asm("U0 Main()\n{\n  I64 r = 2`3;\n  \"%d\\n\", r;\n}\n");
+    assert!(a.contains("call pow"), "{}", a);
+    assert!(a.contains("cvtsi2sd xmm0, rax"), "{}", a);
+    assert!(a.contains("cvttsd2si rax, xmm0"), "{}", a);
+    // The call keeps rsp sixteen-byte aligned: the left side of the sum is on the
+    // stack when the power runs, so the call needs a pad word of its own.
+    let b = asm("U0 Main()\n{\n  I64 x = 1;\n  I64 r = x + (2`3);\n  \"%d\\n\", r;\n}\n");
+    let call = b.find("call pow").expect("no pow");
+    assert!(b[..call].contains("sub rsp, 8"), "{}", b);
+    assert!(b[call..].contains("add rsp, 8"), "{}", b);
+}
