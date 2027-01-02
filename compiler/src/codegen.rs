@@ -1947,7 +1947,22 @@ impl Codegen {
             }
             // `a = b` has the type of its target, and `a ? b : c` the type of b.
             Expr::Assign { lhs, .. } => self.expr_type(lhs),
-            Expr::Ternary { then, .. } => self.expr_type(then),
+            // A conditional's type is the one both branches can be read as: a float
+            // branch makes the whole thing a float, and the integer branch is
+            // converted. Reading only the first branch's type sent `c ? 1 : 2.5` to
+            // the caller as an integer, and the double's bits came out as
+            // 4612811918334230528.000000.
+            Expr::Ternary {
+                then, otherwise, ..
+            } => match self.expr_type(then) {
+                Some(t) if t.pointers == 0 && matches!(t.base.as_str(), "F64" | "F32") => Some(t),
+                other => match self.expr_type(otherwise) {
+                    Some(t) if t.pointers == 0 && matches!(t.base.as_str(), "F64" | "F32") => {
+                        Some(t)
+                    }
+                    _ => other,
+                },
+            },
             Expr::Comma(list) => list.last().and_then(|e| self.expr_type(e)),
             // `*p++` is a dereference of the value the increment produced, and that
             // value has the operand's type: without this the pointee width was
