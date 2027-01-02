@@ -949,8 +949,18 @@ elements. A field that is itself a class, or a shape that mixes the forms, keeps
 rather than storing a guess, and a list with more values than the class has fields is refused
 the way gcc refuses it. `probes/l65.HC` holds all three shapes with its C twin - a
 sixteen-byte class array from calls, a brace list from calls, and a twenty-four byte class
-array from calls - printing the same lines and exiting 92 as gcc does. The probe sweep is
-658 pass, 0 fail, 12 skipped, the codegen tests are 150, and the compiled count is still 391.
+array from calls - printing the same lines and exiting 92 as gcc does.
+
+A field that is itself a class is the same shape one level down, and it is written
+recursively now: `Q q={1,mk(4)};` copies a class value into the field, `Q r={2,{f(10),f(20)}};`
+stores a brace list into it, and each element of an array of classes may be its own shape, so
+`P g[2]={mk(1),{f(4),f(5)}};` works. An unsized local array takes its length from the list:
+`I64 a[]={f(1),f(2),f(3)};` used to have a frame slot of no length, and the stores ran past it.
+What is still refused is a field of a class that is itself not constant in a form this does not
+write, and a list longer than the class has fields. `probes/l66.HC` holds the nested field with
+its C twin (exit 33) and `probes/l67.HC` the unsized array and the mixed list (exit 0), both
+printing what gcc prints. The probe sweep is 660 pass, 0 fail, 12 skipped, the codegen tests
+are 151, and the compiled count is still 391.
 
 That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
 fifty-two files had globals the backend was zeroing. A pointer slot now takes an address
