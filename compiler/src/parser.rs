@@ -661,6 +661,7 @@ impl<'a> Parser<'a> {
                 if Self::is_func_flag(self.peek_token().text.as_str())
                     && (matches!(self.peek_at(1), Kind::Ident)
                         || self.is_type_start(self.peek_at(1))
+                        || Self::is_modifier(self.peek_at(1))
                         || self.flag_number_then_type()) =>
             {
                 true
@@ -743,6 +744,15 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `static`, `const`, `extern` and `public`: modifiers that can sit anywhere
+    /// among the attributes in front of a type.
+    fn is_modifier(kind: Kind) -> bool {
+        matches!(
+            kind,
+            Kind::KwStatic | Kind::KwConst | Kind::KwExtern | Kind::KwPublic
+        )
+    }
+
     /// The words HolyC puts in front of a return type that are not types:
     /// `interrupt U0 IntMy40()`, `argpop I64 CallStkGrow(...)`, `_intern`,
     /// `_RET` and `noreg`.
@@ -765,13 +775,19 @@ impl<'a> Parser<'a> {
     /// real type keyword follows them.
     fn skip_modifiers(&mut self) -> Option<i64> {
         let mut interrupt_number = None;
-        while matches!(
-            self.peek(),
-            Kind::KwStatic | Kind::KwConst | Kind::KwExtern | Kind::KwPublic
-        ) {
-            self.bump();
-        }
-        while matches!(self.peek(), Kind::Ident) {
+        // Modifiers and function flags interleave. `public argpop extern I64
+        // CallStkGrow(...)` in KernelC.HH puts the flag between two keyword
+        // modifiers, so one loop consumes both classes: two passes, one for the
+        // keywords and then one for the flags, left `argpop` to be read as the
+        // return type and it reached the backend as a name.
+        loop {
+            if Self::is_modifier(self.peek()) {
+                self.bump();
+                continue;
+            }
+            if !matches!(self.peek(), Kind::Ident) {
+                break;
+            }
             // HolyC's function flags sit in front of the return type and are not
             // types themselves: `interrupt U0 IntMy40()` is an interrupt handler,
             // `argpop I64 CallStkGrow(...)` pops its arguments, and `_intern` and
@@ -779,7 +795,10 @@ impl<'a> Parser<'a> {
             // return type left the whole declaration unparsed.
             let word = self.peek_token().text.clone();
             if Self::is_func_flag(word.as_str()) {
-                if matches!(self.peek_at(1), Kind::Ident) || self.is_type_start(self.peek_at(1)) {
+                if matches!(self.peek_at(1), Kind::Ident)
+                    || self.is_type_start(self.peek_at(1))
+                    || Self::is_modifier(self.peek_at(1))
+                {
                     self.bump();
                     continue;
                 }
