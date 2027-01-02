@@ -174,6 +174,10 @@ pub struct Codegen {
     mem_temps: usize,
     /// How many labels the assembler blocks have named, so each block's labels are its own.
     asm_label_seq: usize,
+    /// A naked function: its body is one asm block that builds its own frame, so this
+    /// backend writes no prologue and no epilogue for it and the block may move rsp and
+    /// rbp. Nothing else may.
+    naked: bool,
 }
 
 impl Default for Codegen {
@@ -223,6 +227,7 @@ impl Codegen {
             hidden_ret: None,
             mem_temps: 0,
             asm_label_seq: 0,
+            naked: false,
         }
     }
 
@@ -2695,6 +2700,40 @@ impl Codegen {
     }
 
     fn function(&mut self, f: &Function, body: &Stmt) -> String {
+        // A naked function: the body is one asm block and that block builds its own frame.
+        // The corpus writes its assembly-only routines that way - `PUSH RBP; MOV RBP,RSP;
+        // ...; POP RBP; RET1 32` - and a prologue of ours in front of that would leave the
+        // stack eight bytes off, so the block's own `RET1 32` would return into the frame
+        // pointer it just popped. Nothing is written here but the label and the block.
+        let sole_asm = match body {
+            Stmt::Asm(tokens) => Some(tokens.as_slice()),
+            Stmt::Block(stmts) if stmts.len() == 1 => match &stmts[0] {
+                Stmt::Asm(tokens) => Some(tokens.as_slice()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(tokens) = sole_asm {
+            if asm_builds_frame(tokens) {
+                self.locals.clear();
+                self.types.clear();
+                self.next_slot = 0;
+                self.user_labels.clear();
+                self.pending_labels.clear();
+                self.current = f.name.clone();
+                self.current_file = f.file.clone();
+                let outer = std::mem::take(&mut self.out);
+                self.naked = true;
+                self.asm_block(tokens);
+                self.naked = false;
+                let body_text = std::mem::replace(&mut self.out, outer);
+                let mut text = String::new();
+                let _ = writeln!(text, ".globl {}", symbol(&f.name));
+                let _ = writeln!(text, "{}:", symbol(&f.name));
+                text.push_str(&body_text);
+                return text;
+            }
+        }
         self.locals.clear();
         // Types are per function too. Keeping them across functions meant a local
         // named `c` typed F64 in one function gave the same name that type in the
@@ -3684,8 +3723,9 @@ impl Codegen {
                 match self.asm_operand(op) {
                     Some(written) => {
                         // The first operand of a two-operand instruction is where the
-                        // value goes: rsp and rbp hold this backend's frame.
-                        if n == 0 && (written == "rsp" || written == "rbp") {
+                        // value goes: rsp and rbp hold this backend's frame. A naked
+                        // function has no frame of ours, so its block may build its own.
+                        if !self.naked && n == 0 && (written == "rsp" || written == "rbp") {
                             self.error(
                                 Span::default(),
                                 format!(
@@ -3720,7 +3760,23 @@ impl Codegen {
             match name.as_str() {
                 "IRET" => mnemonic = "iretq".to_string(),
                 "RETF" => mnemonic = "retfq".to_string(),
-                "RET1" => mnemonic = "ret".to_string(),
+                "RET1" => {
+                    // `RET1 N` is a near return that also drops N bytes of arguments. That
+                    // is the caller's job in the convention this backend's own callers use
+                    // - arguments arrive in registers and the caller pops nothing - so a
+                    // return that pops would take N bytes off the caller's frame.
+                    if self.naked && text.trim() != "0" {
+                        self.error(
+                            Span::default(),
+                            format!(
+                                "the asm block returns with `{}`, and this backend's callers pass their arguments in registers and pop nothing",
+                                text.trim()
+                            ),
+                        );
+                        return;
+                    }
+                    mnemonic = "ret".to_string();
+                }
                 "SHL1" => {
                     mnemonic = "shl".to_string();
                     implied = Some("1");
@@ -4745,6 +4801,61 @@ pub fn size_of(ty: &Type) -> i64 {
 /// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
+/// Whether a block builds a frame the way a routine does: `PUSH RBP`, then `MOV RBP,RSP`,
+/// and a `POP RBP` after it. Only that shape makes its function naked, because only that
+/// shape leaves the caller's frame as it found it. A block that writes `rsp` or `rbp` some
+/// other way - `MOV RSP,5` - is not a frame and stays refused by the ordinary rule, which is
+/// the one thing that keeps a block from destroying the stack under its own function.
+fn asm_builds_frame(tokens: &[Token]) -> bool {
+    let mut pushed = false;
+    let mut set = false;
+    let mut popped = false;
+    let mut i = 0;
+    while i < tokens.len() {
+        // One statement: up to a `;` or the end of its line, the way `asm_block` reads it.
+        let mut end = i;
+        while end < tokens.len() && tokens[end].kind != Kind::Semicolon {
+            if end > i
+                && tokens[end].span.start.line != tokens[end - 1].span.end.line
+                && (tokens[end - 1].kind != Kind::Comma || asm_label(tokens, end).is_some())
+            {
+                break;
+            }
+            end += 1;
+        }
+        let mut line = &tokens[i..end];
+        while let Some((_, used)) = asm_label(line, 0) {
+            line = &line[used..];
+        }
+        if line.len() == 2 && is_name(&line[1]) {
+            let name = line[0].text.to_ascii_uppercase();
+            let operand = line[1].text.to_ascii_lowercase();
+            if name == "PUSH" && operand == "rbp" {
+                pushed = true;
+            } else if name == "POP" && operand == "rbp" {
+                popped = true;
+            }
+        }
+        if line.len() == 4 && is_name(&line[1]) && line[2].kind == Kind::Comma {
+            let name = line[0].text.to_ascii_uppercase();
+            if name == "MOV"
+                && line[1].text.eq_ignore_ascii_case("RBP")
+                && line[3].text.eq_ignore_ascii_case("RSP")
+            {
+                set = true;
+            }
+        }
+        // A statement ends at a `;` or at the start of the next line, and only the `;`
+        // is consumed with it.
+        i = if end < tokens.len() && tokens[end].kind == Kind::Semicolon {
+            end + 1
+        } else {
+            end
+        };
+    }
+    pushed && set && popped
+}
+
 /// The bytes of a string literal as the source wrote it: the quotes come off and the
 /// escapes this language has are decoded, which is what `parser::unescape` does for a
 /// string in an expression. A data directive has to write the same bytes the string would
