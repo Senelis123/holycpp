@@ -1029,6 +1029,53 @@ its own global for `text` and does not use the rule the checker uses. It does no
 up in the full mirror's top refusals, but it is there in the reduction and it belongs
 to whoever owns `codegen.rs`.
 
+## 2027-01-02 (eleventh step): a macro whose body is a compile-time block
+
+`holycpp project` reported one file that failed to read or parse, and it had been
+there for a while: `Demo/Directives.HC: 3:17: expected an expression, found "#"`.
+The line is `"Date\t:%s\n",__DATE__;`. `Kernel/KernelA.HH:2035` writes
+
+```
+#define __DATE__ #exe{StreamPrint("\"%D\"",Now);}
+```
+
+which is a macro whose body is a compile-time block, not a value. `holycpp files`
+runs `#exe` blocks after expansion, so there the paste is right: the block runs at
+the use site and prints the date. `project` parses the tree as one program and never
+runs one, so the paste left a `#` where an expression belongs.
+
+It is shared from two places, and both needed the same rule. `select_shared` decides
+which names are constants for the whole tree, and `shared_per_dir` adds the names a
+file's own directory (or one above it) defines. The second one is where it survived
+the first fix: a define is recorded against the directory of every file that
+*includes* the header that writes it, so `__DATE__` arrived under `Demo` even though
+the kernel writes it. Both now take `runs_exe` and keep a compile-time body only
+where the pipeline runs `#exe` afterwards. Where it does not, the name stays
+unresolved and counted, which is what it honestly is in a pipeline that cannot
+answer it.
+
+Measured at `bbf7284` plus this change, same-commit binaries, the 507-file mirror:
+
+```
+holycpp project <mirror>       before              after
+  files failed to read/parse   1                   0
+  items                        13118               13120
+  functions                    8320                8321
+  unresolved names             1406                1411
+  backend refusals             949                 951
+```
+
+The two items are `Directives.HC`'s function and its trailing `Directives;` decl,
+which were missing from the merged program while the file failed. The five extra
+unresolved names are that file's `__CMD_LINE__`, `__DATE__`, `__FILE__`, `__LINE__`
+and `__TIME__`, one use each: names this pipeline cannot answer, counted rather than
+guessed. Absolute
+and relative spellings of the tree now agree exactly. `holycpp files` (496
+type-checked, 391 compiled) and `holycpp corpus` (507/507, 0 failed) do not move.
+
+There is a test: `tests/prelude.rs` builds the two-file tree and asserts the report's
+failed-file count is zero.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
