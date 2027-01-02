@@ -222,6 +222,13 @@ class Gen:
         self.emit("F64 gfarr[3];")
         self.lines.append("")
         if nclasses > 0:
+            # A pointer to a class, returned from a call: a switch on a field of what it
+            # points at reaches the field through the returned address.
+            self.emit("C0 *rowp(I64 i)")
+            self.emit("{")
+            self.emit("  return &gca[i & 1];")
+            self.emit("}")
+        if nclasses > 0:
             # A class value returned from a recursive call: the frame of the recursive
             # step holds a class argument and a class local at the same time.
             # A two-word class argument in the sixth slot: the first word takes the
@@ -377,7 +384,8 @@ class Gen:
                              "sdivfield", "callmember",
                              "arrayptr", "callidx",
                              "unionnest", "bitops",
-                             "compound", "assignarg", "callinprint"])
+                             "compound", "assignarg", "callinprint",
+                             "swcallptr"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -785,6 +793,25 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "swcallptr" and self.classes:
+                # A switch on a class field of an element a call returned a pointer to.
+                self.emit("gca[0].x = 0;")
+                self.emit("gca[1].x = 1;")
+                self.emit("switch (rowp(%s & 1)->x)" % r.choice(self.ints))
+                self.emit("{")
+                self.emit("  case 0:")
+                self.emit("    %s = (%s + 13) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("  case 1:")
+                self.emit("    %s = (%s + rowp(1)->y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("  default:")
+                self.emit("    %s = (%s + 1) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("}")
             elif kind == "callinprint":
                 # A call inside an array index inside a print argument: the print holds
                 # the format word on the stack while the index runs, which is where a
