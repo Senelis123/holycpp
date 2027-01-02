@@ -759,7 +759,7 @@ that is 507 files, 1,599,427 tokens, 13,118 top-level items, 8,320 functions, 88
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. All 507 files parse in project mode, 0 semantic errors are
 reported, and the backend refuses
-949 constructs. The largest single group in both is no longer the duplicate class names -
+945 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
@@ -769,7 +769,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 498 parsed, 498 type-checked and
-391 compiled to assembly. The gap between 496 and 391 is where the
+392 compiled to assembly. The gap between 496 and 392 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
@@ -983,6 +983,16 @@ What is still refused in this class is a two-dimensional array field started fro
 backend yet", and the flat form `{7,{f(1),f(2),f(3),f(4)}}` with the initialiser refusal. Both
 are honest refusals rather than zeros, and neither appears in the corpus.
 
+HolyC's power operator is a backtick, and with both operands integers it was refused
+outright. TempleOS computes it in floating point: `SYS_POW` in `Kernel/KMathA.HC` takes the
+base in rdx and the exponent in rax as doubles, answers in rax, and truncates with `FISTTP` -
+which is why `(2`3)`2` in `Demo/ParenWarn.HC` is 64. So an integer power converts both sides,
+calls libm's `pow`, and truncates toward zero, and a float power calls `pow` directly; both
+calls keep rsp sixteen-byte aligned, which the float path did not do before. `probes/l86.HC`
+prints `8 64 512 1 0`, `-8 4 7`, `81 1024` and the float line with its C twin, exits 8, and
+the project's refusals fall from 949 to 945 while `holycpp files` compiles one more of the
+507 - 392.
+
 Two small families of refusals left in the backend are TempleOS's own laxity, and both are
 worth naming so nobody "fixes" them into a wrong answer. `Adam/Opt/Utils/Merge.HC` declares
 `CDirEntry *tmpde;` and then writes `tmpde=MGFind(tmpde1,tmpde2);` where `MGFind` returns a
@@ -999,8 +1009,8 @@ does hold an "I64" of several hundred bytes, and a test that only asked the tabl
 a class - it read an `I32` field as a class value and refused two initialisers in
 `Demo/GlblVars.HC` that had compiled before. A built-in name is never a class, and the guard is
 one function now. With it the project's refusals are 951, the same as before this work, and the
-counts above are read from the tool on this commit. The probe sweep is 677 pass, 0 fail, 12
-skipped, the codegen tests are 154, the examples are 125, and the compiled count is still 391.
+counts above are read from the tool on this commit. The probe sweep is 678 pass, 0 fail, 12
+skipped, the codegen tests are 155, the examples are 125, and the compiled count is 392.
 `scripts/diffgen.py` grew four shapes: one for the same seam - an array of classes from calls, a
 class local whose fields come from calls, and an array only partly filled - one for a field
 assigned inside a `while` condition beside a compound assignment on a field through a call,
