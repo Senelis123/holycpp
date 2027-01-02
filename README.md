@@ -970,8 +970,16 @@ twin, exit 0. `probes/l69.HC` holds the array field and the unsized class array,
 A field that is an array takes its own values too. A string is bytes into a one-byte array -
 `T a={f(5),"Name1"};`, which is how the corpus writes a name field beside a value that is not
 constant - and an array of classes takes one shape per element, so `H h={9,{mk(1),{f(4),f(7)}}};`
-works. `probes/l70.HC` and `probes/l71.HC` hold both with their C twins, each exit 10 and
-printing what gcc prints, and the project's refusals fall from 951 to 949.
+works. A class value in that array field may leave its inner braces out - `H h={9,mk(1),mk(2)};`
+is `H h={9,{mk(1),mk(2)}};` - and a flat list may fill only part of it, with the rest zeroed.
+`probes/l70.HC` and `probes/l71.HC` hold the string and the class array with their C twins, each
+exit 10 and printing what gcc prints, and `probes/l75.HC` the elided braces, exit 6; the
+project's refusals fall from 951 to 949.
+
+What is still refused in this class is a two-dimensional array field started from braces:
+`M m={7,{{f(1),f(2)},{f(3),f(4)}}};` stops with "an initializer list is not supported by the
+backend yet", and the flat form `{7,{f(1),f(2),f(3),f(4)}}` with the initialiser refusal. Both
+are honest refusals rather than zeros, and neither appears in the corpus.
 
 One trap came out of measuring this. A name in the class table is not the same as a class the
 type system has: `KernelA.HH` writes `I64i union I64` and `I32i union I32`, so the table really
@@ -979,8 +987,8 @@ does hold an "I64" of several hundred bytes, and a test that only asked the tabl
 a class - it read an `I32` field as a class value and refused two initialisers in
 `Demo/GlblVars.HC` that had compiled before. A built-in name is never a class, and the guard is
 one function now. With it the project's refusals are 951, the same as before this work, and the
-counts above are read from the tool on this commit. The probe sweep is 664 pass, 0 fail, 12
-skipped, the codegen tests are 153, the examples are 125, and the compiled count is still 391.
+counts above are read from the tool on this commit. The probe sweep is 667 pass, 0 fail, 12
+skipped, the codegen tests are 154, the examples are 125, and the compiled count is still 391.
 
 That refusal is why the compiled count fell from 392 to 340 when the bug was fixed:
 fifty-two files had globals the backend was zeroing. A pointer slot now takes an address
