@@ -1121,6 +1121,19 @@ RET1 32`) and this backend refuses any block that touches the frame pointer it b
 block own its frame means a naked function, which is its own feature and not something to fake.
 The probe sweep is 686 pass, 0 refused, 12 skipped, and the backend tests are 162.
 
+Stage nine is the data directive. `DU8`, `DU16`, `DU32` and `DU64` put bytes into the middle of a
+function, which is how the corpus keeps a table next to the code that reads it, and they become
+`.byte`, `.word`, `.long` and `.quad`. The operands are the ones the corpus writes: integers, a
+string (`DU8 "text",0` becomes the string's bytes, written out rather than handed to `.ascii`, so
+no escape can be read two ways), `N DUP(0)` as `.zero N`, a symbol's address, a class field's
+offset and a difference between two fields. A string in anything wider than a byte is refused, and
+so is a non-zero fill, because neither has a meaning this backend can stand behind. A data operand
+that names a label reaches it the way a jump does. `probes/l95.HC` jumps over a table of every
+width and prints `table=5 field=8` like its C twin. The corpus count still does not move - 942
+refusals, 393 of 507 files - and the files that write these directives are the boot sectors, which
+reach `USE16` and the frame rule first. The probe sweep is 687 pass, 0 refused, 12 skipped, and the
+backend tests are 163.
+
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
 running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
