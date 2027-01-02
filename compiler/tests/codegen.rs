@@ -1452,3 +1452,46 @@ fn a_call_inside_a_printf_argument_keeps_the_stack_aligned() {
     let outer = a.rfind("call printf").expect("no printf");
     assert_ne!(inner, outer, "{}", a);
 }
+
+/// Name the file each item came from, the way the tree walk does.
+fn tag(items: &mut [holycpp::ast::Item], file: &str) {
+    for item in items.iter_mut() {
+        match item {
+            holycpp::ast::Item::Class(c) => c.file = file.to_string(),
+            holycpp::ast::Item::Function(f) => f.file = file.to_string(),
+            holycpp::ast::Item::Decl(d) => d.file = file.to_string(),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_kernel_global_is_what_a_demo_file_means_by_the_name() {
+    // `Demo/Games/CharDemo.HC` uses `text.font` and includes nothing: the kernel's
+    // `CTextGlbls text` is in every program, because a program compiles inside the
+    // running system. `Demo/Games/Maze.HC` declares a `U32 text[4][8]` in the same
+    // directory, and the backend's rule - own file, then a neighbour - picked that
+    // one and refused `U32 has no field font` in a tree whose checker had already
+    // stopped saying it. The backend follows the checker's order now: own file, then
+    // the kernel's, then the nearest neighbour.
+    let mut kernel = program(
+        "union U32\n{\n  U8i u8[4];\n};\nclass CTextGlbls\n{\n  U8 *font;\n};\nCTextGlbls text;\n",
+    );
+    tag(&mut kernel.items, "/srv/TempleOSCD/Kernel/KGlbls.HC");
+    let mut maze = program("U32 text[4][8];\n");
+    tag(&mut maze.items, "Demo/Games/Maze.HC");
+    let mut user = program("U8 *old_font;\nU0 Main()\n{\n  old_font = text.font;\n}\n");
+    tag(&mut user.items, "Demo/Games/CharDemo.HC");
+    let mut merged = Program {
+        items: Vec::new(),
+        fn_sigs: Default::default(),
+    };
+    merged.items.extend(kernel.items);
+    merged.items.extend(maze.items);
+    merged.items.extend(user.items);
+    let (a, errors) = compile(&merged);
+    assert!(errors.is_empty(), "codegen errors: {:?}", errors);
+    // The kernel's `font` is the first field of an eight-byte class, so the load is
+    // the address of `text` read through, not an index into a `U32` array.
+    assert!(a.contains("text"), "{}", a);
+}
