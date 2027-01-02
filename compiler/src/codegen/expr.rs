@@ -1856,7 +1856,32 @@ impl Codegen {
                 let mut spilled_sse = false;
                 let mut on_stack = vec![false; args.len()];
                 let mut stack_words = 0usize;
+                // A callee that ends in `RET1 N` drops its own arguments, the way
+                // TempleOS's callers and callees agree on: they arrive on the stack and
+                // the return takes them off. Only direct calls can do this - the callee's
+                // identity has to be known here - and only single words, because that is
+                // what the convention carries.
+                if self.argpop.contains_key(name) {
+                    for i in 0..args.len() {
+                        if mem[i].is_some() || words[i] != 1 || conv[i] != ArgConv::None {
+                            self.error(
+                                Span::default(),
+                                format!(
+                                    "the call to `{}` passes an argument this backend cannot put on the stack: `{}` drops its arguments, so every one of them has to be one eight-byte word",
+                                    name, name
+                                ),
+                            );
+                            return;
+                        }
+                        on_stack[i] = true;
+                    }
+                    stack_words = args.len();
+                    self.argpop_call = true;
+                }
                 for (i, count) in words.iter().enumerate() {
+                    if self.argpop_call {
+                        break;
+                    }
                     if let Some(size) = mem[i] {
                         on_stack[i] = true;
                         stack_words += ((size + 7) / 8) as usize;
@@ -2123,7 +2148,17 @@ impl Codegen {
                 // The pad is released too, for the same reason: `pad` can be one
                 // with no stack argument, and the assignment below pops its own
                 // address off this stack.
-                if stack_words > 0 || pad == 1 {
+                if self.argpop_call {
+                    // The callee's own return dropped the arguments; only the alignment
+                    // pad this caller pushed is left to release. The count of what this
+                    // call held on the stack has to come back to where it was either way,
+                    // or the next call pads against a stack that is not there.
+                    if pad == 1 {
+                        self.out.push_str("  add rsp, 8\n");
+                    }
+                    self.stack_extra -= stack_words + pad;
+                    self.argpop_call = false;
+                } else if stack_words > 0 || pad == 1 {
                     let _ = writeln!(self.out, "  add rsp, {}", 8 * (stack_words + pad));
                     self.stack_extra -= stack_words + pad;
                 }
