@@ -233,3 +233,38 @@ fn the_unresolved_names_are_recorded_not_just_counted() {
     assert_eq!(stats.unresolved_names, 1);
     assert_eq!(stats.unresolved.get("Nowhere").copied(), Some(1));
 }
+
+#[test]
+fn a_field_on_a_class_whose_parent_is_missing_is_counted_not_failed() {
+    // `class MyMass:CMass` is real corpus code (Apps/Span/Span.HH, Demo/Games). CMass
+    // lives in a kernel header that file does not include, so the inherited fields are
+    // not in this compilation; TempleOS compiles with the kernel loaded, so `next` is
+    // there. The miss proves nothing, so it is counted like any other name from a
+    // header that was not included.
+    let (stats, errors) = check(&program(
+        "class MyMass:CMass\n{\n  I64 own;\n}\nU0 F()\n{\n  MyMass m;\n  m.next;\n}\n",
+    ));
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(stats.unresolved.get("MyMass.next").copied(), Some(1));
+}
+
+#[test]
+fn a_field_no_known_class_has_is_still_reported() {
+    let (_, errors) = check(&program(
+        "class Base\n{\n  I64 a;\n}\nclass Derived:Base\n{\n  I64 b;\n}\nU0 F()\n{\n  Derived d;\n  d.a;\n  d.c;\n}\n",
+    ));
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    assert!(
+        errors[0].message.contains("Derived has no field c"),
+        "{:?}",
+        errors
+    );
+}
+
+#[test]
+fn an_offset_of_a_field_inherited_from_a_missing_parent_is_not_an_error() {
+    let (_, errors) = check(&program(
+        "class MyMass:CMass\n{\n  I64 own;\n};\nU0 F()\n{\n  I64 i=offset(MyMass.next);\n}\n",
+    ));
+    assert!(errors.is_empty(), "{:?}", errors);
+}
