@@ -1336,6 +1336,29 @@ identical. They are not worth changing: both are what the include resolver and t
 `#exe` runner already rely on, and the disagreement is with a lexer written to a
 different purpose, not with TempleOS.
 
+## 2027-01-02 (twentieth step): the CP437 table, checked against the code page
+
+102 of the 507 corpus files are not ASCII, and the stdlib differential harness cannot
+embed them, so the only thing standing between those files and a wrong parse is the
+decoder's table. It is 256 hand-written characters, and a single wrong glyph is
+silent: it changes what a string literal in a game says.
+
+Checked against the code page itself rather than against a second reading of the same
+list: Python's `cp437` codec decodes all 256 bytes, and every entry matches.
+
+```
+bytes compared: 256, differences: 0
+```
+
+The fallback is unambiguous in the corpus, which is the other half of the question: a
+file that is *valid* UTF-8 but actually CP437 would be decoded as UTF-8 and come out
+wrong without a word. None of the 102 non-ASCII files is valid UTF-8, so every one of
+them takes the CP437 path.
+
+The table is pinned by a test that compares all 256 entries against the code page's
+own values. Checked that it can fail: with one entry changed, it fails and names the
+byte.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
