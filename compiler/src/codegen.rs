@@ -876,9 +876,40 @@ impl Codegen {
         variants.pop().map(|(_, found)| found)
     }
 
-    /// The type a global name has in the file being compiled.
+    /// Whether a file holds the globals every program sees. This is the checker's
+    /// rule and the backend has to apply the same one: a program compiles inside the
+    /// running system, so `Kernel/KGlbls.HC`'s `CTextGlbls text` is what `text` means
+    /// in a file that declares nothing of its own, while `Demo/Games/Maze.HC`'s
+    /// `U32 text[...]` is that file's own. The path may be relative, prefixed or
+    /// absolute, so what says "kernel" is a path component named `Kernel`.
+    fn is_shared_global(file: &str) -> bool {
+        file.split(['/', '\\']).any(|part| part == "Kernel")
+    }
+
+    /// The type a global name has in the file being compiled. The order is the
+    /// checker's: the file's own declaration, then the kernel's, then the nearest
+    /// neighbour. Without the middle step the backend answered `U32 has no field
+    /// font` for `text.font` in `Demo/Games/CharDemo.HC` - a refusal the checker had
+    /// already stopped making, which is how one rule in two places drifts apart.
     fn global_type(&self, name: &str) -> Option<&Type> {
         let variants = self.globals.get(name)?;
+        if variants.len() == 1 {
+            return variants.first().map(|g| &g.ty);
+        }
+        let using = self.current_file.as_str();
+        if let Some(found) = variants
+            .iter()
+            .rev()
+            .find(|g| !using.is_empty() && g.file == using)
+        {
+            return Some(&found.ty);
+        }
+        if let Some(found) = variants
+            .iter()
+            .find(|g| !g.file.is_empty() && Self::is_shared_global(&g.file))
+        {
+            return Some(&found.ty);
+        }
         self.pick_by_file(variants.iter().map(|g| (&g.file, &g.ty)))
     }
 
