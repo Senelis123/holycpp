@@ -738,3 +738,23 @@ fn a_dolldoc_line_inside_a_body_is_markup_too() {
     walk(body, &mut declares_p);
     assert!(declares_p, "the declaration of p is missing: {:?}", body);
 }
+
+#[test]
+fn sizeof_takes_a_union_or_class_keyword() {
+    // `sizeof(union V)` names the type with the declaration keyword in front of it.
+    // `sizeof(V)` worked, so the keyword form failed quietly: the paren was read as
+    // an expression and the parser stopped on `union`.
+    let p = program("union V\n{\n  I64 a;\n  F64 b;\n};\nI64 n=sizeof(union V);\n");
+    let init = p
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Decl(d) if d.name == "n" => d.init.as_ref(),
+            _ => None,
+        })
+        .expect("n");
+    match init {
+        Expr::SizeofType(ty) => assert_eq!(ty.base, "V"),
+        other => panic!("expected a sizeof of a type, got {:?}", other),
+    }
+}
