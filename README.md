@@ -756,8 +756,8 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 1,507 globals, 49,448 checked calls and 87,549 checked member accesses, in about seven
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
-the 507 files parse, 4 semantic errors are reported, and the backend refuses
-949 constructs. The largest single group in both is no longer the duplicate class names -
+the 507 files parse, 0 semantic errors are reported, and the backend refuses
+946 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
@@ -770,6 +770,16 @@ file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-ch
 391 compiled to assembly. The gap between 496 and 391 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
+
+The backend now picks a global's type by the checker's rule, which is the only way the two can
+agree. `global_type` looked at the file's own declaration, then a neighbour's, and stopped: it had
+no step for the kernel's globals, which every program sees because a program compiles inside the
+running system. So `Demo/Games/CharDemo.HC`'s `text.font` resolved against `Demo/Games/Maze.HC`'s
+`U32 text[TEXT_ROWS][TEXT_COLS]` and the backend refused `U32 has no field font` in a tree whose
+checker had already stopped saying it. One rule in two places drifted apart; `is_shared_global`
+- any path component named `Kernel` - is in the backend now, and the order is the file's own
+declaration, then the kernel's, then the nearest neighbour. The refusal count fell from 949 to
+946 and the eight `field miss: class=U32 field=font` lines in `HOLYC_DEBUG_MEMBERS` are gone.
 
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
