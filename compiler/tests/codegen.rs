@@ -20,6 +20,21 @@ fn asm(src: &str) -> String {
     text
 }
 
+/// The text of the string literals a program emitted. The backend writes a literal
+/// as its bytes in .rodata, so the format a program prints with is read back from
+/// those bytes, not from the source.
+fn rodata(a: &str) -> String {
+    let mut out: Vec<u8> = Vec::new();
+    for line in a.lines() {
+        if let Some(rest) = line.trim().strip_prefix(".byte ") {
+            if let Ok(b) = rest.trim().parse::<u8>() {
+                out.push(b);
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[test]
 fn a_function_gets_a_frame_and_a_return_label() {
     let a = asm("I64 Answer()\n{\n  return 42;\n}\n");
@@ -936,6 +951,27 @@ fn a_printed_double_goes_in_a_vector_register() {
     let a = asm("I64 main()\n{\n  F64 d=1.5;\n  \"%f\\n\", d;\n  return 0;\n}\n");
     assert!(a.contains("movq xmm0, rax"), "{}", a);
     assert!(a.contains("mov al, 1"), "{}", a);
+}
+
+#[test]
+fn a_print_of_a_64_bit_value_widens_the_format() {
+    // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
+    // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
+    // `%d` as a 32-bit int. Passing the format through untouched printed the low
+    // half of every 64-bit value: `"%d\n",4294967296;` printed 0.
+    let a = asm("I64 main()\n{\n  I64 x=4294967296;\n  \"%d\\n\",x;\n  return 0;\n}\n");
+    assert!(rodata(&a).contains("%ld"), "{}", a);
+    // A narrower argument keeps the width it has: printf reads an int there, and
+    // that is what the value is.
+    let b = asm("I64 main()\n{\n  I32 n=5;\n  \"%d\\n\",n;\n  return 0;\n}\n");
+    assert!(rodata(&b).contains("%d") && !rodata(&b).contains("%ld"), "{}", b);
+    // A conversion the source already widened is not widened twice.
+    let c = asm("I64 main()\n{\n  I64 x=5;\n  \"%ld\\n\",x;\n  return 0;\n}\n");
+    assert!(rodata(&c).contains("%ld") && !rodata(&c).contains("%lld"), "{}", c);
+    // A float conversion is untouched, and a literal percent stays two characters
+    // for the host's printf, which prints it as one the same way HolyC does.
+    let d = asm("I64 main()\n{\n  F64 v=1.5;\n  \"100%% %f\\n\",v;\n  return 0;\n}\n");
+    assert!(rodata(&d).contains("100%% %f"), "{}", d);
 }
 
 #[test]
