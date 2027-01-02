@@ -290,7 +290,8 @@ class Gen:
                              "narrowcall", "narrowfield", "fieldptr",
                              "strread", "fpfloat", "dclass", "darray",
                              "castchain", "fptrtable", "smallclass",
-                             "classresultarg", "classwitharray"])
+                             "classresultarg", "classwitharray",
+                             "classternary", "classchain"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -683,6 +684,33 @@ class Gen:
                 self.emit("%s = ft%d[k%d](%s, %s.5) & %s;" %
                           (r.choice(self.ints), step, step, self.expr_int(),
                            r.randrange(0, 20), MASK32))
+            elif kind == "classternary" and self.classes:
+                # A conditional that yields a class: both words have to arrive, and a
+                # field read of it needs the value spilled. Loading one word answered
+                # with the first field and left the second to whatever was in rdx.
+                name, fields = self.classes[0]
+                self.emit("I64 ctc%d = %s & 1;" % (step, r.choice(self.ints)))
+                self.emit("%s ctt%d = ctc%d ? mk%s(%s, %s) : mk%s(%s, %s);" %
+                          (name, step, step, name, self.expr_int(), self.expr_int(),
+                           name, self.expr_int(), self.expr_int()))
+                self.emit("%s = (%s + ctt%d.x + ctt%d.y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("%s = (%s + (ctc%d ? mk%s(3, 4) : mk%s(5, 6)).y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, name, name,
+                           MASK32))
+            elif kind == "classchain" and self.classes:
+                # `c = d = e = mk(...)`: each step's own value is the class, so the
+                # chain copies it on. Leaving the address of the copy's temporary in
+                # rax gave the next target that address's bytes.
+                name, fields = self.classes[0]
+                self.emit("%s cc%d;" % (name, step))
+                self.emit("%s cd%d;" % (name, step))
+                self.emit("%s ce%d;" % (name, step))
+                self.emit("cc%d = cd%d = ce%d = mk%s(%s, %s);" %
+                          (step, step, step, name, self.expr_int(), self.expr_int()))
+                self.emit("%s = (%s + cc%d.x + cd%d.y + ce%d.x) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step,
+                           MASK32))
             elif kind == "classarray" and self.classes:
                 name, fields = self.classes[0]
                 self.emit("%s ca%d[2];" % (name, step))
