@@ -170,6 +170,12 @@ bytes and the chain broke. The copy now ends with the value in `rax:rdx` the way
 assignment paths already did, and a probe of the chain, `*p = *q` on class pointers, a
 pointer to a field, and shifts by a `U8` field agrees with gcc line for line.
 
+An element of a two-dimensional array that is itself an array is a row, and a row is its own
+address. `P g[2][3]; P *row = g[1];` loaded the first field of `g[1][0]` as if it were a
+pointer, so `row[2].y` read through 0 and segfaulted; the element's own dimensions are what
+tell a row from a plain element, which is a load. The probe walks the grid by row pointer, by
+stride and through `&g[0][0]`, and agrees with gcc.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
