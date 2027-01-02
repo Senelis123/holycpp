@@ -1120,6 +1120,19 @@ pseudo-instruction in three, `align 16,OC_NOP` in two, plus `ret1 8`, a `pushf` 
 operands like `Sin(1.0)*0x100000000`. A pass-through that wrote those out verbatim would produce
 assemblies gcc refuses, which is worse than a refusal that says so.
 
+A signed byte field is read with a sign. `class T{I8 a;}` holds -1 as 0xff, and reading it back
+with a zero extension printed 255 where gcc prints -1 - through the field, through an index, and
+through a pointer (`I8 *p=&t.a; *p`). The two-byte and four-byte loads already chose the
+extension by the type; the one-byte path always zero-extended, in four places. `probes/
+signedbytefield.HC` holds the case with its C twin.
+
+A class declaration loads both words of a class value. `F g=f;` with a class of nine to sixteen
+bytes stored rax and rdx, but only the first word was ever loaded, so `g`'s second half came out
+as whatever rdx held: `g.b` printed 0.000000 where gcc prints 2.250000. Through a call it was
+already right, because a call leaves both words in rax:rdx; the declaration path was the one that
+never asked. `probes/classinitcopy.HC` holds the case with its C twin, and the probe sweep is
+581 pass, 0 refused, 13 skipped.
+
 Every one of those 359 files also assembles: `examples/assemble.sh` writes each file's
 assembler out and hands it to gcc, which is a second witness for the word "compiled".
 The script reads the compiler's summary from a file rather than through a pipe: `head -1`
