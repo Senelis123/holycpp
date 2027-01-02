@@ -340,3 +340,27 @@ fn a_local_function_pointer_shadows_a_global_of_the_same_name() {
     let (_, errors) = check(&merged);
     assert!(errors.is_empty(), "{:?}", errors);
 }
+
+#[test]
+fn a_union_tag_named_after_a_builtin_is_not_a_class() {
+    // `Kernel/KernelA.HH` writes `U32i union U32 { ... };` for every width: a global
+    // variable of an anonymous union whose tag reuses the builtin's name. Read as
+    // `class U32`, it answered member access on a plain `U32` value, and
+    // `text.font` on a `U32 text[...]` array came out as `U32 has no field font`.
+    let (stats, errors) = check(&program(
+        "U32i union U32\n{\n  I64 u32;\n};\nU32 text[4];\nU0 F()\n{\n  text.font=0;\n}\n",
+    ));
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(stats.members_checked, 0, "no member of a builtin is checked");
+}
+
+#[test]
+fn a_class_can_still_be_named_like_a_typedef() {
+    // The guard is the builtin list, not "any name that looks like a type": a class
+    // with an ordinary name still answers member access.
+    let (stats, errors) = check(&program(
+        "class CTextGlbls\n{\n  U8 *font;\n};\nCTextGlbls text;\nU0 F()\n{\n  text.font=0;\n}\n",
+    ));
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(stats.members_checked, 1);
+}
