@@ -303,3 +303,43 @@ fn a_compile_time_block_it_cannot_run_is_refused_with_its_line() {
     assert_eq!(refusals[0].span.start.line, 3);
     assert!(refusals[0].message.contains("Option"), "{}", refusals[0].message);
 }
+
+#[test]
+fn a_cd_before_an_include_moves_the_directory_it_resolves_against() {
+    // `Kernel/Mem/MakeMem.HC` opens with `#exe {Cd(__DIR__);};`, includes its own
+    // directory's headers, then `#exe {Cd("..");};` and includes the kernel's. Both
+    // headers are named `Shared`, so which one the include means is the whole point.
+    let dir = scratch("cd");
+    let mem = dir.join("Mem");
+    fs::create_dir_all(&mem).unwrap();
+    fs::write(mem.join("Shared.HC"), "I64 own_dir;\n").unwrap();
+    fs::write(dir.join("Shared.HC"), "I64 parent_dir;\n").unwrap();
+    fs::write(
+        mem.join("User.HC"),
+        "#exe {Cd(__DIR__);};\n#include \"Shared\"\n#exe {Cd(\"..\");};\n#include \"Shared\"\n",
+    )
+    .unwrap();
+    let expansion = expand(&mem.join("User.HC"), &[dir.clone()]);
+    assert!(
+        expansion.source.contains("own_dir"),
+        "the first include is written against the file's own directory: {}",
+        expansion.source
+    );
+    assert!(
+        expansion.source.contains("parent_dir"),
+        "the second include is written against the directory above: {}",
+        expansion.source
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_cd_of_a_directory_the_pass_cannot_name_is_left_alone() {
+    // `Cd("::/Demo")` names a directory only the running system knows; the include
+    // pass must not pretend to have moved, and the block is refused when it runs.
+    assert_eq!(holycpp::preprocess::cd_move("#exe {Cd(__DIR__);};"), Some(holycpp::preprocess::CdMove::Here));
+    assert_eq!(holycpp::preprocess::cd_move("#exe {Cd(\"..\");};"), Some(holycpp::preprocess::CdMove::Up));
+    assert_eq!(holycpp::preprocess::cd_move("#exe {Cd(\".\");};"), Some(holycpp::preprocess::CdMove::Same));
+    assert_eq!(holycpp::preprocess::cd_move("#exe {Cd(\"::/Demo\");};"), None);
+    assert_eq!(holycpp::preprocess::cd_move("#exe {Option(X,ON);};"), None);
+}
