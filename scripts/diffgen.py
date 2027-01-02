@@ -376,7 +376,8 @@ class Gen:
                              "globalclass", "globalfloat",
                              "sdivfield", "callmember",
                              "arrayptr", "callidx",
-                             "unionnest", "bitops"])
+                             "unionnest", "bitops",
+                             "compound"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -783,6 +784,30 @@ class Gen:
                           (r.choice(self.ints), r.choice(self.ints), step, MASK32))
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "compound" and self.classes:
+                # Compound assignment and increment on class fields, and a class field
+                # used as the loop variable of a `for`.
+                name, fields = self.classes[0]
+                self.emit("%s cp%d;" % (name, step))
+                self.emit("cp%d.x = %s & 63;" % (step, r.choice(self.ints)))
+                self.emit("cp%d.y = %d;" % (step, r.randrange(1, 30)))
+                self.emit("cp%d.x += 5;" % step)
+                self.emit("cp%d.x -= 2;" % step)
+                self.emit("cp%d.x *= 3;" % step)
+                self.emit("cp%d.x /= 4;" % step)
+                self.emit("cp%d.x %%= 7;" % step)
+                self.emit("cp%d.y <<= 2;" % step)
+                self.emit("cp%d.y ^= 3;" % step)
+                self.emit("cp%d.x++;" % step)
+                self.emit("--cp%d.y;" % step)
+                self.emit("%s = (%s + cp%d.x + cp%d.y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("%s cc%d;" % (name, step))
+                self.emit("I64 cl%d = 0;" % step)
+                self.emit("for (cc%d.x = 0; cc%d.x < 3; cc%d.x = cc%d.x + 1) cl%d = cl%d + 1;" %
+                          (step, step, step, step, step, step))
+                self.emit("%s = (%s + cl%d + cc%d.x) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
             elif kind == "unionnest":
                 # A union inside a class, and an array of unions inside another class.
