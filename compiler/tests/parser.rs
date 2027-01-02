@@ -760,19 +760,40 @@ fn sizeof_takes_a_union_or_class_keyword() {
 }
 
 #[test]
-fn a_typedef_of_a_parenthesised_declarator_is_refused_rather_than_dropped() {
-    // `typedef F64 (*Fp)(F64);` puts the name inside a declarator, and the typedef
-    // path only reads `typedef <type> <name>;`. It used to drop the typedef silently,
-    // so every use of `Fp` below it read as an unknown name. Nothing in the corpus or
-    // the examples writes one; when one does, it should say so.
-    let tokens = lex("typedef F64 (*Fp)(F64);\n").expect("lex");
-    let (_, errors) = parse(&tokens, "typedef F64 (*Fp)(F64);\n");
-    assert_eq!(errors.len(), 1, "{:?}", errors);
-    assert!(
-        errors[0].message.contains("parenthesised declarator"),
-        "{:?}",
-        errors
-    );
+fn a_typedef_of_a_function_pointer_carries_its_signature() {
+    // `typedef F64 (*Fp)(F64);` puts the name inside a declarator. Reading only
+    // `typedef <type> <name>;` dropped the typedef silently, so every use of `Fp`
+    // below it was an unknown name.
+    let src = "typedef F64 (*Fp)(F64);\n";
+    let items = items(src);
+    let mut found = None;
+    for item in &items {
+        if let Item::Typedef { name, ty, .. } = item {
+            found = Some((name.clone(), ty.clone()));
+        }
+    }
+    let (name, ty) = found.expect("the typedef survives as a typedef");
+    assert_eq!(name, "Fp");
+    assert_eq!(ty.base, "F64");
+    assert_eq!(ty.pointers, 1, "a pointer to a function");
+}
+
+#[test]
+fn a_typedef_of_a_pointer_to_a_row_is_a_pointer_not_a_function_pointer() {
+    // `typedef I64 (*Row)[4];` has brackets after the parens, which belong to what
+    // the pointer points at: there is no signature to record.
+    let items = items("typedef I64 (*Row)[4];\n");
+    let mut found = false;
+    for item in &items {
+        if let Item::Typedef { name, ty, .. } = item {
+            assert_eq!(name, "Row");
+            assert_eq!(ty.base, "I64");
+            assert_eq!(ty.pointers, 1);
+            assert_eq!(ty.more, vec![4]);
+            found = true;
+        }
+    }
+    assert!(found, "the typedef survives as a typedef");
 }
 
 #[test]

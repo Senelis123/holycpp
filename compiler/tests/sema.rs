@@ -376,3 +376,22 @@ fn a_strict_argument_type_check_would_flag_these_and_is_not_an_error() {
     assert!(errors.is_empty(), "{:?}", errors);
     assert_eq!(stats.strict_types[0], 1, "{:?}", stats.strict_types);
 }
+
+#[test]
+fn a_call_through_a_typedef_named_pointer_is_checked() {
+    // `typedef F64 (*Fp)(F64);` then `Fp fp=Twice; fp(1.5);`: the signature is found
+    // through the typedef, so the call checks its arguments like any other.
+    let e = errors(
+        "typedef F64 (*Fp)(F64);\nF64 Twice(F64 x);\nU0 F()\n{\n  Fp fp=Twice;\n  fp(1.5);\n}\n",
+    );
+    assert!(e.is_empty(), "{:?}", e);
+}
+
+#[test]
+fn a_call_through_a_typedef_named_pointer_with_the_wrong_count_is_reported() {
+    let e = errors(
+        "typedef F64 (*Fp)(F64);\nF64 Twice(F64 x);\nU0 F()\n{\n  Fp fp=Twice;\n  fp(1.5,2.5);\n}\n",
+    );
+    assert_eq!(e.len(), 1, "{:?}", e);
+    assert!(e[0].contains("fp takes 1 arguments"), "{:?}", e);
+}
