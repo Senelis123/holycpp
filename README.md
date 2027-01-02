@@ -790,6 +790,9 @@ inside an array index inside a printf argument, a `while` condition with a side 
 recursion through a function pointer; all of it now agrees with gcc line for line, and the sweep
 is 630 pass, 0 refused, 12 skipped.
 
+A thirtieth generator shape passes a class assignment straight into a call, where the assigned
+class is the argument; both seeds agree.
+
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
 507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
