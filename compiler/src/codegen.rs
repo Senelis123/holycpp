@@ -185,6 +185,11 @@ pub struct Codegen {
     /// Whether the call being emitted is one of those, so the cleanup after it knows the
     /// arguments are already gone.
     argpop_call: bool,
+    /// Whether the block being emitted is a top-level one. The corpus writes its
+    /// assembly-only files as one `asm { }` at file scope whose labels are the functions
+    /// themselves (`Adam/Gr/GrAsm.HC`), so there a label keeps its own name and is
+    /// exported rather than renamed per block.
+    toplevel_asm: bool,
 }
 
 impl Default for Codegen {
@@ -237,6 +242,7 @@ impl Codegen {
             naked: false,
             argpop: std::collections::HashMap::new(),
             argpop_call: false,
+            toplevel_asm: false,
         }
     }
 
@@ -1007,14 +1013,34 @@ impl Codegen {
     /// block refuses when it is compiled.
     fn collect_argpop(&mut self, program: &Program) {
         for item in &program.items {
-            let Item::Function(f) = item else { continue };
-            let Some(body) = &f.body else { continue };
-            let Some(n) = naked_ret1(body) else { continue };
-            let words = f.params.iter().filter(|p| !p.name.is_empty()).count() as i64;
-            if n != 8 * words {
-                continue;
+            match item {
+                Item::Function(f) => {
+                    let Some(body) = &f.body else { continue };
+                    let Some(n) = naked_ret1(body) else { continue };
+                    let words = f.params.iter().filter(|p| !p.name.is_empty()).count() as i64;
+                    if n != 8 * words {
+                        continue;
+                    }
+                    self.argpop.insert(f.name.clone(), n);
+                }
+                // A top-level block's labels are the file's routines, and the count that
+                // matters for each is what its `_extern` declaration says. The declaration
+                // is an item of its own, so the signatures are already collected by the
+                // time this runs.
+                Item::Stmt(Stmt::Asm(tokens)) => {
+                    for (name, n) in toplevel_argpop(tokens) {
+                        let words = self
+                            .signatures
+                            .get(&name)
+                            .map(|p| p.iter().filter(|p| !p.name.is_empty()).count())
+                            .unwrap_or(0) as i64;
+                        if words > 0 && n == 8 * words {
+                            self.argpop.insert(name, n);
+                        }
+                    }
+                }
+                _ => {}
             }
-            self.argpop.insert(f.name.clone(), n);
         }
     }
 
@@ -1315,6 +1341,9 @@ impl Codegen {
             .items
             .iter()
             .filter_map(|i| match i {
+                // A top-level asm block is emitted at file scope, not inside the
+                // function this backend makes of a file's top-level code.
+                Item::Stmt(Stmt::Asm(_)) => None,
                 Item::Stmt(s) => Some(s.clone()),
                 _ => None,
             })
@@ -1347,6 +1376,21 @@ impl Codegen {
                         let asm = self.function(f, body);
                         text.push_str(&asm);
                     }
+                }
+                // A top-level `asm { }` is the file's own code, not a statement of a
+                // function this backend invents: the corpus writes a whole assembly-only
+                // file that way, with each label a routine of its own. It is emitted where
+                // it stands, with no frame of ours, and its labels are exported.
+                Item::Stmt(Stmt::Asm(tokens)) => {
+                    text.push_str(".text\n");
+                    let outer = std::mem::replace(&mut self.out, String::new());
+                    self.toplevel_asm = true;
+                    self.naked = true;
+                    self.asm_block(tokens);
+                    self.naked = false;
+                    self.toplevel_asm = false;
+                    let body = std::mem::replace(&mut self.out, outer);
+                    text.push_str(&body);
                 }
                 _ => {}
             }
@@ -3587,17 +3631,20 @@ impl Codegen {
         while i < tokens.len() {
             if let Some((name, used)) = asm_label(tokens, i) {
                 self.asm_label_seq += 1;
-                // `@@05` has characters gas reads as its own, so the emitted name spells
-                // them out.
-                labels.push((
-                    name.clone(),
-                    i,
+                // A top-level block's labels are the functions of the file, so they keep
+                // their names; inside a function a label is that block's own, because two
+                // functions may write the same one. `@@05` has characters gas reads as its
+                // own either way, so the emitted name spells them out.
+                let emitted = if self.toplevel_asm && !name.starts_with("@@") {
+                    symbol(&name)
+                } else {
                     format!(
                         ".Lasm{}_{}",
                         self.asm_label_seq,
                         name.trim_start_matches('@')
-                    ),
-                ));
+                    )
+                };
+                labels.push((name.clone(), i, emitted));
                 i += used;
                 continue;
             }
@@ -3644,6 +3691,13 @@ impl Codegen {
             while let Some((name, used)) = asm_label(line, 0) {
                 match labels.iter().find(|(n, at, _)| *n == name && *at == base) {
                     Some((_, _, emitted)) => {
+                        if self.toplevel_asm && !emitted.starts_with(".L") {
+                            let _ = writeln!(self.out, ".globl {}", emitted);
+                            // Each label of a top-level block is a routine of its own, so
+                            // what is being compiled changes here: `RET1 N` is allowed
+                            // when that routine drops its arguments.
+                            self.current = emitted.clone();
+                        }
                         let _ = writeln!(self.out, "{}:", emitted);
                     }
                     None => {
@@ -4837,6 +4891,47 @@ pub fn size_of(ty: &Type) -> i64 {
 /// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
+/// Every label in a top-level block that ends in `RET1 N`, with its N: those labels are the
+/// file's routines, and a routine that ends that way drops its own arguments.
+fn toplevel_argpop(tokens: &[Token]) -> Vec<(String, i64)> {
+    let mut out: Vec<(String, i64)> = Vec::new();
+    let mut current: Option<String> = None;
+    let mut i = 0;
+    while i < tokens.len() {
+        // One statement, read the way `asm_block` reads it.
+        let mut end = i;
+        while end < tokens.len() && tokens[end].kind != Kind::Semicolon {
+            if end > i
+                && tokens[end].span.start.line != tokens[end - 1].span.end.line
+                && (tokens[end - 1].kind != Kind::Comma || asm_label(tokens, end).is_some())
+            {
+                break;
+            }
+            end += 1;
+        }
+        let mut line = &tokens[i..end];
+        let mut named = None;
+        while let Some((name, used)) = asm_label(line, 0) {
+            named = Some(name);
+            line = &line[used..];
+        }
+        if let Some(name) = named {
+            current = Some(name);
+        }
+        if line.len() == 2 && line[0].text.eq_ignore_ascii_case("RET1") && line[1].kind == Kind::Int {
+            if let (Some(name), Ok(n)) = (current.clone(), line[1].text.parse::<i64>()) {
+                out.push((name, n));
+            }
+        }
+        i = if end < tokens.len() && tokens[end].kind == Kind::Semicolon {
+            end + 1
+        } else {
+            end
+        };
+    }
+    out
+}
+
 /// The `N` of a `RET1 N` that ends a body which is solely one asm block building its own
 /// frame, which is what makes the function's callers push the arguments. `None` when the
 /// body is anything else, or when the last statement is not a `RET1` with a number.
