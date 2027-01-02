@@ -658,11 +658,10 @@ impl<'a> Parser<'a> {
             // function flag in front of a type is a declaration, not an
             // expression that happens to start with a name.
             Kind::Ident
-                if matches!(
-                    self.peek_token().text.as_str(),
-                    "interrupt" | "argpop" | "_intern" | "_RET" | "noreg"
-                ) && (matches!(self.peek_at(1), Kind::Ident)
-                    || self.is_type_start(self.peek_at(1))) =>
+                if Self::is_func_flag(self.peek_token().text.as_str())
+                    && (matches!(self.peek_at(1), Kind::Ident)
+                        || self.is_type_start(self.peek_at(1))
+                        || self.flag_number_then_type()) =>
             {
                 true
             }
@@ -744,6 +743,23 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The words HolyC puts in front of a return type that are not types:
+    /// `interrupt U0 IntMy40()`, `argpop I64 CallStkGrow(...)`, `_intern`,
+    /// `_RET` and `noreg`.
+    fn is_func_flag(word: &str) -> bool {
+        matches!(word, "interrupt" | "argpop" | "_intern" | "_RET" | "noreg")
+    }
+
+    /// A function flag, the number it carries, and then a type:
+    /// `public _intern IC_BSF I64 Bsf(I64 x);`, which reads `_intern 0x7E I64`
+    /// once `IC_BSF` has been expanded. The kernel declares every routine the
+    /// compiler calls through an interrupt this way, so the number is part of
+    /// the declaration and not an expression in front of it.
+    fn flag_number_then_type(&self) -> bool {
+        matches!(self.peek_at(1), Kind::Int)
+            && (matches!(self.peek_at(2), Kind::Ident) || self.is_type_start(self.peek_at(2)))
+    }
+
     /// Names before the type that the compiler has not seen yet: `_extern`,
     /// `_TASK_CONTEXT_RESTORE`. They are attributes, and the giveaway is that a
     /// real type keyword follows them.
@@ -761,14 +777,22 @@ impl<'a> Parser<'a> {
             // `_RET` mark a routine the compiler calls. Reading `interrupt` as the
             // return type left the whole declaration unparsed.
             let word = self.peek_token().text.clone();
-            if matches!(
-                word.as_str(),
-                "interrupt" | "argpop" | "_intern" | "_RET" | "noreg"
-            ) && (matches!(self.peek_at(1), Kind::Ident)
-                || self.is_type_start(self.peek_at(1)))
-            {
-                self.bump();
-                continue;
+            if Self::is_func_flag(word.as_str()) {
+                if matches!(self.peek_at(1), Kind::Ident) || self.is_type_start(self.peek_at(1)) {
+                    self.bump();
+                    continue;
+                }
+                // `public _intern IC_BSF I64 Bsf(I64 x);` carries the interrupt
+                // number the routine answers to as an attribute, and by the time
+                // the parser sees the declaration the preprocessor has turned
+                // `IC_BSF` into `0x7E`. A flag word, a number and then a type is
+                // that shape; reading the number as an expression left the whole
+                // declaration unparsed and `_intern` reached the backend as a name.
+                if self.flag_number_then_type() {
+                    self.bump();
+                    self.bump();
+                    continue;
+                }
             }
             let mut j = 1;
             while matches!(self.peek_at(j), Kind::Ident) {
