@@ -117,6 +117,24 @@ class Gen:
         self.emit("  U8 qb[3];")
         self.emit("};")
         self.lines.append("")
+        # A union inside a class, and an array of unions inside another class: the
+        # layout of the outer type depends on the alignment of the inner one.
+        self.emit("union UU")
+        self.emit("{")
+        self.emit("  I64 i;")
+        self.emit("  F64 f;")
+        self.emit("};")
+        self.emit("class CU")
+        self.emit("{")
+        self.emit("  union UU u;")
+        self.emit("  I64 tag;")
+        self.emit("};")
+        self.emit("class CA")
+        self.emit("{")
+        self.emit("  union UU arr[2];")
+        self.emit("  I64 n;")
+        self.emit("};")
+        self.lines.append("")
         # Narrow signed fields: each read has to sign-extend from its own width, and a
         # read-modify-write has to store back only that width.
         self.emit("class NS")
@@ -357,7 +375,8 @@ class Gen:
                              "unionmix", "narrowsigned",
                              "globalclass", "globalfloat",
                              "sdivfield", "callmember",
-                             "arrayptr", "callidx"])
+                             "arrayptr", "callidx",
+                             "unionnest", "bitops"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -765,6 +784,30 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "unionnest":
+                # A union inside a class, and an array of unions inside another class.
+                self.emit("CU uc%d;" % step)
+                self.emit("uc%d.u.i = %s & 63;" % (step, r.choice(self.ints)))
+                self.emit("uc%d.tag = %d;" % (step, r.randrange(0, 40)))
+                self.emit("CA ua%d;" % step)
+                self.emit("ua%d.arr[0].i = uc%d.u.i + 1;" % (step, step))
+                self.emit("ua%d.arr[1].f = %s;" % (step, r.choice(self.floats)))
+                self.emit("%s = (%s + uc%d.u.i + uc%d.tag + ua%d.arr[0].i + (I64)(ua%d.arr[1].f)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step, step, MASK32))
+            elif kind == "bitops" and self.classes:
+                # Bitwise operators on class fields, then a short-circuit condition
+                # built from them.
+                name, fields = self.classes[0]
+                self.emit("%s bo%d;" % (name, step))
+                self.emit("bo%d.x = (%s & 65535) | 15;" % (step, r.choice(self.ints)))
+                self.emit("bo%d.y = bo%d.x ^ 255;" % (step, step))
+                self.emit("%s = (%s + (bo%d.x & 255) + (bo%d.y >> 4) + (~bo%d.y & 15)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step, MASK32))
+                self.emit("if (bo%d.x > 0 && bo%d.y < 100000)" % (step, step))
+                self.emit("{")
+                self.emit("  %s = (%s + 3) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("}")
             elif kind == "arrayptr" and self.classes:
                 # A pointer to an array of classes: the stride of one step is the size
                 # of a row, not the size of an element.
