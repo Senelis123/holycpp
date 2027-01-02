@@ -377,7 +377,7 @@ class Gen:
                              "sdivfield", "callmember",
                              "arrayptr", "callidx",
                              "unionnest", "bitops",
-                             "compound", "assignarg"])
+                             "compound", "assignarg", "callinprint"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -785,6 +785,12 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "callinprint":
+                # A call inside an array index inside a print argument: the print holds
+                # the format word on the stack while the index runs, which is where a
+                # call used to enter with rsp eight bytes off sixteen.
+                self.emit("I64 ci%d[4] = {11, 22, 33, 44};" % step)
+                self.emit('"%%ld\\n", ci%d[rec(%s & 3) & 3];' % (step, r.choice(self.ints)))
             elif kind == "assignarg" and self.classes:
                 # A class assignment used as a call argument: the assigned class is the
                 # value, and it has to reach the callee in the registers a class of that
