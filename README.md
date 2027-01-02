@@ -146,7 +146,7 @@ exactly eight bytes: the kernel hands `CDate` (`{U32 time; I32 date;}`, eight by
 to pass - `F(1,p)` for a two-word class wrote the first word, left the second to whatever
 followed it, and `argv[1]` read past the array and answered a number that looked like the
 argument - so a class that is not eight bytes through a `...` list is refused, and the mirror
-keeps its 388 files because every class it passes that way is `CDate`.
+keeps its 391 files because every class it passes that way is `CDate`.
 
 A conditional with a float on one side and an integer on the other was neither: its type came
 from the first branch alone, so `c ? 1 : 2.5` reached the caller as an integer and the double's
@@ -188,7 +188,7 @@ target. The same lookup had to leave `(*fp)(x)` alone - the deref has already le
 function's return type, and stripping it again read the `CDocEntry *` of
 `doc=(*fp_doc_put)(Fs)` in `Kernel/StrB.HC` as the class itself, which turned a working file
 into "a class of more than sixteen bytes cannot be assigned to a smaller target". Both shapes
-are in a backend test, and the mirror keeps its 388 files.
+are in a backend test, and the mirror keeps its 391 files.
 
 A dereferenced class pointer is a class argument like any other. `sum(*(pv+2))`, where `pv`
 is a `P *`, passed one word of the two-word class, so the callee read its second field out of
@@ -713,7 +713,7 @@ that is 507 files, 1,599,427 tokens, 13,850 top-level items, 8,318 functions, 88
 seconds of wall time on this two-core machine - and `holycpp files`, which compiles each file
 on its own, in about twelve. 496 of
 the 507 files parse, 4 semantic errors are reported, and the backend refuses
-973 constructs. The largest single group in both is no longer the duplicate class names -
+949 constructs. The largest single group in both is no longer the duplicate class names -
 resolving a class name by the file that uses it took the field collisions from 903 to 135 -
 so what is left is the host names and the `asm` blocks the backend does not write. Every
 one of those numbers is printed by the tool rather than claimed
@@ -723,7 +723,7 @@ here, and they are re-read from the tool each time this paragraph is touched.
 gets when it is compiled alone. It is not alone in the dark, though: the classes, globals,
 signatures and constants of the rest of the tree are loaded first, which is what a HolyC
 file expects. On the full mirror that is 507 files read, 496 parsed, 496 type-checked and
-388 compiled to assembly. The gap between 496 and 388 is where the
+391 compiled to assembly. The gap between 496 and 391 is where the
 backend work is, and it is the number to watch: the parser and the checker are done on
 this corpus, the code generator is not.
 
