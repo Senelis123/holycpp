@@ -716,6 +716,50 @@ The one file that flips is `Kernel/KernelC.HH`, and nothing starts failing. `car
 test`: 261 before, 262 after, and the new test
 (`a_function_flag_can_sit_between_modifiers`) fails on `41bf4c9`.
 
+## 2027-01-02 (third step): the nearest directory, not just the same one
+
+`class_for`, `global_for` and `function_for` resolved a name to the definition in the
+same file, else one in the same directory, else the last definition. That is one
+directory short. An app keeps its shared globals in the app directory and its pieces
+in subdirectories, so `Apps/ToTheFront/AIs/Human.HC` uses the `Unit` written in
+`Apps/ToTheFront/TTFGlbls.HC`, which is its parent directory. The same-directory rule
+missed it and fell through to the last definition, `Demo/Games/TreeCheckers.HC`'s
+`Unit`, which has eight fields instead of twenty, so every `u->row`, `u->col`,
+`u->life`, `u->range`, `u->fired`, `u->vis`, `u->indirect_fire` and
+`u->remaining_movement` was reported missing. The same rule decided arity:
+`UnitFind(I64 row,I64 col)` is in `Apps/ToTheFront/TTFLib.HC` and a three-argument
+`UnitFind` is in `Demo/Games/TreeCheckers.HC`, so four calls in `AIs/Human.HC` were
+reported as taking 3 to 3 arguments when 2 were given.
+
+One helper now answers it for all three: `distance_from(file)` counts directories up
+from the using file (0 for the file itself, 1 for its directory, 2 for the parent,
+and so on), and the nearest wins, with the last definition breaking ties.
+
+Measured, project mode, the tree at `fba6e1e`:
+
+```
+                          before   after
+semantic errors               41       4
+  Unit has no field ...       36       0
+  UnitFind takes 3 ...         4       0
+  U32 has no field font        4       4
+unresolved names            1974    1974
+backend refusals             973     973
+items                      13238   13238
+```
+
+`holycpp files .` does not move (507 read / 496 parsed / 496 type-checked / 388
+compiled): a single file built alone has no other directories to look up. The four
+`U32 has no field font` errors are a different question — `Demo/Games/CharDemo.HC`
+means the kernel's `CTextGlbls text` while `Demo/Games/Maze.HC` declares
+`U32 text[TEXT_ROWS][TEXT_COLS]` beside it, so the nearer global is the wrong one.
+That needs a rule the corpus has to settle, not a guess.
+
+`cargo test`: 261 before, 263 after, and both new tests
+(`a_class_in_a_parent_directory_is_the_one_a_subdirectory_means`,
+`a_function_in_a_parent_directory_sets_the_arity_a_subdirectory_calls_with`) fail on
+`78f90e1`.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
