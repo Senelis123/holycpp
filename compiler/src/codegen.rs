@@ -3526,11 +3526,27 @@ impl Codegen {
         let mut start = 0;
         while start < tokens.len() {
             let mut end = start;
+            // A statement ends at a `;` or at the end of its line. The lexer drops
+            // newlines, so the line is read from the tokens' own positions: the corpus
+            // writes one instruction per line and no `;` at all, and without this a whole
+            // block arrived as one statement whose second word looked like an operand.
+            // A line ending in a comma carries on, which is how the 23 wrapped operand
+            // lists in the corpus are written.
             while end < tokens.len() && tokens[end].kind != Kind::Semicolon {
+                if end > start
+                    && tokens[end].span.start.line != tokens[end - 1].span.end.line
+                    && tokens[end - 1].kind != Kind::Comma
+                {
+                    break;
+                }
                 end += 1;
             }
             let mut line = &tokens[start..end];
-            start = end + 1;
+            if end < tokens.len() && tokens[end].kind == Kind::Semicolon {
+                start = end + 1;
+            } else {
+                start = end;
+            }
             if line.is_empty() {
                 continue;
             }
@@ -3555,13 +3571,9 @@ impl Codegen {
                 continue;
             }
             let name = line[0].text.to_ascii_uppercase();
-            let arity = match name.as_str() {
-                "NOP" | "LEAVE" => 0,
-                "JMP" | "JE" | "JNE" | "JZ" | "JNZ" | "JL" | "JLE" | "JG" | "JGE" | "JB"
-                | "JBE" | "JA" | "JAE" => 1,
-                "PUSH" | "POP" | "INC" | "DEC" | "NEG" | "NOT" | "CALL" => 1,
-                "MOV" | "ADD" | "SUB" | "XOR" | "AND" | "OR" | "CMP" => 2,
-                _ => {
+            let (least, most) = match asm_arity(&name) {
+                Some(range) => range,
+                None => {
                     self.error(
                         Span::default(),
                         format!(
@@ -3573,7 +3585,7 @@ impl Codegen {
                 }
             };
             let mut operands: Vec<&[Token]> = Vec::new();
-            if arity > 0 {
+            if most > 0 {
                 let mut current = 1;
                 let mut i = 1;
                 while i <= line.len() {
@@ -3587,13 +3599,18 @@ impl Codegen {
                 // `NOP 5` is not a NOP with an operand this backend writes.
                 operands.push(&line[1..]);
             }
-            if operands.len() != arity {
+            if operands.len() < least || operands.len() > most {
+                let wants = if least == most {
+                    format!("{}", least)
+                } else {
+                    format!("{} to {}", least, most)
+                };
                 self.error(
                     Span::default(),
                     format!(
                         "the asm instruction `{}` takes {} operand(s), and this block writes {}",
                         line[0].text,
-                        arity,
+                        wants,
                         operands.len()
                     ),
                 );
@@ -3603,7 +3620,7 @@ impl Codegen {
             for (n, op) in operands.iter().enumerate() {
                 // A jump goes to a label of this block, not to an address this backend
                 // would have to guess.
-                if name.starts_with('J') && n == 0 {
+                if (name.starts_with('J') || name.starts_with("LOOP")) && n == 0 {
                     let target = if op.len() == 1 && op[0].kind == Kind::Ident {
                         labels.get(&op[0].text).cloned()
                     } else {
@@ -3648,10 +3665,56 @@ impl Codegen {
                     None => return,
                 }
             }
+            // Some of the corpus's names are spelled differently by GNU as, and two of
+            // them the table itself settles: `IRET` is 0xCF with REX.W in
+            // `Compiler/OpCodes.DD`, so it is `iretq`, and `RETF` is 0xCB with no
+            // modifier, which long mode reads as `retfq`. `RET1` is 0xC2 with a 16-bit
+            // immediate, which is `ret <imm>`, and `SHL1`/`SHR1`/`SAL1` are the shift by
+            // one with the count left out.
+            let mut mnemonic = name.to_ascii_lowercase();
+            let mut implied: Option<&str> = None;
+            match name.as_str() {
+                "IRET" => mnemonic = "iretq".to_string(),
+                "RETF" => mnemonic = "retfq".to_string(),
+                "RET1" => mnemonic = "ret".to_string(),
+                "SHL1" => {
+                    mnemonic = "shl".to_string();
+                    implied = Some("1");
+                }
+                "SHR1" => {
+                    mnemonic = "shr".to_string();
+                    implied = Some("1");
+                }
+                "SAL1" => {
+                    mnemonic = "sal".to_string();
+                    implied = Some("1");
+                }
+                // 0x9C and 0x9D carry the 32-bit operand size in the table, and in long
+                // mode that same prefix means a 16-bit push. Which one the corpus means
+                // is not something this backend will guess: the stack would move by the
+                // wrong number of bytes and nothing would say so.
+                "PUSHF" | "POPF" | "PUSHFD" | "POPFD" => {
+                    self.error(
+                        Span::default(),
+                        format!(
+                            "the asm block uses `{}`, and the flags push has a 16-bit and a 64-bit form in long mode; this backend will not guess which one is meant",
+                            line[0].text
+                        ),
+                    );
+                    return;
+                }
+                _ => {}
+            }
+            if let Some(extra) = implied {
+                if !text.is_empty() {
+                    text.push_str(", ");
+                }
+                text.push_str(extra);
+            }
             let _ = writeln!(
                 self.out,
                 "  {}{}",
-                name.to_ascii_lowercase(),
+                mnemonic,
                 if text.is_empty() {
                     String::new()
                 } else {
@@ -3829,8 +3892,9 @@ impl Codegen {
                     i = end;
                     continue;
                 }
-                self.asm_refuse(tokens);
-                return None;
+                // A plain name in brackets is the memory at that symbol: `LEA RAX,
+                // [R3_CALLBACK]` is how the corpus takes an address.
+                out.push_str(&symbol(&token.text));
             }
             match token.kind {
                 // `[&name]` is the memory at the symbol's address, which is what
@@ -4482,6 +4546,45 @@ pub fn size_of(ty: &Type) -> i64 {
 /// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
+/// How many operands an asm instruction takes, at least and at most, as the corpus's own
+/// table spells them in `Compiler/OpCodes.DD`. The range is wide only where that table has
+/// more than one form: `IMUL` is written with one, two or three operands, and `RET` with
+/// none or one. A name this table does not hold is refused by name rather than written
+/// out, because an instruction this backend cannot count the operands of is one it does
+/// not understand.
+fn asm_arity(name: &str) -> Option<(usize, usize)> {
+    let range = match name {
+        "NOP" | "LEAVE" | "CLI" | "STI" | "CLD" | "STD" | "HLT" | "WAIT" | "FWAIT" | "XLATB"
+        | "CDQ" | "CQO" | "CBW" | "CWDE" | "CDQE" | "CWD" | "LAHF" | "SAHF" | "IRET" | "RETF"
+        | "INT3" | "PAUSE" | "CPUID" | "RDMSR" | "WRMSR" | "RDTSC" | "LOCK" | "PUSHF"
+        | "POPF" | "PUSHFD" | "POPFD" => (0, 0),
+        "RET" => (0, 1),
+        "IMUL" => (1, 3),
+        "PUSH" | "POP" | "INC" | "DEC" | "NEG" | "NOT" | "MUL" | "DIV" | "IDIV" | "CALL"
+        | "JMP" | "LOOP" | "LOOPE" | "LOOPNE" | "INT" | "RET1" | "SHL1" | "SHR1" | "SAL1"
+        | "JC" | "JNC" | "JO" | "JNO" | "JS" | "JNS" | "JP" | "JNP" | "JPE" | "JPO" | "JE"
+        | "JNE" | "JZ" | "JNZ" | "JL" | "JLE" | "JG" | "JGE" | "JB" | "JBE" | "JA" | "JAE"
+        | "JCXZ" | "JECXZ" | "JRCXZ" => (1, 1),
+        "MOV" | "ADD" | "SUB" | "ADC" | "SBB" | "XOR" | "AND" | "OR" | "CMP" | "TEST"
+        | "XCHG" | "LEA" | "MOVZX" | "MOVSX" | "MOVSXD" | "BT" | "BTS" | "BTR" | "BTC"
+        | "SHL" | "SHR" | "SAR" | "SAL" | "ROL" | "ROR" | "RCL" | "RCR" | "SHLD" | "SHRD"
+        | "CMPXCHG" => (2, 2),
+        _ if is_setcc(name) => (1, 1),
+        _ => return None,
+    };
+    Some(range)
+}
+
+/// `SETNE al`, `SETB al`: the byte-setting forms of the same conditions the jumps test.
+fn is_setcc(name: &str) -> bool {
+    matches!(
+        name,
+        "SETE" | "SETNE" | "SETZ" | "SETNZ" | "SETL" | "SETLE" | "SETG" | "SETGE" | "SETB"
+            | "SETBE" | "SETA" | "SETAE" | "SETC" | "SETNC" | "SETS" | "SETNS" | "SETO"
+            | "SETNO" | "SETP" | "SETNP"
+    )
+}
+
 /// Where a dotted name ends: `a.b.c` runs to the token after `c`. `from` is the index
 /// of the first name, which is how `&name` and a bare `a.b` both find their end.
 fn dotted_end(tokens: &[Token], from: usize) -> usize {
