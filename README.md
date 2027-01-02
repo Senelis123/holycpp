@@ -134,6 +134,18 @@ when a field or an element is what is needed: `v[0] = c ? a : b;` and `(c?a:b).x
 with "this class value needs a variable, a field, an element or a call that returns one", and
 a fifth probe now agrees with gcc on both.
 
+A cast to a narrow integer cut the value only when it came from an integer. `(U8)(-2.9)` kept
+the whole -2 where the same cast of an integer gives 254, and `(U32)(-2.9)` answered -2 where
+gcc answers 4294967294: the float-to-integer arm of the cast emitted the conversion and
+nothing after it. Both arms now cut to the target width the same way, and a backend test
+holds the three widths.
+
+One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
+because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
+promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
+generator in `scripts/diffgen.py` spells every operand type out, and why a mixed signed and
+unsigned division is a difference between the languages rather than a compiler bug.
+
 `examples/abi.sh` checks the calling convention against gcc itself: three programs written
 twice, once in HolyC and once in C, both linked against the same gcc-compiled `examples/abi/lib.c`,
 their output compared line for line. `calls` covers scalar arguments and returns, a class of two
