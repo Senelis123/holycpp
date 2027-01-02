@@ -293,7 +293,8 @@ class Gen:
                              "classresultarg", "classwitharray",
                              "classternary", "classchain",
                              "derefarg", "rowptr", "mixclass",
-                             "fpclassret", "deepwalk"])
+                             "fpclassret", "deepwalk",
+                             "udivfield", "swfield"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -701,6 +702,39 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "udivfield" and self.classes:
+                # Unsigned division and remainder of a class field: a signed divide
+                # answers a different number for any value with the high bit set.
+                name, fields = self.classes[0]
+                self.emit("%s uv%d;" % (name, step))
+                self.emit("uv%d.x = %s & 63;" % (step, r.choice(self.ints)))
+                self.emit("uv%d.y = (I64)((U64)uv%d.x * 1000000007);" % (step, step))
+                self.emit("%s = (%s + (I64)((U64)uv%d.y / 7) + (I64)((U64)uv%d.y %% 7)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "swfield" and self.classes:
+                # A `switch` on a field of a class array element reached through two
+                # levels of pointer: the switch value has to come back through both.
+                name, fields = self.classes[0]
+                self.emit("%s sf%d[3];" % (name, step))
+                for e in range(3):
+                    self.emit("sf%d[%d]=mk%s(%d,%d);" % (step, e, name, e, e + 1))
+                self.emit("%s *sfp%d = sf%d;" % (name, step, step))
+                self.emit("%s **sfq%d = &sfp%d;" % (name, step, step))
+                self.emit("switch ((*sfq%d)[%s & 1].x)" % (step, r.choice(self.ints)))
+                self.emit("{")
+                self.emit("  case 0:")
+                self.emit("    %s = (%s + 11) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("  case 1:")
+                self.emit("    %s = (%s + (*sfq%d)[2].y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
+                self.emit("    break;")
+                self.emit("  default:")
+                self.emit("    %s = (%s + 1) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("}")
             elif kind == "fpclassret" and self.classes:
                 # A class value returned through a function-pointer array element: the
                 # address is data, and the twenty-four-byte result comes back through
