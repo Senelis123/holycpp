@@ -380,6 +380,21 @@ impl Codegen {
                         || self.returns.contains_key(name)
                         || self.prelude_returns.contains_key(name);
                     if known {
+                        // A callee that drops its own arguments cannot be reached through
+                        // a pointer: the call site would not know to put them on the stack,
+                        // and the callee's return would take bytes off a frame they were
+                        // never put on. Its name may not become an address at all, which
+                        // keeps that call from existing.
+                        if self.argpop.contains_key(name) {
+                            self.error(
+                                Span::default(),
+                                format!(
+                                    "the address of `{}` is taken, and that function drops its own arguments: a call through a pointer would not put them on the stack the way its return takes them off",
+                                    name
+                                ),
+                            );
+                            return;
+                        }
                         let _ = writeln!(self.out, "  lea rax, [rip+{}]", symbol(name));
                         return;
                     }
