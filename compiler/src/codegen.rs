@@ -1023,6 +1023,8 @@ impl Codegen {
                 },
                 params: Vec::new(),
                 varargs: false,
+                // The file's own top-level statements are not a routine the language
+                // calls through an interrupt, so they carry no number.
                 interrupt_number: None,
                 implicit_params: Vec::new(),
                 body: Some(Stmt::Block({
@@ -2767,10 +2769,12 @@ impl Codegen {
                             self.out.push_str("  mov rdx, [rax+8]\n  mov rax, [rax]\n");
                         }
                     } else if words == 2 {
-                        self.error(
-                            Span::default(),
-                            "returning a class from an expression that is not a variable is not supported yet",
-                        );
+                        // A class of nine to sixteen bytes that is not a variable - a
+                        // call's result or a conditional's - is already a value in
+                        // rax:rdx, the same two words the caller reads. Returning the
+                        // address of it, or refusing it, left `return c?a:b;` a
+                        // construct the backend stopped on.
+                        self.expr(v);
                     } else if ret_is_class && addressable {
                         self.lvalue_from = "return";
                         if self.lvalue_addr(v) {
