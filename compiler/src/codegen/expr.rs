@@ -537,6 +537,12 @@ impl Codegen {
                         self.out.push_str("  movq rax, xmm0\n");
                     }
                     self.out.push_str("  push rax\n");
+                    // The left side waits on the stack while the right one is
+                    // evaluated, and if that right side is a call the padding it
+                    // computes has to know this slot is there: without the count the
+                    // call was aligned to a stack that had already moved, and a
+                    // `printf` inside it died on a `movaps`.
+                    self.stack_extra += 1;
                     self.expr(rhs);
                     if self.value_is_float(rhs) == Some(false) {
                         let unsigned64 = self
@@ -548,6 +554,7 @@ impl Codegen {
                     }
                     self.out
                         .push_str("  movq xmm1, rax\n  pop rax\n  movq xmm0, rax\n");
+                    self.stack_extra -= 1;
                     match op {
                         BinOp::Add => self.out.push_str("  addsd xmm0, xmm1\n"),
                         BinOp::Sub => self.out.push_str("  subsd xmm0, xmm1\n"),
@@ -628,8 +635,12 @@ impl Codegen {
                 }
                 self.expr(lhs);
                 self.out.push_str("  push rax\n");
+                // As in the float path: the call on the right side needs to know the
+                // left side is on the stack, or its alignment pad is one slot off.
+                self.stack_extra += 1;
                 self.expr(rhs);
                 self.out.push_str("  mov rcx, rax\n  pop rax\n");
+                self.stack_extra -= 1;
                 // `p+2` on an `Item *` moves two Items, not two bytes: the integer side
                 // of a pointer sum is scaled by the size of what the pointer points at.
                 // Scaling by one byte read the wrong element, silently.
