@@ -1800,3 +1800,23 @@ fn an_asm_block_takes_one_instruction_per_line() {
         errs
     );
 }
+
+#[test]
+fn an_asm_block_names_its_labels_with_numbers() {
+    // The corpus writes its local labels as `@@05:` and `@@10:`, which reach the backend as
+    // three tokens before the colon - `@`, `@`, `05` - because `@` is not a name character,
+    // and jumps to them by the same name. 419 of the corpus's asm lines start with a label.
+    // A name defined twice in one block is refused: every jump to it would be a guess.
+    // `probes/l93.HC` counts to four and back down through two of these labels and prints
+    // `loop4=4 countdown=6` like its C twin.
+    let a = asm("I64 g;\nI64 f()\n{\n  asm {\n    MOV RAX,&g\n    MOV U64 [RAX],0\n@@05:\n    INC U64 [RAX]\n    CMP U64 [RAX],4\n    JL @@05\n  }\n  return g;\n}\n");
+    let body = &a[a.find("f:").expect("no f")..];
+    assert!(body.contains(".Lasm1_05:"), "{}", a);
+    assert!(body.contains("jl .Lasm1_05"), "{}", a);
+    let (_, errs) = compile(&program("I64 f()\n{\n  asm {\n@@05:\n    NOP\n@@05:\n    NOP\n  }\n  return 0;\n}\n"));
+    assert!(
+        errs.iter().any(|e| e.message.contains("defines the label")),
+        "{:?}",
+        errs
+    );
+}
