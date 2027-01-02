@@ -1297,6 +1297,12 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     let mut refusals: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut first_refusals: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
+    // What the compile-time pass refused, by kind. The first refusal says where the
+    // work starts; this says what the whole tree is waiting on, which is the
+    // difference between "nine files do not parse" and "seven of them want the
+    // running system's configuration".
+    let mut exe_kinds: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     for path in &paths {
         let Ok(src) = load_expanded(path, &search) else {
             continue;
@@ -1320,6 +1326,9 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
                 for r in &exe_refusals {
                     eprintln!("EXE {}: {}", path, r);
                 }
+            }
+            for r in &exe_refusals {
+                *exe_kinds.entry(r.message.clone()).or_insert(0usize) += 1;
             }
             first_exe_failure.get_or_insert(format!("{}: {}", path, refusal));
             continue;
@@ -1396,6 +1405,11 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
     first_kinds.sort_by(|a, b| b.1.cmp(a.1));
     for (text, count) in first_kinds.iter().take(5) {
         println!("  blocks a file: {} x{}", text, count);
+    }
+    let mut exe_sorted: Vec<(&String, &usize)> = exe_kinds.iter().collect();
+    exe_sorted.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    for (text, count) in exe_sorted.iter().take(6) {
+        println!("  compile-time: {} x{}", text, count);
     }
     for (label, failure) in [
         ("first compile-time failure", &first_exe_failure),
