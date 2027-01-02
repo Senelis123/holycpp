@@ -291,7 +291,8 @@ class Gen:
                              "strread", "fpfloat", "dclass", "darray",
                              "castchain", "fptrtable", "smallclass",
                              "classresultarg", "classwitharray",
-                             "classternary", "classchain"])
+                             "classternary", "classchain",
+                             "derefarg", "rowptr"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -684,6 +685,35 @@ class Gen:
                 self.emit("%s = ft%d[k%d](%s, %s.5) & %s;" %
                           (r.choice(self.ints), step, step, self.expr_int(),
                            r.randrange(0, 20), MASK32))
+            elif kind == "derefarg" and self.classes:
+                # `*(p+1)` on a class pointer is a class lvalue, and it takes the same
+                # two registers a name does. Passing one word left the callee reading
+                # its second field out of whatever was left in the register.
+                name, fields = self.classes[0]
+                self.emit("%s dv%d[3];" % (name, step))
+                for e in range(3):
+                    self.emit("dv%d[%d]=mk%s(%d,%d);" % (step, e, name, e + 1, e + 2))
+                self.emit("%s *dpv%d = dv%d;" % (name, step, step))
+                self.emit("%s = (%s + fc0(*(dpv%d + 1)) + (*(dpv%d + 2)).x) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "rowptr" and self.classes:
+                # A row of a two-dimensional class array is its own address: loading
+                # the first field as a pointer read through it.
+                name, fields = self.classes[0]
+                self.emit("%s rv%d[2][2];" % (name, step))
+                self.emit("for (I64 ri%d=0; ri%d<2; ri%d=ri%d+1)" %
+                          (step, step, step, step))
+                self.emit("{")
+                self.emit("  for (I64 rj%d=0; rj%d<2; rj%d=rj%d+1)" %
+                          (step, step, step, step))
+                self.emit("  {")
+                self.emit("    rv%d[ri%d][rj%d]=mk%s(ri%d*2+rj%d, ri%d+rj%d);" %
+                          (step, step, step, name, step, step, step, step))
+                self.emit("  }")
+                self.emit("}")
+                self.emit("%s *rr%d = rv%d[1];" % (name, step, step))
+                self.emit("%s = (%s + rr%d[1].x + rv%d[0][1].y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
             elif kind == "classternary" and self.classes:
                 # A conditional that yields a class: both words have to arrive, and a
                 # field read of it needs the value spilled. Loading one word answered
