@@ -798,6 +798,11 @@ so the generator would catch it coming back; both seeds agree.
 
 A thirty-second switches on a field of an element a call returned a pointer to; both seeds agree.
 
+After the three backend fixes above, every assembler file the compiler emits was checked again with
+GNU `as`: 391 written, 391 assembled, 0 rejected. And the generator was run at four more seeds -
+1500 programs at 900000, 1500 at 1500000, 1500 at 2000000, and 400 longer programs of sixty to
+ninety statements at 500000 - with every one agreeing.
+
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
 507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
