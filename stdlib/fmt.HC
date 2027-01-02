@@ -157,20 +157,145 @@ class FmtBits
   };
 };
 
+// The mantissa and the binary exponent of `v`, and whether it was written with a minus. A
+// subnormal has no implicit leading one, which is why the mantissa is returned rather than
+// assumed to be 53 bits wide.
+U0 FmtUnpack(F64 v, U64 *mant, I64 *e2, I64 *neg)
+{
+  FmtBits b;
+  U64 u;
+  I64 exp;
+  b.f = v;
+  u = b.u;
+  *neg = 0;
+  if ((u >> 63) != 0)
+    *neg = 1;
+  exp = (I64)((u >> 52) & 2047);
+  *mant = u & 4503599627370495;
+  if (exp == 0) {
+    *e2 = 0 - 1074;
+  } else {
+    *mant = *mant | 4503599627370496;
+    *e2 = exp - 1075;
+  }
+}
+
+// The first `sig` significant digits of `mant * 2^e2`, rounded the way printf rounds the last
+// one, with the decimal exponent of the leading digit in `*x`. Answers 0 when the value is
+// zero, and `sig` otherwise.
+//
+// The digits are exact, not the double's idea of them: scaling by 10^s and dividing by 2^-e2
+// is `mant * 10^s` over `2^-e2` with nothing lost, and the digits past the printed ones are
+// truncated rather than rounded, so the last printed digit is decided once. Rounding there as
+// well is what turned 9.995 into 10.00, where the truncated digits are 9994999... and printf
+// answers 9.99.
+//
+// The scale is chosen, not guessed: the quotient has about `log10(mant) + s + 0.30103*e2`
+// digits, so asking for `sig` + 20 of them and solving for s is one multiplication of log10(2),
+// and it works for a subnormal too.
+I64 FmtSigDigits(U64 mant, I64 e2, I64 sig, U8 *digits, I64 *x)
+{
+  Big m;
+  Big rem;
+  Big ten;
+  U64 wide;
+  I64 bits;
+  I64 scale;
+  I64 len;
+  I64 i;
+  I64 c;
+  I64 up;
+  if (mant == 0) {
+    digits[0] = '0';
+    *x = 0;
+    return 0;
+  }
+  bits = 1;
+  wide = mant;
+  while (wide > 1) {
+    wide = wide >> 1;
+    bits = bits + 1;
+  }
+  scale = sig + 20;
+  if (e2 < 0)
+    scale = scale + (I64)(((F64)((0 - e2) - bits)) * 0.30102999566398114);
+  if (scale < 0)
+    scale = 0;
+  len = 0;
+  i = 0;
+  while (i < 3) {
+    BigSetU64(&m, mant);
+    BigSetI64(&ten, 10);
+    c = 0;
+    while (c < scale) {
+      BigMul(&m, &m, &ten);
+      c = c + 1;
+    }
+    BigInit(&rem);
+    if (e2 >= 0)
+      BigShl(&m, e2);
+    else
+      BigShr(&m, 0 - e2, &rem);
+    len = BigToStr(digits, &m);
+    if (len > sig + 1)
+      break;
+    scale = scale + (sig + 2 - len) + 2;
+    i = i + 1;
+  }
+  *x = (len - 1) - scale;
+  // Round the digit string to `sig` digits, the way printf rounds the last one.
+  up = 0;
+  if (len > sig) {
+    if (digits[sig] > '5') {
+      up = 1;
+    } else if (digits[sig] == '5') {
+      i = sig + 1;
+      while (i < len) {
+        if (digits[i] != '0')
+          up = 1;
+        i = i + 1;
+      }
+      if (up == 0 && ((digits[sig - 1] - '0') % 2) != 0)
+        up = 1;
+    }
+    if (up) {
+      i = sig - 1;
+      while (i >= 0) {
+        if (digits[i] != '9') {
+          digits[i] = digits[i] + 1;
+          up = 0;
+          break;
+        }
+        digits[i] = '0';
+        i = i - 1;
+      }
+      if (up) {
+        // 999... rounded up to 1000...: the leading digit becomes one and the exponent grows.
+        digits[0] = '1';
+        *x = *x + 1;
+      }
+    }
+  }
+  // A short digit string is padded on the right: 1e300 has one significant digit and printf
+  // still writes the zeros it was asked for.
+  while (len < sig) {
+    digits[len] = '0';
+    len = len + 1;
+  }
+  digits[sig] = 0;
+  return sig;
+}
+
 // A F64 with `places` digits after the point, rounded the way printf rounds: to the nearest
 // value, and to the even digit on an exact half (2.5 at no places is "2", 3.5 is "4").
 //
-// The digits are exact, not the double's idea of them. A double is `mantissa * 2^exponent`,
-// so `mantissa * 10^places` divided by `2^-exponent` is the scaled value with nothing lost,
-// and the remainder of that division is the tie-breaker. Rounding from the double's own
-// arithmetic instead loses the difference exactly where it matters: 0.05 is a double just
-// above the half, and a writer that multiplies by ten answers 0.0 where printf answers 0.1.
-//
-// The value has to fit: `value * 10^places` must stay inside the 512 bits of a Big, which
-// covers any number a person writes and the whole part of any double up to about 1e130.
+// The digits are exact, not the double's idea of them: `mantissa * 10^places` divided by
+// `2^-exponent` is the scaled value with nothing lost, and the remainder of that division is
+// the tie-breaker. Rounding from the double's own arithmetic instead loses the difference
+// exactly where it matters: 0.05 is a double just above the half, and a writer that multiplies
+// by ten answers 0.0 where printf answers 0.1.
 I64 FmtF64(U8 *buf, F64 v, I64 places)
 {
-  FmtBits b;
   Big m;
   Big rem;
   Big half;
@@ -178,31 +303,17 @@ I64 FmtF64(U8 *buf, F64 v, I64 places)
   Big one;
   U8 digits[BIG_LIMBS * 10 + 4];
   U64 mant;
-  U64 u;
-  I64 exp;
   I64 e2;
+  I64 neg;
   I64 len;
   I64 at;
   I64 i;
-  I64 neg;
   I64 c;
   if (places < 0)
     places = 0;
   if (places > 20)
     places = 20;
-  b.f = v;
-  u = b.u;
-  neg = 0;
-  if ((u >> 63) != 0)
-    neg = 1;
-  exp = (I64)((u >> 52) & 2047);
-  mant = u & 4503599627370495;
-  if (exp == 0) {
-    e2 = 0 - 1074;
-  } else {
-    mant = mant | 4503599627370496;
-    e2 = exp - 1075;
-  }
+  FmtUnpack(v, &mant, &e2, &neg);
   BigSetU64(&m, mant);
   BigSetI64(&ten, 10);
   i = 0;
@@ -278,60 +389,28 @@ I64 FmtF64(U8 *buf, F64 v, I64 places)
 }
 
 // A F64 in exponent form, the way printf's "%.*e" writes it: one digit, the point, `places`
-// digits, then `e`, a sign and at least two exponent digits. The digits come from the same
-// exact division as FmtF64 - the value times a power of ten, divided by 2^-exponent - so the
-// rounding is printf's and not the double's.
-//
-// The scale is not fixed: a tiny value needs more places than a large one before its leading
-// digit appears, so the scaling is repeated until the quotient has the digits to print. That,
-// and 2048 bits of Big, covers the whole range of a double.
+// digits, then `e`, a sign and at least two exponent digits.
 I64 FmtF64Exp(U8 *buf, F64 v, I64 places)
 {
-  FmtBits b;
-  Big m;
-  Big rem;
-  Big pow;
-  Big ten;
-  Big one;
   U8 digits[BIG_LIMBS * 10 + 4];
   U64 mant;
-  U64 u;
-  U64 wide;
-  I64 bits;
-  I64 exp;
   I64 e2;
-  I64 scale;
-  I64 len;
-  I64 at;
-  I64 i;
   I64 neg;
   I64 x;
-  I64 c;
-  I64 up;
+  I64 at;
+  I64 i;
   if (places < 0)
     places = 0;
   if (places > 20)
     places = 20;
-  b.f = v;
-  u = b.u;
-  neg = 0;
-  if ((u >> 63) != 0)
-    neg = 1;
-  exp = (I64)((u >> 52) & 2047);
-  mant = u & 4503599627370495;
-  if (exp == 0) {
-    e2 = 0 - 1074;
-  } else {
-    mant = mant | 4503599627370496;
-    e2 = exp - 1075;
+  FmtUnpack(v, &mant, &e2, &neg);
+  at = 0;
+  if (neg) {
+    buf[at] = '-';
+    at = at + 1;
   }
-  // Zero has no exponent to write: printf answers 0.000e+00.
   if (mant == 0) {
-    at = 0;
-    if (neg) {
-      buf[at] = '-';
-      at = at + 1;
-    }
+    // Zero has no exponent of its own: printf answers 0.000e+00.
     buf[at] = '0';
     at = at + 1;
     if (places > 0) {
@@ -344,118 +423,20 @@ I64 FmtF64Exp(U8 *buf, F64 v, I64 places)
         i = i + 1;
       }
     }
-    buf[at] = 'e';
+    x = 0;
+  } else {
+    FmtSigDigits(mant, e2, places + 1, digits, &x);
+    buf[at] = digits[0];
     at = at + 1;
-    buf[at] = '+';
-    at = at + 1;
-    buf[at] = '0';
-    at = at + 1;
-    buf[at] = '0';
-    at = at + 1;
-    buf[at] = 0;
-    return at;
-  }
-  // The value is scaled up by 10^scale until the quotient has more digits than the ones
-  // printed plus a few to round with, then the digits past the printed ones are exact enough
-  // for the rounding at the last printed digit to see the true value. A tiny value needs a
-  // bigger scale than a large one, so the scale is chosen by trying, not by a constant.
-  // The scale is chosen, not guessed: the value is `mant * 2^e2`, so scaling it by 10^s and
-  // dividing by 2^-e2 gives about 10^(log10(mant) + s + 0.30103*e2) digits' worth of quotient.
-  // Asking for `places` + 5 digits and solving for s is one multiplication of log10(2), and it
-  // works for a subnormal too, where the mantissa has no implicit leading one.
-  bits = 1;
-  wide = mant;
-  while (wide > 1) {
-    wide = wide >> 1;
-    bits = bits + 1;
-  }
-  scale = places + 20;
-  if (e2 < 0)
-    scale = scale + (I64)(((F64)((0 - e2) - bits)) * 0.30102999566398114);
-  if (scale < 0)
-    scale = 0;
-  len = 0;
-  i = 0;
-  while (i < 3) {
-    BigSetU64(&m, mant);
-    BigSetI64(&ten, 10);
-    c = 0;
-    while (c < scale) {
-      BigMul(&m, &m, &ten);
-      c = c + 1;
-    }
-    // Truncated, not rounded: the digits past the ones printed are there to decide the last
-    // printed digit, and rounding here as well would decide it twice. Rounding at this scale
-    // is what turned 9.995 into 10.00 - the truncated digits are 9994999..., which rounds down
-    // to 9.99 the way printf does.
-    BigInit(&rem);
-    if (e2 >= 0)
-      BigShl(&m, e2);
-    else
-      BigShr(&m, 0 - e2, &rem);
-    len = BigToStr(digits, &m);
-    if (len > places + 2)
-      break;
-    scale = scale + (places + 3 - len) + 2;
-    i = i + 1;
-  }
-  // The value is digits * 10^-scale, so the leading digit weighs 10^(len-1-scale).
-  x = (len - 1) - scale;
-  // Round the digit string to `places` + 1 digits, the way printf rounds the last one.
-  up = 0;
-  if (len > places + 1) {
-    if (digits[places + 1] > '5') {
-      up = 1;
-    } else if (digits[places + 1] == '5') {
-      up = 0;
-      i = places + 2;
-      while (i < len) {
-        if (digits[i] != '0')
-          up = 1;
+    if (places > 0) {
+      buf[at] = '.';
+      at = at + 1;
+      i = 1;
+      while (i <= places) {
+        buf[at] = digits[i];
+        at = at + 1;
         i = i + 1;
       }
-      if (up == 0 && ((digits[places] - '0') % 2) != 0)
-        up = 1;
-    }
-    if (up) {
-      i = places;
-      while (i >= 0) {
-        if (digits[i] != '9') {
-          digits[i] = digits[i] + 1;
-          up = 0;
-          break;
-        }
-        digits[i] = '0';
-        i = i - 1;
-      }
-      if (up) {
-        // 999... rounded up to 1000...: the leading digit becomes one and the exponent grows.
-        digits[0] = '1';
-        x = x + 1;
-      }
-    }
-  } else {
-    while (len < places + 1) {
-      digits[len] = '0';
-      len = len + 1;
-    }
-    digits[len] = 0;
-  }
-  at = 0;
-  if (neg) {
-    buf[at] = '-';
-    at = at + 1;
-  }
-  buf[at] = digits[0];
-  at = at + 1;
-  if (places > 0) {
-    buf[at] = '.';
-    at = at + 1;
-    i = 1;
-    while (i <= places) {
-      buf[at] = digits[i];
-      at = at + 1;
-      i = i + 1;
     }
   }
   buf[at] = 'e';
@@ -469,6 +450,111 @@ I64 FmtF64Exp(U8 *buf, F64 v, I64 places)
     at = at + 1;
   }
   at = at + FmtI64Pad(buf + at, x, 10, 2);
+  return at;
+}
+
+// A F64 the way printf's "%.*g" writes it: `precision` significant digits, trailing zeros
+// dropped, and the exponent form when the decimal exponent is below -4 or at least the
+// precision. `precision` is 1 to 17 here; printf reads 0 as 1 and a negative precision as six,
+// and this file asks the caller to say what it means.
+I64 FmtF64G(U8 *buf, F64 v, I64 precision)
+{
+  U8 digits[BIG_LIMBS * 10 + 4];
+  U64 mant;
+  I64 e2;
+  I64 neg;
+  I64 x;
+  I64 at;
+  I64 i;
+  I64 n;
+  if (precision < 1)
+    precision = 1;
+  if (precision > 17)
+    precision = 17;
+  FmtUnpack(v, &mant, &e2, &neg);
+  at = 0;
+  if (neg) {
+    buf[at] = '-';
+    at = at + 1;
+  }
+  if (mant == 0) {
+    buf[at] = '0';
+    at = at + 1;
+    buf[at] = 0;
+    return at;
+  }
+  FmtSigDigits(mant, e2, precision, digits, &x);
+  // Trailing zeros are not significant digits: printf drops them, and drops the point with
+  // them when nothing is left after it.
+  n = precision;
+  while (n > 1 && digits[n - 1] == '0')
+    n = n - 1;
+  if (x < 0 - 4 || x >= precision) {
+    buf[at] = digits[0];
+    at = at + 1;
+    if (n > 1) {
+      buf[at] = '.';
+      at = at + 1;
+      i = 1;
+      while (i < n) {
+        buf[at] = digits[i];
+        at = at + 1;
+        i = i + 1;
+      }
+    }
+    buf[at] = 'e';
+    at = at + 1;
+    if (x < 0) {
+      buf[at] = '-';
+      at = at + 1;
+      x = 0 - x;
+    } else {
+      buf[at] = '+';
+      at = at + 1;
+    }
+    at = at + FmtI64Pad(buf + at, x, 10, 2);
+    return at;
+  }
+  if (x >= 0) {
+    i = 0;
+    while (i <= x) {
+      if (i < n) {
+        buf[at] = digits[i];
+      } else {
+        buf[at] = '0';
+      }
+      at = at + 1;
+      i = i + 1;
+    }
+    if (n > x + 1) {
+      buf[at] = '.';
+      at = at + 1;
+      i = x + 1;
+      while (i < n) {
+        buf[at] = digits[i];
+        at = at + 1;
+        i = i + 1;
+      }
+    }
+  } else {
+    buf[at] = '0';
+    at = at + 1;
+    buf[at] = '.';
+    at = at + 1;
+    i = 0;
+    while (i < (0 - x) - 1) {
+      buf[at] = '0';
+      at = at + 1;
+      i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+      buf[at] = digits[i];
+      at = at + 1;
+      i = i + 1;
+    }
+  }
+  buf[at] = 0;
   return at;
 }
 

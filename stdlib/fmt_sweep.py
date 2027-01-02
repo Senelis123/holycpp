@@ -9,6 +9,7 @@ that formats the same values with "%.*f", runs both and counts the lines that di
     ./fmt_sweep.py --values 500 --places 0,2,6
     ./fmt_sweep.py --exponent            # FmtF64Exp against "%.*e"
     ./fmt_sweep.py --wide --exponent     # the same, at both ends of the double range
+    ./fmt_sweep.py --general --places 1,3,6,9   # FmtF64G against "%.*g"
 
 The values are a fixed pseudo-random set plus the decimal halves that catch a rounding rule
 out (0.5, 2.5, 3.5, 0.05, 0.15, 2.675, 1.005), so a run of the script answers the same thing
@@ -35,18 +36,23 @@ WIDE = [5e-324, 2.2250738585072014e-308, 1e-300, 1e-100, 1e-30, 1e-10, 1e10, 1e3
         1e300, 1.7976931348623157e308, 6.02214076e23, -5e-324, -1e-300, -1e300]
 
 
-def program(values, places, holy, exponent=False):
+def program(values, places, holy, exponent=False, general=False):
     # A 1e300 written out is 301 digits before the point, so the buffer has to hold that.
     lines = ['#include "std.HC"', 'U8 b[400];', 'I64 Main()', '{', '  MemInit();'] if holy else \
             ['#include <stdio.h>', 'static char b[400];', 'int main(void)', '{']
     for v in values:
         for p in places:
             if holy:
-                call = "FmtF64Exp" if exponent else "FmtF64"
+                if general:
+                    call = "FmtF64G"
+                elif exponent:
+                    call = "FmtF64Exp"
+                else:
+                    call = "FmtF64"
                 lines.append('  %s(b, %r, %d);' % (call, v, p))
                 lines.append('  "%s\\n", b;')
             else:
-                code = "e" if exponent else "f"
+                code = "g" if general else ("e" if exponent else "f")
                 lines.append('  snprintf(b, sizeof b, "%%.%d%s", %r);' % (p, code, v))
                 lines.append('  printf("%s\\n", b);')
     lines += ['  return 0;', '}']
@@ -61,6 +67,8 @@ def main(argv):
                     help="add the ends of the double range to the values")
     ap.add_argument("--exponent", action="store_true",
                     help="check FmtF64Exp against printf's %%.*e instead of FmtF64 against %%.*f")
+    ap.add_argument("--general", action="store_true",
+                    help="check FmtF64G against printf's %%.*g")
     args = ap.parse_args(argv[1:])
     places = [int(p) for p in args.places.split(",")]
     if not os.path.exists(COMPILER):
@@ -74,9 +82,9 @@ def main(argv):
         src = os.path.join(work, "sweep.HC")
         cs = os.path.join(work, "sweep.c")
         with open(src, "w") as f:
-            f.write(program(values, places, True, args.exponent))
+            f.write(program(values, places, True, args.exponent, args.general))
         with open(cs, "w") as f:
-            f.write(program(values, places, False, args.exponent))
+            f.write(program(values, places, False, args.exponent, args.general))
         asm = os.path.join(work, "sweep.s")
         with open(asm, "w") as f:
             run = subprocess.run([COMPILER, "build", src, "--include", HERE],
@@ -97,7 +105,7 @@ def main(argv):
     for i, w, g in bad[:10]:
         value = values[i // len(places)]
         place = places[i % len(places)]
-        name = "FmtF64Exp" if args.exponent else "FmtF64"
+        name = "FmtF64G" if args.general else ("FmtF64Exp" if args.exponent else "FmtF64")
         print("differs: %r at %d places: printf %s, %s %s" % (value, place, w, name, g))
     print("%d of %d cases agree with printf" % (cases - len(bad), cases))
     return 1 if bad else 0
