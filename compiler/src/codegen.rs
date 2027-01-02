@@ -3139,6 +3139,82 @@ impl Codegen {
         }
     }
 
+    /// HolyC's integer conversions are all 64-bit: `%d`, `%u`, `%x` and `%X` read
+    /// the argument as an `I64` (TempleOS `Kernel/StrPrint.HC`, `case 'd'`:
+    /// `m=argv[cur_arg++]; if (m(I64)<0) ...`). The host's printf reads them as a
+    /// 32-bit `int`, so `"%d\n",x;` printed the low half of a 64-bit value - a
+    /// number that looks plausible and is not the value. Each conversion is given
+    /// the length the argument actually has: `%d` on an `I64` becomes `%ld`, and
+    /// a conversion the source already widened is left alone.
+    fn c_format(&self, fmt: &str, args: &[Expr]) -> String {
+        let ch: Vec<char> = fmt.chars().collect();
+        let mut out = String::with_capacity(fmt.len() + 8);
+        let mut arg = 0usize;
+        let mut i = 0usize;
+        while i < ch.len() {
+            if ch[i] != '%' {
+                out.push(ch[i]);
+                i += 1;
+                continue;
+            }
+            // `%%` is a literal percent and takes no argument.
+            if i + 1 < ch.len() && ch[i + 1] == '%' {
+                out.push_str("%%");
+                i += 2;
+                continue;
+            }
+            let start = i;
+            i += 1;
+            while i < ch.len() && "-+ 0#'".contains(ch[i]) {
+                i += 1;
+            }
+            // A `*` width or precision takes an argument of its own, ahead of the
+            // one the conversion itself reads.
+            if i < ch.len() && ch[i] == '*' {
+                arg += 1;
+                i += 1;
+            }
+            while i < ch.len() && ch[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < ch.len() && ch[i] == '.' {
+                i += 1;
+                if i < ch.len() && ch[i] == '*' {
+                    arg += 1;
+                    i += 1;
+                }
+                while i < ch.len() && ch[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            let mut widened = false;
+            while i < ch.len() && "hlLqjzt".contains(ch[i]) {
+                widened = true;
+                i += 1;
+            }
+            if i >= ch.len() {
+                out.extend(ch[start..].iter());
+                break;
+            }
+            let conv = ch[i];
+            // An eight-byte argument: a 64-bit integer, or a pointer, which HolyC
+            // prints as the number it is.
+            let wide = matches!(args.get(arg).and_then(|e| self.expr_type(e)), Some(t)
+                if t.array.is_none()
+                    && (t.pointers > 0
+                        || matches!(t.base.as_str(), "I64" | "U64" | "I0" | "U0")));
+            let width = matches!(conv, 'd' | 'i' | 'u' | 'x' | 'X' | 'o');
+            out.extend(ch[start..i].iter());
+            if !widened && wide && width {
+                out.push('l');
+            }
+            out.push(conv);
+            i += 1;
+            arg += 1;
+        }
+        out
+    }
+
     /// Place a variadic call the way the print statement does: the format string in
     /// `rdi`, then each argument by its type - a float in the next vector register,
     /// everything else in the next integer one, past the registers on the stack -
@@ -3149,6 +3225,25 @@ impl Codegen {
     /// rather than refused: the two must not drift apart, because a `%f` read from
     /// an integer register prints 0.000000 and says nothing.
     fn variadic_print_call(&mut self, list: &[Expr]) {
+        // A literal format is rewritten for the arguments it actually has. A format
+        // computed at run time cannot be, and keeps the width it was given.
+        let patched = match list.first() {
+            Some(Expr::Str(fmt)) => {
+                let new = self.c_format(fmt, &list[1..]);
+                if new == *fmt {
+                    None
+                } else {
+                    Some(new)
+                }
+            }
+            _ => None,
+        };
+        let owned: Option<Vec<Expr>> = patched.map(|fmt| {
+            let mut v = vec![Expr::Str(fmt)];
+            v.extend(list[1..].iter().cloned());
+            v
+        });
+        let list: &[Expr] = owned.as_deref().unwrap_or(list);
         const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
         let mut dest: Vec<Option<String>> = Vec::new();
         let mut ints = 0usize;
