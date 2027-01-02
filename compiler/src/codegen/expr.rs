@@ -102,7 +102,11 @@ impl Codegen {
                     .unwrap_or(false);
                 if self.lvalue_addr(expr) {
                     if size == 1 {
-                        self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                        if unsigned {
+                            self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsx rax, byte ptr [rax]\n");
+                        }
                     } else if size == 2 {
                         if unsigned {
                             self.out.push_str("  movzx rax, word ptr [rax]\n");
@@ -228,7 +232,11 @@ impl Codegen {
                     .unwrap_or(false);
                 if self.lvalue_addr(expr) {
                     if size == 1 {
-                        self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                        if unsigned {
+                            self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsx rax, byte ptr [rax]\n");
+                        }
                     } else if size == 2 {
                         if unsigned {
                             self.out.push_str("  movzx rax, word ptr [rax]\n");
@@ -408,7 +416,11 @@ impl Codegen {
                     })
                     .unwrap_or(false);
                 if size == 1 {
-                    self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                    if unsigned {
+                        self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                    } else {
+                        self.out.push_str("  movsx rax, byte ptr [rax]\n");
+                    }
                 } else if size == 2 {
                     if unsigned {
                         self.out.push_str("  movzx rax, word ptr [rax]\n");
@@ -927,7 +939,11 @@ impl Codegen {
                         }
                     }
                     if size == 1 {
-                        self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                        if unsigned {
+                            self.out.push_str("  movzx rax, byte ptr [rax]\n");
+                        } else {
+                            self.out.push_str("  movsx rax, byte ptr [rax]\n");
+                        }
                     } else if size == 2 {
                         if unsigned {
                             self.out.push_str("  movzx rax, word ptr [rax]\n");
