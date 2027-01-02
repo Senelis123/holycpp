@@ -2725,14 +2725,64 @@ impl Codegen {
                                 initialised = true;
                             }
                             Err(why) => {
-                                self.error(
-                                    Span::default(),
-                                    format!(
-                                        "this initialiser is not data the backend can write: {}",
-                                        why
-                                    ),
-                                );
-                                return;
+                                // `I64 a[4]={f(1),f(2),f(3),f(4)};` is not data the backend
+                                // can write as a table, because the elements are not
+                                // constants - but it is still an initialiser, and C runs it.
+                                // Evaluate each element and store it into the frame the way
+                                // the comma form `I64 a[3]=1,2,3;` already does. Only a flat
+                                // array of scalars or pointers is handled; anything else
+                                // keeps the refusal below, because a guess here would be a
+                                // silently wrong value.
+                                let mut element = ty.clone();
+                                element.array = None;
+                                let width = self.size_of_ty(&element).max(1) as i32;
+                                let mut stored = false;
+                                if matches!(width, 1 | 4 | 8) && self.memory_class(&element).is_none()
+                                {
+                                    if let (Expr::Init(list), Some(count)) = (init, ty.array) {
+                                        if count > 0 && list.len() <= count {
+                                            for (i, item) in list.iter().enumerate() {
+                                                self.expr(item);
+                                                let at = off + i as i32 * width;
+                                                match width {
+                                                    1 => {
+                                                        let _ = writeln!(
+                                                            self.out,
+                                                            "  mov byte ptr [rbp{}], al",
+                                                            at
+                                                        );
+                                                    }
+                                                    4 => {
+                                                        let _ = writeln!(
+                                                            self.out,
+                                                            "  mov dword ptr [rbp{}], eax",
+                                                            at
+                                                        );
+                                                    }
+                                                    _ => {
+                                                        let _ = writeln!(
+                                                            self.out,
+                                                            "  mov [rbp{}], rax",
+                                                            at
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            stored = true;
+                                        }
+                                    }
+                                }
+                                if !stored {
+                                    self.error(
+                                        Span::default(),
+                                        format!(
+                                            "this initialiser is not data the backend can write: {}",
+                                            why
+                                        ),
+                                    );
+                                    return;
+                                }
+                                initialised = true;
                             }
                         }
                     }
