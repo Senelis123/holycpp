@@ -246,7 +246,7 @@ ok   test_map (21 lines)
 ok   test_math (39 lines)
 ok   test_mem (25 lines)
 ok   test_parse (55 lines)
-ok   test_parse_shapes (5 lines)
+ok   test_parse_shapes (6 lines)
 ok   test_pvec (14 lines)
 ok   test_rmap (16 lines)
 ok   test_rvec (13 lines)
@@ -404,15 +404,26 @@ assignments, `if`/`else`, `while`, `for`, `switch`, calls, indexing and the oper
 built from a fixed seed and counted by both parsers through `parse_check.py`.
 
 ```
-$ ./parse_fuzz.py --files 100 --statements 20
-100 of 100 random programs parse to the same counts
+$ ./parse_fuzz.py --files 120 --statements 16
+120 of 120 random programs parse to the same counts
 ```
 
-That one has not found a bug yet, which is the useful kind of quiet: the corpus files exercise
-what TempleOS wrote, and these exercise the shapes a generator reaches that nobody typed. Two
-of the first eight programs it wrote had to be fixed in the generator rather than the parsers -
-a comment cannot be the body of an `if`, and a compound assignment is `+=` and not `+ =` - which
-is its own small reminder that a fuzz check is only as good as what it generates.
+It found a real one once it learned to write more shapes - classes with fields, `doc->field`,
+`sizeof`, casts, function pointers, array initialisers and nested conditionals:
+
+```
+FAIL pfuzz052.HC: compiler 3 functions 167 statements, stdlib 1 functions 15 statements
+```
+
+The line was `j = (838) ? (81.58) : (Size(474)) & (tmp) ? (doc->a) : (...);`. In C the third
+operand of `?:` is itself a conditional expression, so the `&` binds to the `Size(474)` and
+everything after it is the false branch; this parser read the third operand as an assignment
+expression, so the second `?` had nowhere to go and the parse stopped. Fixed, and
+`tests/test_parse_shapes.HC` pins the shape.
+
+The first two programs it wrote were wrong in the generator rather than in either parser - a
+comment cannot be the body of an `if`, and a compound assignment is `+=` and not `+ =` - which is
+its own small reminder that a fuzz check is only as good as what it generates.
 
 The corpus files are the next honest step, and all five of them now parse to exactly the
 compiler's counts:

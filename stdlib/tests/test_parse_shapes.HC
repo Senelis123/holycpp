@@ -45,6 +45,8 @@ I64 Main()
   CheckParse("U0 F()\n{\n  try {\n    a=1;\n  } catch\n    b=2;\n}\n", 1, 3, 4);
   // `I64 a[B*20];` is one declarator: the name in the dimension is not a second one.
   CheckParse("U0 F()\n{\n  I64 a[B*20];\n  a[0]=1;\n}\n", 1, 3, 5);
+  // The false branch of a conditional is a conditional expression, so the `&` binds inside it.
+  CheckParse("U0 F()\n{\n  j = (1) ? (2) : (3) & (4) ? (5) : (6);\n}\n", 1, 2, 6);
   if (fails)
     return 1;
   return 42;

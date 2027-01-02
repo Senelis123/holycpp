@@ -666,7 +666,9 @@ I64 ParseTernary(Parser *p)
     ParseAddChild(p, node, index);
     ParseAddChild(p, node, ParseExpr(p));
     ParseExpectOp(p, ':', "expected : in a conditional expression");
-    ParseAddChild(p, node, ParseAssign(p));
+    // The third operand is a conditional expression too, so `a ? b : c & d ? e : f` reads the
+    // way C reads it: the `&` binds to `c`, and everything from there on is the false branch.
+    ParseAddChild(p, node, ParseTernary(p));
     return node;
   }
   return index;

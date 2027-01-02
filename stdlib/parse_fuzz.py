@@ -34,8 +34,20 @@ def value(rng):
         return rng.choice(NAMES)
     if roll < 0.75:
         return "%s(%s)" % (rng.choice(["F", "G", "Size", "StrLen"]), value(rng))
-    if roll < 0.85:
+    if roll < 0.8:
         return "%s[%s]" % (rng.choice(NAMES), value(rng))
+    if roll < 0.84:
+        return "doc.%s" % rng.choice(["a", "b", "next", "size"])
+    if roll < 0.87:
+        return "doc->%s" % rng.choice(["a", "b", "next", "size"])
+    if roll < 0.9:
+        return "sizeof(%s)" % rng.choice(["I64", "CDoc", "Big", "U8"])
+    if roll < 0.93:
+        return "(%s)%s" % (rng.choice(TYPES), value(rng))
+    if roll < 0.96:
+        return "(%s) ? (%s) : (%s)" % (value(rng), value(rng), value(rng))
+    if roll < 0.98:
+        return "fp(%s)" % value(rng)
     return "%s %s %s" % (value(rng), rng.choice(["+", "-", "*", "/", "<", ">", "==", "!=", "&&", "||", "&", "|", "^", "<<", ">>"]), value(rng))
 
 
@@ -54,8 +66,14 @@ def statement(rng, depth):
             value(rng), statement(rng, depth + 1), statement(rng, depth + 1))
     if roll < 0.52:
         return "%s %s = %s;" % (rng.choice(TYPES), rng.choice(NAMES), value(rng))
-    if roll < 0.58:
+    if roll < 0.56:
         return "%s %s, %s;" % (rng.choice(TYPES), rng.choice(NAMES), rng.choice(NAMES))
+    if roll < 0.58:
+        return "I64 t[3] = {1,2,3};"
+    if roll < 0.6:
+        return "I64 u[2] = 1,2;"
+    if roll < 0.62:
+        return "I64 (*fp)(I64) = mk;"
     if roll < 0.64:
         return "return %s;" % value(rng)
     if roll < 0.68:
@@ -73,8 +91,18 @@ def block(rng, depth):
     return "\n".join("  " * depth + statement(rng, depth) for _ in range(rng.randrange(1, 4)))
 
 
+CLASSES = [
+    "class CTest\n{\n  I64 a, b;\n  U8 *name;\n  CTest *next;\n};\n",
+    "class CPoint\n{\n  F64 x, y;\n};\n",
+    "typedef I64 MYINT;\n",
+    "enum EColor {RED=1, GREEN, BLUE};\n",
+]
+
+
 def program(rng, statements):
     out = []
+    if rng.random() < 0.5:
+        out.append(rng.choice(CLASSES))
     for f in range(rng.randrange(1, 4)):
         out.append("%s F%d(%s a, %s b)" % (rng.choice(TYPES), f, rng.choice(TYPES), rng.choice(TYPES)))
         out.append("{")
