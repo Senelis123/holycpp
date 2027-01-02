@@ -82,3 +82,40 @@ fn a_source_beside_it_is_still_visible() {
     assert_eq!(checked(&dir), (3, 3, 3, 3));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// How many files the `project` report says failed to read or parse.
+fn project_failures(dir: &Path) -> usize {
+    let out = Command::new(env!("CARGO_BIN_EXE_holycpp"))
+        .arg("project")
+        .arg(dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines()
+        .find(|l| l.contains("failed to read or parse"))
+        .and_then(|l| l.split_whitespace().next().and_then(|n| n.parse().ok()))
+        .unwrap_or(usize::MAX)
+}
+
+#[test]
+fn a_macro_whose_body_is_a_compile_time_block_is_not_pasted_into_another_file() {
+    // `Kernel/KernelA.HH` has `#define __DATE__ #exe{StreamPrint("\"%D\"",Now);}`.
+    // `project` parses the tree as one program and never runs a `#exe` block, so
+    // pasting that body where `Demo/Directives.HC` writes `__DATE__` left a `#` where
+    // an expression belongs and the file stopped parsing.
+    let dir = tree(
+        "exe-macro",
+        &[
+            (
+                "Kernel/KernelA.HH",
+                "#define __DATE__ #exe{StreamPrint(\"\\\"%D\\\"\",Now);}\n",
+            ),
+            (
+                "Demo/Directives.HC",
+                "U0 Directives()\n{\n  \"Date\\t:%s\\n\",__DATE__;\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(project_failures(&dir), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
