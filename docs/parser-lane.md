@@ -750,7 +750,7 @@ items                      13238   13238
 
 `holycpp files .` does not move (507 read / 496 parsed / 496 type-checked / 388
 compiled): a single file built alone has no other directories to look up. The four
-`U32 has no field font` errors are a different question — `Demo/Games/CharDemo.HC`
+`U32 has no field font` errors are a different question: `Demo/Games/CharDemo.HC`
 means the kernel's `CTextGlbls text` while `Demo/Games/Maze.HC` declares
 `U32 text[TEXT_ROWS][TEXT_COLS]` beside it, so the nearer global is the wrong one.
 That needs a rule the corpus has to settle, not a guess.
@@ -805,8 +805,8 @@ The first run answered one question and raised another. 1974 uses over 90 distin
 names, and the top name was `offset` at 547. `offset` is HolyC's field-offset builtin
 (`offset(CDocBin.end)` in `Adam/DolDoc/DocFile.HC:13`), and its argument names a class
 and a field, not a value: the checker counted both `offset` and the class name as names
-nobody defined. The backend already answered it — the field offset was in the emitted
-code — so only the checker was in the dark. `field_offset_call` now answers
+nobody defined. The backend already answered it, the field offset was in the emitted
+code, so only the checker was in the dark. `field_offset_call` now answers
 `offset(CFoo.bar)` with `I64`, checks that the field exists (through the parents), and
 leaves every other shape to the ordinary call check.
 
@@ -837,7 +837,7 @@ compiled). What the remaining 1427 uses are, classified against the corpus itsel
         or an address difference sees an unknown name.
      9  macros defined in a file the user does not include: CFG_DBG_DISTRO 5,
         DYING_JIFFIES 2, TOS_CFG 1, TOS_DVD_DBG_CFG 1. That is the documented
-        sharing policy — only literal-valued macros travel the tree.
+        sharing policy: only literal-valued macros travel the tree.
 ```
 
 So the front end is not dropping names: 1156 of the 1427 uses are assembly or
@@ -845,13 +845,65 @@ definitions the mirror does not have.
 
 The 262 label uses are a real gap, and they stay one on purpose. Decided 2027-01-02:
 `NAME::` does not become a symbol. An assembly label is an address inside a blob the
-backend does not compile at all — 26 of the 109 files that fail to build fail on "asm is
-not supported by the backend yet" — so making the label a symbol would move a number
+backend does not compile at all (26 of the 109 files that fail to build fail on "asm is
+not supported by the backend yet"), so making the label a symbol would move a number
 and change nothing a program can do. What it would take, when asm lands, is a label
 that carries its offset inside the block and a symbol the assembler can resolve; that
 work belongs with the asm support, not before it.
 
 `cargo test`: 271 before, 274 after.
+
+## 2027-01-02 (sixth step): a `$...$` line is markup, not code
+
+`holycpp files` said 507 files read and 496 parsed, and the eleven it left were the
+`#exe` refusals. The backend's own count of "this member access needs a type the backend
+cannot resolve yet" was 81 uses over 15 files, and the bases it could not type were three
+names: `DocPut` 19, `dc2` 8, `background` 1. `DocPut` is declared nowhere in the mirror
+(the `Adam/AdamA.HH` that declares it is not here), but `background` is: `CDC
+*background;` in `Demo/Games/Stadium.HC:10`, in the same file that uses it.
+
+That line sits under a `$...$` line of its own:
+
+```
+$SP,"<1>",BI=1$
+CDC *background;
+```
+
+A `$...$` command is documentation markup for the editor, and the lexer keeps it as one
+token on purpose (a command that touches a name is joined into the name instead). The
+parser then read the token as the start of an expression, and HolyC has no newline
+terminator, so `$SP,...$` followed by `CDC *background;` read as one print statement with
+a concatenated text: the declaration vanished and `background` was an unknown name
+everywhere below it. `parse_item` now consumes a DolDoc token and produces nothing.
+
+Measured, the tree at `94f457e`:
+
+```
+                              before   after
+holycpp files . compiled          388     391
+  member access needs a type       81      72
+  concatenated text                16      13
+holycpp project .
+  items                         13238   13118
+  globals                        1509    1512
+  members checked               87678   87687
+  unresolved names               1427    1406
+  backend refusals                973     949
+  semantic errors                   0       0
+```
+
+`cargo test`: 274 before, 275 after, and the new test
+(`a_dolldoc_line_of_its_own_is_markup_and_not_code`) fails on `94f457e`.
+
+Two things were tried here and dropped. Giving every file's prelude the five kernel
+headers `StartOS.HC` includes (`Kernel/KernelA.HH`, `KernelB.HH`, `KernelC.HH`,
+`Compiler/CompilerA.HH`, `CompilerB.HH`), on the argument that a TempleOS program
+compiles against the running kernel, measured *exactly* neutral: 391 compiled, 13118
+items, 1406 unresolved names and 949 refusals with it and without it. It is not in the
+tree, because 1177 extra items in every file's prelude for no measured gain is a cost
+with no receipt. `HOLYC_DEBUG_EXE` stayed: it is what showed that the eleven unparsed
+files are all `#exe` refusals (8 `if`, 6 `Option`, 6 `Cd`, 3 `kernel_cfg`, 1 `(`), every
+one of them an answer that depends on the running machine.
 
 ## How a number is measured here
 
