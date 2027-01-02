@@ -389,7 +389,7 @@ class Gen:
                              "arrayptr", "callidx",
                              "unionnest", "bitops",
                              "compound", "assignarg", "callinprint",
-                             "swcallptr", "callindex"])
+                             "swcallptr", "callindex", "initcall"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -1208,6 +1208,23 @@ class Gen:
                                                    self.expr_int()))
                 self.emit("%s = ca%d[0].x + ca%d[1].y;" %
                           (r.choice(self.ints), step, step))
+            elif kind == "initcall" and self.classes:
+                # A brace initialiser whose values are calls: an array of classes from
+                # calls, a class local whose fields come from calls, and an array only
+                # partly filled, where C zeroes the rest and the frame slot otherwise
+                # holds what was there before.
+                name, fields = self.classes[0]
+                self.emit("%s ica%d[2] = {mk%s(%s, %s), mk%s(%s, %s)};" %
+                          (name, step, name, self.expr_int(), self.expr_int(),
+                           name, self.expr_int(), self.expr_int()))
+                self.emit("%s icq%d = {%s, %s};" %
+                          (name, step, self.expr_int(), self.expr_int()))
+                self.emit("%s icp%d[2] = {mk%s(%s, %s)};" %
+                          (name, step, name, self.expr_int(), self.expr_int()))
+                self.emit("%s = (%s + ica%d[0].x + ica%d[1].y + icq%d.x + icq%d.y"
+                          " + icp%d[0].x + icp%d[1].y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step,
+                           step, step, step, MASK32))
             elif kind == "deepnest":
                 a = "dn%d" % step
                 self.emit("I64 %s = 0;" % a)
