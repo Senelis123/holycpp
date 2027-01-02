@@ -183,6 +183,13 @@ class Gen:
             # last integer register and the second goes on the stack, so a backend that
             # places the whole class in registers or the whole class on the stack
             # disagrees with the callee.
+            # Two class arguments where the callee mutates its own copy of the first:
+            # a backend that hands the callee the caller's slot writes through it.
+            self.emit("I64 twoc(C0 a, C0 b)")
+            self.emit("{")
+            self.emit("  a.x = a.x + 10;")
+            self.emit("  return a.x + b.x;")
+            self.emit("}")
             self.emit("I64 spill6(I64 p1, I64 p2, I64 p3, I64 p4, I64 p5, C0 t, I64 p7)")
             self.emit("{")
             self.emit("  return p1 + p2*2 + p3*3 + p4*4 + p5*5 + t.x*6 + t.y*7 + p7*8;")
@@ -318,7 +325,8 @@ class Gen:
                              "udivfield", "swfield",
                              "ptrdiff", "shfield",
                              "ptrassign", "reclass",
-                             "argspill", "fprint"])
+                             "argspill", "fprint",
+                             "swcall", "loopclass", "tern3", "twoclass"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -726,6 +734,54 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "swcall" and self.classes:
+                # A class-returning call as the `switch` value.
+                self.emit("switch (mkC0(%s & 3, 0).x)" % r.choice(self.ints))
+                self.emit("{")
+                self.emit("  case 0:")
+                self.emit("    %s = (%s + 5) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("  case 1:")
+                self.emit("    %s = (%s + 7) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("  default:")
+                self.emit("    %s = (%s + 9) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), MASK32))
+                self.emit("    break;")
+                self.emit("}")
+            elif kind == "loopclass" and self.classes:
+                # A class local declared inside a loop body, rebuilt each pass.
+                name, fields = self.classes[0]
+                self.emit("for (I64 lc%d = 0; lc%d < 3; lc%d = lc%d + 1)" %
+                          (step, step, step, step))
+                self.emit("{")
+                self.emit("  %s lt%d;" % (name, step))
+                self.emit("  lt%d.x = lc%d + %s;" % (step, step, r.choice(self.ints)))
+                self.emit("  lt%d.y = lt%d.x * 2;" % (step, step))
+                self.emit("  %s = (%s + lt%d.x + lt%d.y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("}")
+            elif kind == "tern3" and self.classes:
+                # Three-deep conditionals between class values.
+                name, fields = self.classes[0]
+                self.emit("%s ta%d = mk%s(%s & 15, 1);" % (name, step, name, r.choice(self.ints)))
+                self.emit("%s tb%d = mk%s(%s & 15, 2);" % (name, step, name, r.choice(self.ints)))
+                self.emit("%s tc%d = mk%s(%s & 15, 3);" % (name, step, name, r.choice(self.ints)))
+                self.emit("%s td%d = (ta%d.x > tb%d.x) ? ((tb%d.x > tc%d.x) ? tb%d : tc%d) : ((ta%d.x > tc%d.x) ? ta%d : tc%d);" %
+                          (name, step, step, step, step, step, step, step, step, step, step, step))
+                self.emit("%s = (%s + td%d.x + td%d.y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "twoclass" and self.classes:
+                # Two class arguments, the callee mutating its copy of the first.
+                self.emit("%s tw%d = mk%s(%s & 15, %d);" %
+                          (self.classes[0][0], step, self.classes[0][0],
+                           r.choice(self.ints), r.randrange(0, 20)))
+                self.emit("%s = (%s + twoc(tw%d, tw%d)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("%s = (%s + tw%d.x) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
             elif kind == "fprint" and self.floats:
                 # `%f` through a variadic call: the caller has to say how many vector
                 # registers it used, and a backend that leaves that count alone prints
