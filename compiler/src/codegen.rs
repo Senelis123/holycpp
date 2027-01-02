@@ -3590,6 +3590,19 @@ impl Codegen {
                 continue;
             }
             let name = line[0].text.to_ascii_uppercase();
+            // A data directive writes bytes into the instruction stream, which is how the
+            // corpus puts a table in the middle of a function: `DU32 0x00027D00,0,0` is a
+            // row of constants, and `DU8 "text",0` a string.
+            if matches!(name.as_str(), "DU8" | "DU16" | "DU32" | "DU64") {
+                let width = match name.as_str() {
+                    "DU8" => ".byte",
+                    "DU16" => ".word",
+                    "DU32" => ".long",
+                    _ => ".quad",
+                };
+                self.asm_data(width, &line[1..], &labels, base);
+                continue;
+            }
             let (least, most) = match asm_arity(&name) {
                 Some(range) => range,
                 None => {
@@ -4010,6 +4023,151 @@ impl Codegen {
                 Kind::Int => out.push_str(&self.asm_number(&tokens[i])?),
                 Kind::Minus => out.push('-'),
                 Kind::Plus => out.push('+'),
+                _ => {
+                    self.asm_refuse(tokens);
+                    return None;
+                }
+            }
+            i += 1;
+        }
+        if out.is_empty() {
+            self.asm_refuse(tokens);
+            return None;
+        }
+        Some(out)
+    }
+
+    /// One data directive: the operands after `DU8`/`DU16`/`DU32`/`DU64`, written as the
+    /// bytes they stand for. A string becomes its bytes, `N DUP(0)` becomes `.zero N`, and
+    /// everything else is an expression this backend can put in the stream - an integer, a
+    /// symbol's address, a class field's offset, a label, and `+`/`-` between them.
+    fn asm_data(&mut self, width: &str, tokens: &[Token], labels: &[(String, usize, String)], at: usize) {
+        if tokens.is_empty() {
+            self.asm_refuse(tokens);
+            return;
+        }
+        let mut items: Vec<&[Token]> = Vec::new();
+        let mut depth = 0usize;
+        let mut from = 0usize;
+        for (i, tok) in tokens.iter().enumerate() {
+            match tok.kind {
+                Kind::LParen => depth += 1,
+                Kind::RParen => depth = depth.saturating_sub(1),
+                Kind::Comma if depth == 0 => {
+                    items.push(&tokens[from..i]);
+                    from = i + 1;
+                }
+                _ => {}
+            }
+        }
+        items.push(&tokens[from..]);
+        for item in items {
+            if item.is_empty() {
+                self.asm_refuse(tokens);
+                return;
+            }
+            // A string is its bytes, which is exact whatever the escapes were.
+            if item.len() == 1 && item[0].kind == Kind::Str {
+                if width != ".byte" {
+                    self.error(
+                        Span::default(),
+                        format!(
+                            "the asm block writes the string `{}` with `{}`, and only `DU8` takes a string",
+                            item[0].text, width
+                        ),
+                    );
+                    return;
+                }
+                let bytes = asm_string_bytes(&item[0].text);
+                let list: Vec<String> = bytes.iter().map(|b| format!("{}", b)).collect();
+                let _ = writeln!(self.out, "  {} {}", width, list.join(","));
+                continue;
+            }
+            // `N DUP(0)` is a zero fill.
+            if item.len() == 5
+                && item[0].kind == Kind::Int
+                && item[1].text.eq_ignore_ascii_case("DUP")
+                && item[2].kind == Kind::LParen
+                && item[3].kind == Kind::Int
+                && item[4].kind == Kind::RParen
+            {
+                if item[3].text.trim_start_matches('0') != "" {
+                    self.error(
+                        Span::default(),
+                        format!(
+                            "the asm block fills with `{} DUP({})`, and only a zero fill is written",
+                            item[0].text, item[3].text
+                        ),
+                    );
+                    return;
+                }
+                let _ = writeln!(self.out, "  .zero {}", item[0].text);
+                continue;
+            }
+            match self.asm_data_expr(item, labels, at) {
+                Some(text) => {
+                    let _ = writeln!(self.out, "  {} {}", width, text);
+                }
+                None => return,
+            }
+        }
+    }
+
+    /// One expression inside a data directive.
+    fn asm_data_expr(
+        &mut self,
+        tokens: &[Token],
+        labels: &[(String, usize, String)],
+        at: usize,
+    ) -> Option<String> {
+        let mut out = String::new();
+        let mut i = 0;
+        while i < tokens.len() {
+            match tokens[i].kind {
+                // `&name` is the symbol's address, and `&global.field` is that plus the
+                // field's offset.
+                Kind::Amp => {
+                    if i + 1 >= tokens.len() || !is_name(&tokens[i + 1]) {
+                        self.asm_refuse(tokens);
+                        return None;
+                    }
+                    let end = dotted_end(tokens, i + 1);
+                    if end == i + 2 {
+                        out.push_str(&symbol(&tokens[i + 1].text));
+                    } else {
+                        let (base, offset) = self.asm_dotted(&tokens[i + 1..end])?;
+                        out.push_str(&offset_text(&base, offset));
+                    }
+                    i = end;
+                    continue;
+                }
+                Kind::Int => out.push_str(&self.asm_number(&tokens[i])?),
+                Kind::Char => out.push_str(&format!("{}", asm_char_value(&tokens[i].text))),
+                Kind::Plus => out.push('+'),
+                Kind::Minus => out.push('-'),
+                _ if is_name(&tokens[i]) => {
+                    // A label, a symbol, or a class field's offset.
+                    let end = dotted_end(tokens, i);
+                    if end > i + 1 {
+                        let (base, offset) = self.asm_dotted(&tokens[i..end])?;
+                        out.push_str(&offset_text(&base, offset));
+                        i = end;
+                        continue;
+                    }
+                    match asm_name(tokens, i) {
+                        Some((written, used)) if used > 1 => {
+                            match asm_resolve(labels, &written, at) {
+                                Some(emitted) => out.push_str(&emitted),
+                                None => out.push_str(&symbol(&written)),
+                            }
+                            i += used;
+                            continue;
+                        }
+                        _ => out.push_str(&symbol(&tokens[i].text)),
+                    }
+                    i = 1;
+                    continue;
+                }
                 _ => {
                     self.asm_refuse(tokens);
                     return None;
@@ -4587,6 +4745,66 @@ pub fn size_of(ty: &Type) -> i64 {
 /// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
+/// The bytes of a string literal as the source wrote it: the quotes come off and the
+/// escapes this language has are decoded, which is what `parser::unescape` does for a
+/// string in an expression. A data directive has to write the same bytes the string would
+/// have as a value, so the two must agree.
+fn asm_string_bytes(text: &str) -> Vec<u8> {
+    let inner = text.trim_start_matches('"').trim_end_matches('"');
+    let mut out: Vec<u8> = Vec::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        let value = if c != '\\' {
+            c
+        } else {
+            match chars.next() {
+                Some('n') => '\n',
+                Some('t') => '\t',
+                Some('r') => '\r',
+                Some('0') => '\0',
+                Some('a') => '\u{7}',
+                Some('b') => '\u{8}',
+                Some('f') => '\u{c}',
+                Some('v') => '\u{b}',
+                Some(other) => other,
+                None => '\\',
+            }
+        };
+        let mut buf = [0u8; 4];
+        out.extend_from_slice(value.encode_utf8(&mut buf).as_bytes());
+    }
+    out
+}
+
+/// The value of a character literal, which is what a data directive writes for `'a'`.
+fn asm_char_value(text: &str) -> i64 {
+    let inner = text
+        .strip_prefix('\'')
+        .and_then(|t| t.strip_suffix('\''))
+        .unwrap_or(text);
+    let mut chars = inner.chars();
+    match chars.next() {
+        Some('\\') => match chars.next() {
+            Some('n') => 10,
+            Some('t') => 9,
+            Some('r') => 13,
+            Some('0') => 0,
+            Some('a') => 7,
+            Some('b') => 8,
+            Some('f') => 12,
+            Some('v') => 11,
+            Some('\\') => 92,
+            Some('\'') => 39,
+            Some('"') => 34,
+            Some('$') => 36,
+            Some(other) => other as i64,
+            None => 0,
+        },
+        Some(c) => c as i64,
+        None => 0,
+    }
+}
+
 /// The label a jump at `at` reaches: the first definition of that name after it, and the
 /// last one before it when the block has nothing after it. A name the block never defines
 /// has no target, and the caller refuses the jump rather than inventing one.
