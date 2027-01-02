@@ -1552,6 +1552,15 @@ impl<'a> Parser<'a> {
 
     fn parse_stmt(&mut self) -> Option<Stmt> {
         match self.peek() {
+            // A `$...$` line of its own is markup inside a body too. The corpus has
+            // none today, but the shape fails the same way it did at file scope: a
+            // command followed by `CDC *p;` read as one print statement with a
+            // concatenated text, and `p` was an unknown name below it. A keyword type
+            // (`I64 x;`) stops the expression parser on its own, a class name does not.
+            Kind::DolDoc => {
+                self.bump();
+                Some(Stmt::Empty)
+            }
             // HolyC lets an assembly instruction stand alone as a statement, usually
             // with no semicolon: `PUSHFD` / `CLI` around a critical section. Without
             // this the name is read as a type and the statement after it disappears.
