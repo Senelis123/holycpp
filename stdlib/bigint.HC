@@ -1,15 +1,15 @@
 // bigint.HC - whole numbers wider than a register, in HolyC++.
 //
 // A Big is a sign and a row of U32 limbs, least significant first, with a count of how many
-// are in use, so a number is one fixed-size record and nothing allocates. The width is 16
-// limbs, 512 bits: enough for a factorial of a hundred and for the whole part of any double,
-// which is what this file is for. Addition, subtraction, multiplication, comparison, and
+// are in use, so a number is one fixed-size record and nothing allocates. The width is 64
+// limbs, 2048 bits, about 616 decimal digits: enough for the whole range of a double written
+// out with twenty places after the point, which is what this file is for. Addition, subtraction, multiplication, comparison, and
 // decimal text in both directions.
 #ifndef HC_BIGINT_HC
 #define HC_BIGINT_HC
 #include "str.HC"
 
-#define BIG_LIMBS 16
+#define BIG_LIMBS 64
 #define BIG_BASE 4294967296.0
 
 class Big

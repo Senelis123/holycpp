@@ -282,10 +282,9 @@ I64 FmtF64(U8 *buf, F64 v, I64 places)
 // exact division as FmtF64 - the value times a power of ten, divided by 2^-exponent - so the
 // rounding is printf's and not the double's.
 //
-// The range is what 512 bits holds: the value times 10^(places+30) has to fit, so the exponent
-// this writes correctly runs from about 1e-32 to 1e50. Beyond that the digits are not exact
-// and the answer is wrong rather than merely long; a wider Big, and a scale chosen from the
-// decimal exponent instead of a fixed one, is what would lift it.
+// The scale is not fixed: a tiny value needs more places than a large one before its leading
+// digit appears, so the scaling is repeated until the quotient has the digits to print. That,
+// and 2048 bits of Big, covers the whole range of a double.
 I64 FmtF64Exp(U8 *buf, F64 v, I64 places)
 {
   FmtBits b;
@@ -297,6 +296,8 @@ I64 FmtF64Exp(U8 *buf, F64 v, I64 places)
   U8 digits[BIG_LIMBS * 10 + 4];
   U64 mant;
   U64 u;
+  U64 wide;
+  I64 bits;
   I64 exp;
   I64 e2;
   I64 scale;
@@ -354,33 +355,50 @@ I64 FmtF64Exp(U8 *buf, F64 v, I64 places)
     buf[at] = 0;
     return at;
   }
-  // Enough places that the digits past the ones printed are exact, so the rounding at the
-  // last printed digit sees the true value and not an artefact.
-  scale = places + 30;
-  BigSetU64(&m, mant);
-  BigSetI64(&ten, 10);
+  // The value is scaled up by 10^scale until the quotient has more digits than the ones
+  // printed plus a few to round with, then the digits past the printed ones are exact enough
+  // for the rounding at the last printed digit to see the true value. A tiny value needs a
+  // bigger scale than a large one, so the scale is chosen by trying, not by a constant.
+  // The scale is chosen, not guessed: the value is `mant * 2^e2`, so scaling it by 10^s and
+  // dividing by 2^-e2 gives about 10^(log10(mant) + s + 0.30103*e2) digits' worth of quotient.
+  // Asking for `places` + 5 digits and solving for s is one multiplication of log10(2), and it
+  // works for a subnormal too, where the mantissa has no implicit leading one.
+  bits = 1;
+  wide = mant;
+  while (wide > 1) {
+    wide = wide >> 1;
+    bits = bits + 1;
+  }
+  scale = places + 20;
+  if (e2 < 0)
+    scale = scale + (I64)(((F64)((0 - e2) - bits)) * 0.30102999566398114);
+  if (scale < 0)
+    scale = 0;
+  len = 0;
   i = 0;
-  while (i < scale) {
-    BigMul(&m, &m, &ten);
+  while (i < 3) {
+    BigSetU64(&m, mant);
+    BigSetI64(&ten, 10);
+    c = 0;
+    while (c < scale) {
+      BigMul(&m, &m, &ten);
+      c = c + 1;
+    }
+    // Truncated, not rounded: the digits past the ones printed are there to decide the last
+    // printed digit, and rounding here as well would decide it twice. Rounding at this scale
+    // is what turned 9.995 into 10.00 - the truncated digits are 9994999..., which rounds down
+    // to 9.99 the way printf does.
+    BigInit(&rem);
+    if (e2 >= 0)
+      BigShl(&m, e2);
+    else
+      BigShr(&m, 0 - e2, &rem);
+    len = BigToStr(digits, &m);
+    if (len > places + 2)
+      break;
+    scale = scale + (places + 3 - len) + 2;
     i = i + 1;
   }
-  BigInit(&rem);
-  if (e2 >= 0) {
-    BigShl(&m, e2);
-  } else {
-    BigShr(&m, 0 - e2, &rem);
-    BigSetPow2(&pow, (0 - e2) - 1);
-    c = BigCmp(&rem, &pow);
-    if (c == 0) {
-      if ((m.w[0] & 1) != 0)
-        c = 1;
-    }
-    if (c > 0) {
-      BigSetI64(&one, 1);
-      BigAdd(&m, &m, &one);
-    }
-  }
-  len = BigToStr(digits, &m);
   // The value is digits * 10^-scale, so the leading digit weighs 10^(len-1-scale).
   x = (len - 1) - scale;
   // Round the digit string to `places` + 1 digits, the way printf rounds the last one.

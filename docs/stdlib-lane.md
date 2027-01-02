@@ -19,7 +19,7 @@ arithmetic probe.
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
 | `stdlib/fmt.HC` | numbers written into a buffer the caller owns: `FmtU64`, `FmtI64`, `FmtI64Pad` (zeros, with the sign in front of them) and `FmtI64Align` (spaces, either side) in any base from 2 to 36, `FmtF64` for a float with a fixed number of places and `FmtF64Exp` for the exponent form, both rounded the way printf rounds, and `FmtDigits`, `FmtMagnitude`, `FmtDigitsIn`, `FmtReverse` underneath them |
-| `stdlib/bigint.HC` | whole numbers wider than a register: `Big` (16 limbs of 32 bits, a sign and a limb count, one fixed record, nothing allocated), `BigInit`, `BigSetI64`, `BigSetU64`, `BigAdd`, `BigSub`, `BigMul`, `BigCmp`, `BigCmpMag`, `BigToStr`, `BigFromStr`, and `BigTrim`, `BigMagnitude`, `BigAddMag`, `BigSubMag`, `BigDivSmall`, `BigShl`, `BigShr`, `BigSetPow2` underneath |
+| `stdlib/bigint.HC` | whole numbers wider than a register: `Big` (64 limbs of 32 bits, 2048 bits, a sign and a limb count, one fixed record, nothing allocated), `BigInit`, `BigSetI64`, `BigSetU64`, `BigAdd`, `BigSub`, `BigMul`, `BigCmp`, `BigCmpMag`, `BigToStr`, `BigFromStr`, and `BigTrim`, `BigMagnitude`, `BigAddMag`, `BigSubMag`, `BigDivSmall`, `BigShl`, `BigShr`, `BigSetPow2` underneath |
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`), and `RVec`, the same array holding records inline (`RVecInit`, `RVecReserve`, `RVecPush`, `RVecGet`, `RVecSet`, `RVecIn`, `RVecLen`, `RVecCap`, `RVecSize`, `RVecClear`, `RVecFree`) |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
@@ -86,15 +86,32 @@ $ ./fmt_sweep.py --exponent --values 500 --places 0,1,2,3,6
 2580 of 2580 cases agree with printf
 ```
 
-It has a range, and it is the width of `Big`: the value times `10^(places+30)` has to fit in
-512 bits, which measured out at about 1e-32 to 1e50. Inside that it agrees with printf; past
-it the digits are not exact, so it is wrong rather than merely long. Lifting it needs a wider
-`Big` and a scale chosen from the decimal exponent rather than a fixed thirty extra digits, and
-that is the next step here. `tests/test_fmtexp.HC` pins ten cases with `c/test_fmtexp.c` as the
-twin, and two of them (1e-30 and 1e30) sit near the edges of what the width allows.
+The scale it multiplies by is chosen, not fixed: the value is `mant * 2^e2`, so asking for
+`places` + 20 digits and solving for the power of ten is one multiplication of log10(2), and it
+works for a subnormal too, where the mantissa has no implicit leading one. The digits past the
+ones printed are truncated rather than rounded, because rounding there as well decides the last
+printed digit twice: that is what turned 9.995 into 10.00 when the truncated digits are
+9994999... and printf says 9.99.
 
-`bigint.HC` is a whole number wider than a register: 16 limbs of 32 bits and a sign, one
-fixed record with nothing allocated. Addition,
+`fmt_sweep.py --wide` adds the ends of the double range - the smallest subnormal 5e-324, the
+largest 1.7976931348623157e308, and the powers of ten between them - and both writers come out
+clean:
+
+```
+$ ./fmt_sweep.py --wide
+1155 of 1155 cases agree with printf
+
+$ ./fmt_sweep.py --wide --exponent
+1155 of 1155 cases agree with printf
+```
+
+`tests/test_fmtexp.HC` pins ten cases with `c/test_fmtexp.c` as the twin, two of them (1e-30
+and 1e30) at the far ends of what the width used to allow.
+
+`bigint.HC` is a whole number wider than a register: 64 limbs of 32 bits and a sign, one
+fixed record with nothing allocated. It was 16 limbs until the float writer needed the whole
+range of a double; 2048 bits is about 616 decimal digits, which holds the largest double
+written out with twenty places after the point. Addition,
 subtraction, multiplication, comparison and decimal text in both directions. The carries are
 where the bugs live, so the check is Python: `bignum_check.py` writes one program that adds,
 subtracts, multiplies and compares a fixed set of random values up to forty digits, plus the
@@ -421,10 +438,9 @@ that it stays fixed.
   is the safe shape.
 - Strings are `U8*` and nothing owns them. A `Str` with a length and an arena-backed
   buffer is the next file, and it is the one a parser will want.
-- No file I/O. `fmt.HC` writes integers in any base, floats to a fixed number of places and
-  in exponent form, exactly, but `%g`'s shortest round-trip form is not here yet, and both
-  float writers stop where 512 bits of `Big` stop (about 1e130 for the fixed form, about 1e50
-  for the exponent form).
+- No file I/O. `fmt.HC` writes integers in any base, floats to a fixed number of places and in
+  exponent form, exactly, over the whole range of a double; `%g`'s shortest round-trip form is
+  the one shape it does not write yet.
 - `MemAllocHost` and `MemFreeHost` forward to the C ABI's `malloc` and `free` for a block
   that outgrows the pool, and `test_mem` proves it with a 1 MiB block written at its last
   byte. There is no `MemAllocHostZeroed`, and no size accounting on host blocks.
