@@ -1122,6 +1122,47 @@ headers; errors are not.
 Measured on a clone with the sample fetched: 99 files parsed and type-checked, all
 clean. Before, the suite covered 5 of them, at parse only.
 
+## 2027-01-02 (fourteenth step): `Cd` in an `#exe` block moves the include base
+
+`Kernel/Mem/MakeMem.HC` opens with `#exe {Cd(__DIR__);};`, includes the headers beside
+it, then `#exe {Cd("..");};` and includes the kernel's. The compiler refused the file
+on the `Cd`, and eleven other files refused the same way: a directory change is not a
+value, and this pipeline splices includes before it runs `#exe`, so honouring it
+looked like a restructure.
+
+It is not, because the two halves can each do their part. The include pass walks a
+file's lines in order, so it can carry the current directory and move it when it
+sees a `Cd` it can name without running anything: `__DIR__` (the lexer has already
+written it out as the file's own directory), `"."` and `".."`. The `#exe` runner then
+accepts exactly those three as a no-op, under the same rule `PassTrace` is accepted
+under: a no-op has to provably change no program semantics, and by the time it runs
+the change has been made. `Cd("::/Demo")` names a directory neither half can work
+out, so it is still refused, and the file still fails instead of being compiled
+against the wrong includes. One function, `preprocess::cd_move`, decides which
+arguments those are, so the two halves cannot drift apart.
+
+Measured at `6f1819c` plus this change, same-commit binaries, the 507-file mirror:
+
+```
+holycpp files <mirror>        before              after
+  parsed                      496                 498
+  type-checked                496                 498
+  compiled                    391                 391
+  #exe refusals               24                  18
+```
+
+The two files are `Kernel/Mem/MakeMem.HC` and `Kernel/SerialDev/MakeSerialDev.HC`.
+`Kernel/BlkDev/MakeBlkDev.HC` is not among them: its `Cd` is gone from the refusal
+list, but it still stops on `if(...)` inside an `#exe` block, which is runtime
+configuration. `holycpp project` (13120 items, 1411 unresolved names, 0 failed) and
+`holycpp corpus` (507/507, 0 failed) do not move; compiled stays 391 because those
+two files' refusals are in the backend, not the front end.
+
+The limit, written down because it is a real one: the directory is tracked per file,
+so a `Cd` inside an included header does not move the parent's includes. TempleOS
+would move both, since the compiler has one working directory. Nothing in the corpus
+does that; if one did, the includes after it would resolve as they did before.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
