@@ -895,6 +895,14 @@ holycpp project .
 `cargo test`: 274 before, 275 after, and the new test
 (`a_dolldoc_line_of_its_own_is_markup_and_not_code`) fails on `94f457e`.
 
+The same shape inside a body was fixed with it, and that half is not measured because
+the corpus does not have it: no file puts a `$...$` line of its own inside a function.
+A minimal case shows it would fail the same way, and only with a name-typed declaration
+behind the command (`CDC *p;` glues, `I64 x;` does not, because a keyword stops the
+expression parser by itself). `parse_stmt` consumes the token now, and the corpus
+numbers are unchanged: 391 compiled, 13118 items, 1406 unresolved names, 949 refusals,
+0 semantic errors, before and after.
+
 Two things were tried here and dropped. Giving every file's prelude the five kernel
 headers `StartOS.HC` includes (`Kernel/KernelA.HH`, `KernelB.HH`, `KernelC.HH`,
 `Compiler/CompilerA.HH`, `CompilerB.HH`), on the argument that a TempleOS program
