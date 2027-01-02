@@ -427,6 +427,12 @@ found the second bug in the same minute: `count = ((1.5) ? (2 * doc[4]) : (3), 4
 the `,` because a parenthesised expression was read as one expression and nothing else. A comma
 expression is now read to the close, with every operand kept in the tree.
 
+A third widening - member access through a call and a chain (`G(3).a`, `doc->next->a`,
+`t[2].b`), nested brace initialisers, `U8 *s = "text"`, `switch [x]`, `#help_index` and `#define`
+lines - found nothing, across six seeds of thirty programs at twenty statements each. That is
+worth as much as a find and less satisfying to report: the parser now agrees on 180 generated
+programs it has never seen, and the shapes it still cannot write are the place to look next.
+
 The first two programs it wrote were wrong in the generator rather than in either parser - a
 comment cannot be the body of an `if`, and a compound assignment is `+=` and not `+ =` - which is
 its own small reminder that a fuzz check is only as good as what it generates.

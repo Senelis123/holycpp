@@ -38,8 +38,14 @@ def value(rng):
         return "%s[%s]" % (rng.choice(NAMES), value(rng))
     if roll < 0.84:
         return "doc.%s" % rng.choice(["a", "b", "next", "size"])
-    if roll < 0.87:
+    if roll < 0.85:
         return "doc->%s" % rng.choice(["a", "b", "next", "size"])
+    if roll < 0.86:
+        return "doc->next->a"
+    if roll < 0.87:
+        return "G(%s).a" % value(rng)
+    if roll < 0.875:
+        return "t[%s].b" % value(rng)
     if roll < 0.9:
         return "sizeof(%s)" % rng.choice(["I64", "CDoc", "Big", "U8"])
     if roll < 0.93:
@@ -93,6 +99,13 @@ def statement(rng, depth):
         return "I64 u[2] = 1,2;"
     if roll < 0.62:
         return "I64 (*fp)(I64) = mk;"
+    if roll < 0.63:
+        return "I64 m[2][2] = {{1,2},{3,4}};"
+    if roll < 0.64:
+        return "U8 *s = \"some text\";"
+    if roll < 0.65:
+        return "switch [%s] {\n  case 1:\n    %s\n  default:\n    %s\n}" % (
+            value(rng), statement(rng, depth + 1), statement(rng, depth + 1))
     if roll < 0.64:
         return "return %s;" % value(rng)
     if roll < 0.68:
@@ -122,6 +135,13 @@ def program(rng, statements):
     out = []
     if rng.random() < 0.5:
         out.append(rng.choice(CLASSES))
+    if rng.random() < 0.4:
+        out.append('#help_index "Fuzz/Test"')
+    if rng.random() < 0.3:
+        out.append("#define FUZZ_ONE 1")
+    if rng.random() < 0.3:
+        out.append("U8 *fuzz_name = \"fuzz\";")
+        out.append("")
     for f in range(rng.randrange(1, 4)):
         out.append("%s F%d(%s a, %s b)" % (rng.choice(TYPES), f, rng.choice(TYPES), rng.choice(TYPES)))
         out.append("{")
@@ -136,10 +156,11 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--files", type=int, default=20)
     ap.add_argument("--statements", type=int, default=8)
+    ap.add_argument("--seed", type=int, default=5)
     args = ap.parse_args(argv[1:])
     if not os.path.exists(COMPILER):
         raise SystemExit("no compiler at %s - build it first, or set COMPILER" % COMPILER)
-    rng = random.Random(5)
+    rng = random.Random(args.seed)
     with tempfile.TemporaryDirectory(prefix="holycpp-pfuzz-") as work:
         paths = []
         for i in range(args.files):
