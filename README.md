@@ -547,6 +547,18 @@ along with the constructs they asked for (11,594 of them). That count went up wh
 body was never looked at, so its inner gaps were hidden. That number is the honest size of the
 remaining backend work.
 
+The kernel's `_intern` declarations parse now - a flag word, an interrupt number, then a type,
+as in `_intern 0x7E I64 Bsf(I64 x);`, 63 of them in `KernelB.HH` - and the project's backend
+refusals fell from 1,097 to 975 because of it. What that number means for a call is not
+settled, and this compiler does not pretend otherwise: a call to such a routine is still
+emitted as a plain `call`. TempleOS's own compiler keeps these codes as opcodes of its own
+rather than interrupt calls (`OptPass012.HC:912` folds `IC_BSF` into a `Bsf` on an immediate;
+`OptPass3.HC:440` and `OptPass4.HC:620` list the same codes), so the argument and return
+registers of an `int 0xNN` call are unmeasured, and the only `0x7E` in the kernel outside the
+compiler is a character bitmap (`StrA.HC:354`). Emitting `int 0xNN` on that guess would be a
+wrong lowering that looks like progress. If the corpus later shows a plain call failing where
+TempleOS used an interrupt, the convention gets measured from the kernel's own tables first.
+
 A file's top-level statements are run, not dropped. HolyC runs them when the file is loaded,
 and this backend used to walk straight past them: `I64 g=1; g=5; I64 main(){return g;}`
 compiled and returned 1, and `Demo/Graphics/Blot.HC`, which is nothing but top-level drawing
