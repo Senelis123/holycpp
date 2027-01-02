@@ -505,7 +505,12 @@ impl Codegen {
         // conditional that yields a class is the same value in the same two registers,
         // and it was refused outright: `v[0] = c ? a : b;` stopped with "this class
         // value needs a variable, a field, an element or a call that returns one".
-        if matches!(expr, Expr::Call { .. } | Expr::Ternary { .. }) {
+        // An assignment is the same: `(q = mk(7,8)).x` leaves the assigned class in
+        // rax:rdx, because a chain reads it, so a field of it needs the same spill.
+        if matches!(
+            expr,
+            Expr::Call { .. } | Expr::Ternary { .. } | Expr::Assign { .. }
+        ) {
             if let Some(ty) = self.expr_type(expr) {
                 if ty.pointers == 0 && ty.array.is_none() {
                     if let Some(size) = self.class_size(&ty.base) {
