@@ -119,3 +119,52 @@ fn a_macro_whose_body_is_a_compile_time_block_is_not_pasted_into_another_file() 
     assert_eq!(project_failures(&dir), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The two summary lines of the `project` report: the item counts and how many files
+/// failed. The file paths are left out on purpose, so the same tree named two ways
+/// can be compared.
+fn project_summary(dir: &Path, relative: bool) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_holycpp"));
+    if relative {
+        cmd.current_dir(dir).arg("project").arg(".");
+    } else {
+        cmd.arg("project").arg(dir);
+    }
+    let out = cmd.output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines()
+        .filter(|l| l.contains("items") || l.contains("failed to read or parse"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_tree_gives_the_same_numbers_named_absolutely_or_relatively() {
+    // Two rules in this tree used to depend on how the path was spelled: the
+    // kernel-global rule (`starts_with("Kernel/")` only matched a relative path) and
+    // the sharing of a macro whose body is a `#exe` block. Both were silent, and both
+    // showed up as a different number from the same tree. This is the check that says
+    // the two spellings agree, over a tree that exercises both rules.
+    let dir = tree(
+        "spellings",
+        &[
+            (
+                "Kernel/KernelA.HH",
+                "#define __DATE__ #exe{StreamPrint(\"%D\",Now);}\n\
+                 public class CTextGlbls {\n  U64 *font;\n};\n\
+                 public extern CTextGlbls text;\n",
+            ),
+            ("Demo/Games/Maze.HC", "U32 text[4][4];\n"),
+            (
+                "Demo/Games/CharDemo.HC",
+                "U0 UsesText()\n{\n  text.font = 0;\n  \"%d\",__DATE__;\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        project_summary(&dir, false),
+        project_summary(&dir, true),
+        "the same tree named two ways must give the same numbers"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
