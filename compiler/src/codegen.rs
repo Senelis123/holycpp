@@ -3338,10 +3338,17 @@ impl Codegen {
             // Keep rsp 16-byte aligned at the call: printf reads a double with a
             // 16-byte-aligned move and faults otherwise.
             self.out.push_str("  sub rsp, 8\n");
+            self.stack_extra += 1;
         }
+        // Every word this call holds on the stack has to be counted while its
+        // arguments are evaluated, because an argument can itself be a call:
+        // `printf("%ld\n", run(6))` pushes the format first, and `run` was then
+        // entered with rsp eight bytes off 16, so the `printf` inside it faulted
+        // in an aligned move. The count is what a nested call pads against.
         for &i in on_stack.iter().rev() {
             self.expr(&list[i]);
             self.out.push_str("  push rax\n");
+            self.stack_extra += 1;
         }
         for (i, arg) in list.iter().enumerate() {
             if dest[i].is_none() {
@@ -3349,14 +3356,17 @@ impl Codegen {
             }
             self.expr(arg);
             self.out.push_str("  push rax\n");
+            self.stack_extra += 1;
         }
         for i in (0..list.len()).rev() {
             match &dest[i] {
                 Some(reg) if reg.starts_with("xmm") => {
                     let _ = writeln!(self.out, "  pop rax\n  movq {}, rax", reg);
+                    self.stack_extra -= 1;
                 }
                 Some(reg) => {
                     let _ = writeln!(self.out, "  pop {}", reg);
+                    self.stack_extra -= 1;
                 }
                 None => {}
             }
@@ -3364,6 +3374,7 @@ impl Codegen {
         let _ = writeln!(self.out, "  mov al, {}\n  call printf", floats);
         if !on_stack.is_empty() || pad == 1 {
             let _ = writeln!(self.out, "  add rsp, {}", 8 * (on_stack.len() + pad));
+            self.stack_extra -= on_stack.len() + pad;
         }
     }
 
