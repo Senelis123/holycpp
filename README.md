@@ -1014,7 +1014,16 @@ symbol carrying a size keyword is refused, because from the token alone this bac
 an address from the value at it, and a guess there would be a silently wrong load. `probes/l88.HC`
 writes 7 through `&g` and `[RAX]`, reads it back, adds one and stores 8, so it prints 8 and exits
 8 exactly like its C twin: this one measures the block's effect on the program, not just that the
-assembly assembles. What is still refused is what the corpus
+assembly assembles.
+
+Stage three is labels and jumps. `TOP::` inside a block becomes a label of that block's own, so
+two functions can use the same name, and `JMP`/`JE`/`JNE`/`JZ`/`JNZ`/`JL`/`JLE`/`JG`/`JGE`/`JB`/
+`JBE`/`JA`/`JAE` reach it; a jump to anything that is not a label in the same block is refused.
+The label and the instruction after it share a line up to the next `;`, so the label comes off
+the front and the line carries on - dropping the rest of that line silently lost the first
+instruction of the loop body, and `probes/l89.HC` is what caught it: it counts to three in an asm
+loop and prints `a=3 g=3` twice with its C twin, which is the kind of fault only a runtime probe
+finds, because the assembly was still valid and the program still ran. What is still refused is what the corpus
 mostly writes: The kernel code with `USE16` and `USE32` segments, data directives, TempleOS macros such as
 `PUSH_C_REGS`, absolute hardware addresses and `FS:`-relative access to the task struct. Each
 stage of the assembler is measured the way the rest of this file is: the corpus count, the
@@ -1043,8 +1052,8 @@ does hold an "I64" of several hundred bytes, and a test that only asked the tabl
 a class - it read an `I32` field as a class value and refused two initialisers in
 `Demo/GlblVars.HC` that had compiled before. A built-in name is never a class, and the guard is
 one function now. With it the project's refusals are 951, the same as before this work, and the
-counts above are read from the tool on this commit. The probe sweep is 680 pass, 0 fail, 12
-skipped, the codegen tests are 157, the examples are 125, and the compiled count is 392.
+counts above are read from the tool on this commit. The probe sweep is 681 pass, 0 fail, 12
+skipped, the codegen tests are 158, the examples are 125, and the compiled count is 392.
 `scripts/diffgen.py` grew four shapes: one for the same seam - an array of classes from calls, a
 class local whose fields come from calls, and an array only partly filled - one for a field
 assigned inside a `while` condition beside a compound assignment on a field through a call,
