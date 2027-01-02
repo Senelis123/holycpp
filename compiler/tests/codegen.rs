@@ -1214,3 +1214,13 @@ fn a_signed_byte_field_is_read_with_a_sign() {
     let a = asm("class T\n{\n  I8 a;\n};\nU0 Main()\n{\n  T t;\n  t.a=-1;\n  \"%ld\\n\", t.a;\n}\n");
     assert!(a.contains("movsx rax, byte ptr [rax]"), "{}", a);
 }
+
+#[test]
+fn a_class_declaration_loads_both_words_of_a_class_value() {
+    // `F g=f;` with a class of nine to sixteen bytes stored rax and rdx, but only the
+    // first word was ever loaded: `g`'s second half came out as whatever rdx held,
+    // which printed 0.000000 where gcc prints 2.250000.
+    let a = asm("class F\n{\n  F32 a;\n  F64 b;\n};\nU0 Main()\n{\n  F f;\n  F g=f;\n  \"%f\\n\", g.b;\n}\n");
+    assert!(a.contains("mov rdx, [rax+8]"), "{}", a);
+    assert!(a.contains("mov rax, [rax]"), "{}", a);
+}
