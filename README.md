@@ -799,7 +799,9 @@ so the generator would catch it coming back; both seeds agree.
 A thirty-second switches on a field of an element a call returned a pointer to; both seeds agree.
 
 A thirty-third indexes an array with a field of a class-returning call, twice nested; both seeds
-agree.
+agree. Six further seeds were run at 800 programs each - 3000000, 4000000, 5000000, 6000000 and
+7000000 - and every program agreed, as did a debug build with overflow checks over the whole mirror
+and over every probe: no panic anywhere.
 
 After the three backend fixes above, every assembler file the compiler emits was checked again with
 GNU `as`: 391 written, 391 assembled, 0 rejected. And the generator was run at four more seeds -
@@ -823,7 +825,7 @@ a call: the stack-argument pushes, the pad word and the hidden return pointer we
 while the arguments were evaluated, so `pr` was entered eight bytes off sixteen. Both call paths
 count them now - the direct `call <symbol>` and the indirect `call r11` through a function pointer
 - and `probes/l43.HC` and `probes/l44.HC` hold the shapes with their C twins: seven printed lines
-and exit 42, the same as gcc. The sweep is 637 pass, 0 refused, 12 skipped.
+and exit 42, the same as gcc. The sweep is 642 pass, 0 refused, 12 skipped.
 
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
