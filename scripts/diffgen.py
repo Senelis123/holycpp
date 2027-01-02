@@ -390,7 +390,7 @@ class Gen:
                              "unionnest", "bitops",
                              "compound", "assignarg", "callinprint",
                              "swcallptr", "callindex", "initcall", "fieldcall",
-                             "ternclassarg"])
+                             "ternclassarg", "looptclass"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -1268,6 +1268,29 @@ class Gen:
                            name, self.expr_int(), self.expr_int()))
                 self.emit("%s = (%s + tcv%d[0].x + tcv%d[1].y) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "looptclass" and self.classes:
+                # A class local started from calls in a `for` initialiser, a `do`/`while`
+                # condition that assigns a field through a call, and a call in the loop's
+                # own increment: three places where a value is live across a call.
+                name, fields = self.classes[0]
+                self.emit("I64 lti%d = 0;" % step)
+                self.emit("for (%s ltv%d = {%s, %s}; lti%d < 3; lti%d = lti%d + 1)" %
+                          (name, step, self.expr_int(), self.expr_int(), step, step, step))
+                self.emit("{")
+                self.emit("  ltv%d.x = ltv%d.x + fc0(mk%s(%s, %s));" %
+                          (step, step, name, self.expr_int(), self.expr_int()))
+                self.emit("  do")
+                self.emit("  {")
+                self.emit("    ltv%d.y = ltv%d.y + 1;" % (step, step))
+                self.emit("  } while ((ltv%d.y = ltv%d.y + fc0(mk%s(1, %s))) < 3);" %
+                          (step, step, name, self.expr_int()))
+                # The class local lives in the `for` initialiser, so its fields are
+                # folded in inside the loop, not after it.
+                self.emit("  %s = (%s + ltv%d.x + ltv%d.y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("}")
+                self.emit("%s = (%s + lti%d) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
             elif kind == "deepnest":
                 a = "dn%d" % step
                 self.emit("I64 %s = 0;" % a)
