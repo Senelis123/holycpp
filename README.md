@@ -219,6 +219,9 @@ class from a recursive call; both seeds agree.
 A twelfth passes a two-word class in the sixth argument slot, where the first word takes the last
 integer register and the second goes on the stack; both seeds agree.
 
+A thirteenth prints a double with `%f`, which makes the caller declare how many vector registers it
+used; both seeds agree.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
