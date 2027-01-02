@@ -482,14 +482,52 @@ impl Codegen {
                 then,
                 otherwise,
             } => {
+                // A class of nine to sixteen bytes is a value in two words, and each
+                // branch has to produce both of them. Loading only the first word left
+                // the second field at whatever rdx happened to hold: `t = c ? a : b;`
+                // answered 12 for a class whose fields were 1 and 2 only when the
+                // fields were read back, and 10 when they were. A class of more than
+                // sixteen bytes is an address instead, and loading its first word left
+                // the consumer dereferencing a field: `sumb(c?p:q)` segfaulted.
+                let ty = self.expr_type(then).filter(|t| t.pointers == 0 && t.array.is_none());
+                let two_words = ty
+                    .as_ref()
+                    .and_then(|t| self.class_size(&t.base))
+                    .map(|size| size > 8 && size <= 16)
+                    .unwrap_or(false);
+                let memory = ty.as_ref().and_then(|t| self.memory_class(t)).is_some();
                 let n = self.next_label();
                 self.expr(cond);
                 self.out.push_str("  test rax, rax\n");
                 let _ = writeln!(self.out, "  je .Lelse{}", n);
-                self.expr(then);
+                if memory {
+                    self.lvalue_from = "ternary-memory";
+                    if !self.value_addr(then) {
+                        return;
+                    }
+                } else if two_words && is_addressable(then) {
+                    if !self.value_addr(then) {
+                        return;
+                    }
+                    self.out.push_str("  mov rdx, [rax+8]\n  mov rax, [rax]\n");
+                } else {
+                    self.expr(then);
+                }
                 let _ = writeln!(self.out, "  jmp .Lend{}", n);
                 let _ = writeln!(self.out, ".Lelse{}:", n);
-                self.expr(otherwise);
+                if memory {
+                    self.lvalue_from = "ternary-memory";
+                    if !self.value_addr(otherwise) {
+                        return;
+                    }
+                } else if two_words && is_addressable(otherwise) {
+                    if !self.value_addr(otherwise) {
+                        return;
+                    }
+                    self.out.push_str("  mov rdx, [rax+8]\n  mov rax, [rax]\n");
+                } else {
+                    self.expr(otherwise);
+                }
                 let _ = writeln!(self.out, ".Lend{}:", n);
             }
             Expr::Binary { op, lhs, rhs } => {
@@ -1594,8 +1632,11 @@ impl Codegen {
                         // its value back in two registers, and passing that result
                         // straight to another call has to hand over both: `take(mk(7))`
                         // sent one word and the callee read the rest out of whatever
-                        // rsi happened to hold, which is a silent wrong answer.
-                        Expr::Call { .. } => {
+                        // rsi happened to hold, which is a silent wrong answer. A
+                        // conditional that yields a class is the same value in the same
+                        // two registers, and taking it for one word sent `sum(c?a:b)`
+                        // the first field and left the second to whatever rsi held.
+                        Expr::Call { .. } | Expr::Ternary { .. } => {
                             let ty = self.expr_type(arg);
                             ty.map(|t| self.param_words(&t)).unwrap_or(1)
                         }
