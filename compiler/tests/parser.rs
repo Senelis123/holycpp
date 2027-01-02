@@ -674,3 +674,21 @@ fn a_function_without_an_interrupt_number_records_none() {
         other => panic!("expected a function, got {:?}", other),
     }
 }
+
+#[test]
+fn a_function_flag_can_sit_between_modifiers() {
+    // `public argpop extern I64 CallStkGrow(...)` in KernelC.HH puts the flag
+    // between two keyword modifiers. Consuming the keywords in one pass and the
+    // flags in another left `argpop` to be read as the return type, and it
+    // reached the backend as a name.
+    let items = items("public argpop extern I64 CallStkGrow(I64 stk_size);\n");
+    assert_eq!(items.len(), 1, "items were {:?}", items);
+    match &items[0] {
+        Item::Function(f) => {
+            assert_eq!(f.name, "CallStkGrow");
+            assert_eq!(f.ret.base, "I64");
+            assert_eq!(f.params.len(), 1);
+        }
+        other => panic!("expected a function, got {:?}", other),
+    }
+}
