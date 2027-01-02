@@ -389,7 +389,8 @@ class Gen:
                              "arrayptr", "callidx",
                              "unionnest", "bitops",
                              "compound", "assignarg", "callinprint",
-                             "swcallptr", "callindex", "initcall", "fieldcall"])
+                             "swcallptr", "callindex", "initcall", "fieldcall",
+                             "ternclassarg"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -1248,6 +1249,25 @@ class Gen:
                 self.emit("%s = (%s + fcv%d[0].x + fcv%d[1].y + fcw%d) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, step,
                            MASK32))
+            elif kind == "ternclassarg" and self.classes:
+                # A class value from a conditional whose branches are calls, handed to a
+                # function that takes a class, and a compound assignment on a field reached
+                # through an array index that is itself a call.
+                name, fields = self.classes[0]
+                self.emit("%s tcv%d[2];" % (name, step))
+                self.emit("tcv%d[0]=mk%s(%s,%s);" % (step, name, self.expr_int(),
+                                                    self.expr_int()))
+                self.emit("tcv%d[1]=mk%s(%s,%s);" % (step, name, self.expr_int(),
+                                                    self.expr_int()))
+                self.emit("%s = (%s + fc0((%s & 1) ? mk%s(%s,%s) : mk%s(%s,%s))) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), self.expr_int(),
+                           name, self.expr_int(), self.expr_int(),
+                           name, self.expr_int(), self.expr_int(), MASK32))
+                self.emit("tcv%d[fc0(mk%s(%s,%s)) & 1].y += fc0(mk%s(%s,%s));" %
+                          (step, name, self.expr_int(), self.expr_int(),
+                           name, self.expr_int(), self.expr_int()))
+                self.emit("%s = (%s + tcv%d[0].x + tcv%d[1].y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
             elif kind == "deepnest":
                 a = "dn%d" % step
                 self.emit("I64 %s = 0;" % a)
