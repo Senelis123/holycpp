@@ -1087,6 +1087,20 @@ by line and refused at the first construct this backend does not write, which is
 position to be in. `probes/l92.HC` has no `;` in its block at all and prints `work=166 shift1=12`
 like its C twin, and the probe sweep is 684 pass, 0 refused, 12 skipped, with 161 backend tests.
 
+Stage seven is the corpus's own label form. `@@05:` and `@@10:` reach the backend as three
+tokens before the colon - `@`, `@`, `05` - because `@` is not a name character, and a jump names
+its target the same way, so the name and the reference are read by one function. 419 of the
+corpus's asm lines start with a label, which made this the largest single blocker left. Two
+things had to be got right and both were caught by the ladder rather than by reading: a segment
+override is `FS:` and a label is `FS::`, so a segment name with one colon is not a definition -
+without that rule the pre-scan saw two `FS:` operands in one block as a label defined twice - and
+`RET` written with no operand left an empty operand slice, because the splitter pushed the space
+between the name and the end of the line as an operand. A name defined twice in one block is
+refused, since every jump to it would be a guess. `probes/l93.HC` counts to four and back down
+through two of these labels and prints `loop4=4 countdown=6` like its C twin. The corpus count
+moves again: **942** refusals and **393** of 507 files compiled, one more file than before, with
+the probe sweep at 685 pass, 0 refused, 12 skipped and 162 backend tests.
+
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
 running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
