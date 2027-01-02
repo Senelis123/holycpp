@@ -999,7 +999,7 @@ does hold an "I64" of several hundred bytes, and a test that only asked the tabl
 a class - it read an `I32` field as a class value and refused two initialisers in
 `Demo/GlblVars.HC` that had compiled before. A built-in name is never a class, and the guard is
 one function now. With it the project's refusals are 951, the same as before this work, and the
-counts above are read from the tool on this commit. The probe sweep is 670 pass, 0 fail, 12
+counts above are read from the tool on this commit. The probe sweep is 675 pass, 0 fail, 12
 skipped, the codegen tests are 154, the examples are 125, and the compiled count is still 391.
 `scripts/diffgen.py` grew three shapes: one for the same seam - an array of classes from calls,
 a class local whose fields come from calls, and an array only partly filled - one for a field
