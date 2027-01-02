@@ -1672,3 +1672,23 @@ fn the_power_operator_computes_in_floating_point() {
     assert!(b[..call].contains("sub rsp, 8"), "{}", b);
     assert!(b[call..].contains("add rsp, 8"), "{}", b);
 }
+
+#[test]
+fn an_asm_block_writes_its_instructions() {
+    // Stage one of the assembler: `asm { MOV RAX,5; ADD RAX,RBX; }` emits the
+    // instructions as written, in the Intel syntax the file already uses, so GNU as
+    // reads them. Anything outside the subset is refused by name - here a write to rsp,
+    // which would destroy the frame this backend builds.
+    let a = asm("U0 Main()\n{\n  asm {\n    MOV RAX,5;\n    ADD RAX,RBX;\n    PUSH RAX;\n    POP RCX;\n    NOP;\n  }\n  \"%d\\n\", 1;\n}\n");
+    let main = &a[a.find("Main:").expect("no Main")..];
+    for line in ["mov rax, 5", "add rax, rbx", "push rax", "pop rcx", "nop"] {
+        assert!(main.contains(line), "missing `{}` in {}", line, a);
+    }
+    // A write to the frame pointer is refused, not emitted.
+    let (_, errs) = compile(&program("U0 Main()\n{\n  asm { MOV RSP,5; }\n}\n"));
+    assert!(
+        errs.iter().any(|e| e.message.contains("frame lives there")),
+        "{:?}",
+        errs
+    );
+}
