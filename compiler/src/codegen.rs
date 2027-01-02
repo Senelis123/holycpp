@@ -178,6 +178,13 @@ pub struct Codegen {
     /// backend writes no prologue and no epilogue for it and the block may move rsp and
     /// rbp. Nothing else may.
     naked: bool,
+    /// The naked functions that end in `RET1 N`: their callers put the arguments on the
+    /// stack and the callee's return takes them off, which is the convention TempleOS's
+    /// own compiler uses for a function with that flag. The value is the N.
+    argpop: std::collections::HashMap<String, i64>,
+    /// Whether the call being emitted is one of those, so the cleanup after it knows the
+    /// arguments are already gone.
+    argpop_call: bool,
 }
 
 impl Default for Codegen {
@@ -228,6 +235,8 @@ impl Codegen {
             mem_temps: 0,
             asm_label_seq: 0,
             naked: false,
+            argpop: std::collections::HashMap::new(),
+            argpop_call: false,
         }
     }
 
@@ -986,7 +995,27 @@ impl Codegen {
         self.collect_typedefs(program);
         self.collect_constants(prelude);
         self.collect_constants(program);
+        self.collect_argpop(program);
+        self.collect_argpop(prelude);
         self.emit(program)
+    }
+
+    /// Record the naked functions that end in `RET1 N`, which makes their callers put the
+    /// arguments on the stack for the callee to drop. `N` has to be eight bytes for every
+    /// parameter, or the return would take more or less off the caller's frame than the
+    /// call put there, so a function that does not agree with itself is left out and its
+    /// block refuses when it is compiled.
+    fn collect_argpop(&mut self, program: &Program) {
+        for item in &program.items {
+            let Item::Function(f) = item else { continue };
+            let Some(body) = &f.body else { continue };
+            let Some(n) = naked_ret1(body) else { continue };
+            let words = f.params.iter().filter(|p| !p.name.is_empty()).count() as i64;
+            if n != 8 * words {
+                continue;
+            }
+            self.argpop.insert(f.name.clone(), n);
+        }
     }
 
     /// Record every function's parameters, so an omitted argument can take the
@@ -3765,7 +3794,7 @@ impl Codegen {
                     // is the caller's job in the convention this backend's own callers use
                     // - arguments arrive in registers and the caller pops nothing - so a
                     // return that pops would take N bytes off the caller's frame.
-                    if self.naked && text.trim() != "0" {
+                    if self.naked && text.trim() != "0" && !self.argpop.contains_key(&self.current) {
                         self.error(
                             Span::default(),
                             format!(
@@ -3952,6 +3981,9 @@ impl Codegen {
                 if is_register_name(&lower) {
                     return Some(lower);
                 }
+                if let Some(at) = sf_arg(&token.text) {
+                    return Some(format!("{}", at));
+                }
                 if size.is_some() {
                     // A bare symbol with a size keyword is either the address or the
                     // value at it, and this backend cannot tell which from here.
@@ -4069,6 +4101,10 @@ impl Codegen {
                 if end > i + 1 {
                     let (base, offset) = self.asm_dotted(&tokens[i..end])?;
                     out.push_str(&offset_text(&base, offset));
+                } else if let Some(at) = sf_arg(&tokens[i].text) {
+                    // `SF_ARG1[RBP]` is the first argument's slot, which the corpus's own
+                    // header gives as 0x10 (`Kernel/KernelA.HH:579`).
+                    out.push_str(&format!("{}", at));
                 } else {
                     out.push_str(&symbol(&tokens[i].text));
                 }
@@ -4801,6 +4837,54 @@ pub fn size_of(ty: &Type) -> i64 {
 /// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
+/// The `N` of a `RET1 N` that ends a body which is solely one asm block building its own
+/// frame, which is what makes the function's callers push the arguments. `None` when the
+/// body is anything else, or when the last statement is not a `RET1` with a number.
+fn naked_ret1(body: &Stmt) -> Option<i64> {
+    let tokens = match body {
+        Stmt::Asm(tokens) => tokens.as_slice(),
+        Stmt::Block(stmts) if stmts.len() == 1 => match &stmts[0] {
+            Stmt::Asm(tokens) => tokens.as_slice(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if !asm_builds_frame(tokens) {
+        return None;
+    }
+    // The last statement of the block, read the way `asm_block` reads one.
+    let mut last: &[Token] = &[];
+    let mut i = 0;
+    while i < tokens.len() {
+        let mut end = i;
+        while end < tokens.len() && tokens[end].kind != Kind::Semicolon {
+            if end > i
+                && tokens[end].span.start.line != tokens[end - 1].span.end.line
+                && (tokens[end - 1].kind != Kind::Comma || asm_label(tokens, end).is_some())
+            {
+                break;
+            }
+            end += 1;
+        }
+        if end > i {
+            last = &tokens[i..end];
+        }
+        i = if end < tokens.len() && tokens[end].kind == Kind::Semicolon {
+            end + 1
+        } else {
+            end
+        };
+    }
+    let mut line = last;
+    while let Some((_, used)) = asm_label(line, 0) {
+        line = &line[used..];
+    }
+    if line.len() == 2 && line[0].text.eq_ignore_ascii_case("RET1") && line[1].kind == Kind::Int {
+        return line[1].text.parse::<i64>().ok();
+    }
+    None
+}
+
 /// Whether a block builds a frame the way a routine does: `PUSH RBP`, then `MOV RBP,RSP`,
 /// and a `POP RBP` after it. Only that shape makes its function naked, because only that
 /// shape leaves the caller's frame as it found it. A block that writes `rsp` or `rbp` some
@@ -4928,6 +5012,21 @@ fn asm_resolve(labels: &[(String, usize, String)], name: &str, at: usize) -> Opt
         .rev()
         .find(|(n, pos, _)| n == name && *pos < at)
         .map(|(_, _, emitted)| emitted.clone())
+}
+
+/// The frame-relative argument names the corpus's headers define: `SF_ARG1` is `0x10`,
+/// `SF_ARG2` is `0x18`, and so on (`TempleOSCD/Kernel/KernelA.HH:579-584`). They are
+/// compiler-supplied constants, not symbols, so an asm operand that names one is a
+/// displacement from rbp rather than something the linker should find.
+fn sf_arg(name: &str) -> Option<i64> {
+    let upper = name.to_ascii_uppercase();
+    let rest = upper.strip_prefix("SF_ARG")?;
+    let n: i64 = rest.parse().ok()?;
+    if (1..=16).contains(&n) {
+        Some(16 + 8 * (n - 1))
+    } else {
+        None
+    }
 }
 
 /// `ST0`..`ST7`, and a bare `ST`, as the x87 stack register GNU as spells `st(0)`.
