@@ -841,10 +841,15 @@ compiled). What the remaining 1427 uses are, classified against the corpus itsel
 ```
 
 So the front end is not dropping names: 1156 of the 1427 uses are assembly or
-definitions the mirror does not have. The 262 label uses are a real gap of a different
-kind, and an open question rather than a bug: an assembly label is an address inside a
-blob the backend does not compile, so making it a symbol would quiet the count without
-making anything run.
+definitions the mirror does not have.
+
+The 262 label uses are a real gap, and they stay one on purpose. Decided 2027-01-02:
+`NAME::` does not become a symbol. An assembly label is an address inside a blob the
+backend does not compile at all — 26 of the 109 files that fail to build fail on "asm is
+not supported by the backend yet" — so making the label a symbol would move a number
+and change nothing a program can do. What it would take, when asm lands, is a label
+that carries its offset inside the block and a symbol the assembler can resolve; that
+work belongs with the asm support, not before it.
 
 `cargo test`: 271 before, 274 after.
 
