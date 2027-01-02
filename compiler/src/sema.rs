@@ -349,6 +349,7 @@ impl Sema {
         };
         let mut current = Some(self.class_for(class_name)?);
         let mut depth = 0;
+        let mut unknown_parent = false;
         while let Some(class) = current {
             if class.fields.contains_key(field) {
                 self.stats.calls_checked += 1;
@@ -358,7 +359,21 @@ impl Sema {
             if depth > 16 {
                 break;
             }
-            current = class.parent.as_ref().and_then(|p| self.class_for(p));
+            match class.parent.as_ref() {
+                None => current = None,
+                Some(p) => match self.class_for(p) {
+                    Some(parent) => current = Some(parent),
+                    // The base class is not in this compilation, so the fields the
+                    // class inherits are unknown and the miss proves nothing.
+                    None => {
+                        unknown_parent = true;
+                        current = None;
+                    }
+                },
+            }
+        }
+        if unknown_parent {
+            return Some(Type::named("I64", Span::default()));
         }
         self.error(
             Span::default(),
@@ -776,8 +791,14 @@ impl Sema {
                             self.stats.members_checked += 1;
                             // `class MyMass:CMass` inherits the parent's fields, so a
                             // miss here is only a miss once the parents are asked too.
+                            // A parent class that is not in this compilation (its header
+                            // was not included) ends the walk with the field set unknown,
+                            // and then the miss proves nothing: the field is counted as an
+                            // unresolved name, the way every other name from a missing
+                            // header is, instead of failing the file.
                             let mut current = Some(info.clone());
                             let mut depth = 0;
+                            let mut unknown_parent = false;
                             while let Some(class) = current {
                                 if let Some(ty) = class.fields.get(name) {
                                     return Some(ty.clone());
@@ -786,7 +807,22 @@ impl Sema {
                                 if depth > 16 {
                                     break;
                                 }
-                                current = class.parent.as_ref().and_then(|p| self.class_for(p));
+                                match class.parent.as_ref() {
+                                    None => current = None,
+                                    Some(p) => match self.class_for(p) {
+                                        Some(parent) => current = Some(parent),
+                                        None => {
+                                            unknown_parent = true;
+                                            current = None;
+                                        }
+                                    },
+                                }
+                            }
+                            if unknown_parent {
+                                let key = format!("{}.{}", t.base, name);
+                                self.stats.unresolved_names += 1;
+                                *self.stats.unresolved.entry(key).or_insert(0) += 1;
+                                return None;
                             }
                             self.error(info.span, format!("{} has no field {}", t.base, name));
                             return None;
