@@ -1067,6 +1067,16 @@ fn a_chain_of_class_assignments_hands_the_value_on() {
 }
 
 #[test]
+fn a_row_of_a_two_dimensional_array_is_its_address() {
+    // `P g[2][3]; P *row = g[1];` loaded the first field of `g[1][0]` as if it were a
+    // pointer, so `row[2].y` read through 0 and segfaulted. An element that is itself
+    // an array decays to its address, the way an array name does.
+    let a = asm("class P\n{\n  I64 x;\n  I64 y;\n};\nI64 F()\n{\n  P g[2][3];\n  P *row = g[1];\n  return row[2].y;\n}\n");
+    assert!(a.contains("imul rax, rcx"), "{}", a);
+    assert!(!a.contains("mov rax, [rax]\n  mov [rbp"), "{}", a);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
