@@ -356,7 +356,8 @@ class Gen:
                              "swcall", "loopclass", "tern3", "twoclass",
                              "unionmix", "narrowsigned",
                              "globalclass", "globalfloat",
-                             "sdivfield", "callmember"])
+                             "sdivfield", "callmember",
+                             "arrayptr", "callidx"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -764,6 +765,27 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "arrayptr" and self.classes:
+                # A pointer to an array of classes: the stride of one step is the size
+                # of a row, not the size of an element.
+                name, fields = self.classes[0]
+                self.emit("%s aa%d[2][2];" % (name, step))
+                self.emit("%s (*ap%d)[2] = aa%d;" % (name, step, step))
+                self.emit("ap%d[1][1].x = %s & 63;" % (step, r.choice(self.ints)))
+                self.emit("ap%d[0][1].y = %d;" % (step, r.randrange(0, 40)))
+                self.emit("%s = (%s + aa%d[1][1].x + aa%d[0][1].y) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+                self.emit("%s = (%s + (I64)((U8 *)&ap%d[1] - (U8 *)&ap%d[0])) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "callidx" and self.classes:
+                # A class array indexed by a value that comes back from a call.
+                name, fields = self.classes[0]
+                self.emit("%s cb%d[2];" % (name, step))
+                self.emit("cb%d[0].x = %d;" % (step, r.randrange(0, 30)))
+                self.emit("cb%d[1].x = %d;" % (step, r.randrange(0, 30)))
+                self.emit("%s = (%s + cb%d[narrow((U8)%s, (I16)%s) & 1].x) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step,
+                           r.choice(self.ints), r.choice(self.ints), MASK32))
             elif kind == "sdivfield" and self.classes:
                 # Signed division and remainder of class fields, with negative operands:
                 # the remainder takes the sign of the dividend, which an unsigned or a
