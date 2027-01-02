@@ -1435,3 +1435,20 @@ fn a_call_inside_a_binary_expression_keeps_the_stack_aligned() {
     assert_eq!(subs, 0, "{}", a);
     assert_eq!(pad.matches("push rax").count(), 3, "{}", a);
 }
+
+#[test]
+fn a_call_inside_a_printf_argument_keeps_the_stack_aligned() {
+    // `printf("%ld\n", run(6))` pushes the format before it evaluates `run`, and the
+    // pushes a printf holds were not counted while its arguments were evaluated: `run`
+    // was entered with rsp eight bytes off sixteen, so the `printf` inside `run` died
+    // on an aligned move. A segfault, and no compile-time complaint.
+    let a = asm("I64 run(I64 n)\n{\n  F64 acc=1.5;\n  \"%ld\\n\", (I64)acc;\n  return (I64)acc + n;\n}\nI64 main()\n{\n  \"%ld\\n\", run(6);\n  return 42;\n}\n");
+    let call = a.find("call run").expect("no call to run");
+    // The format is on the stack when `run` is called, so the call needs its own pad
+    // to put rsp back on the boundary.
+    let before = &a[..call];
+    assert!(before.contains("sub rsp, 8"), "{}", a);
+    let inner = a.find("call printf").expect("no printf");
+    let outer = a.rfind("call printf").expect("no printf");
+    assert_ne!(inner, outer, "{}", a);
+}
