@@ -1505,3 +1505,16 @@ fn a_field_of_an_assignment_reads_the_assigned_class() {
     let a = asm("class P\n{\n  I64 x;\n  I64 y;\n};\nP mk(I64 a, I64 b)\n{\n  P p;\n  p.x=a;\n  p.y=b;\n  return p;\n}\nU0 Main()\n{\n  P q;\n  \"%d %d\\n\", (q = mk(7,8)).x, q.y;\n}\n");
     assert!(a.contains("lea rax, [rbp"), "{}", a);
 }
+
+#[test]
+fn a_call_inside_an_index_keeps_the_stack_aligned() {
+    // `arr[printf("xy\n") % 2].x` puts the array's base address on the stack and then
+    // evaluates the index, which is a call: the base push was not counted, so `printf`
+    // was entered with rsp eight bytes off sixteen and died on an aligned move. No
+    // output, exit 139, nothing said at compile time.
+    // Three words are on the stack when the index's call runs - the format, the first
+    // argument and the array's base - so the call needs a pad word of its own.
+    let a = asm("class P\n{\n  I64 x;\n  I64 y;\n};\nU0 Main()\n{\n  P arr[2];\n  arr[0].x=10;\n  arr[1].x=20;\n  \"%d %d\\n\", 1, arr[printf(\"xy\\n\") % 2].x;\n}\n");
+    let call = a.find("call printf").expect("no printf");
+    assert!(a[..call].contains("sub rsp, 8"), "{}", a);
+}
