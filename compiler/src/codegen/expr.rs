@@ -27,9 +27,14 @@ impl Codegen {
                     .unwrap_or(false);
                 let to_float = ty.base == "F64" || ty.base == "F32";
                 match (from_float, to_float) {
-                    (true, false) => self
-                        .out
-                        .push_str("  movq xmm0, rax\n  cvttsd2si rax, xmm0\n"),
+                    (true, false) => {
+                        self.out
+                            .push_str("  movq xmm0, rax\n  cvttsd2si rax, xmm0\n");
+                        // The value is cut to the target width here too, the way the
+                        // integer cast below is: a float landing in a narrow integer
+                        // kept its whole value.
+                        self.narrow_to(ty);
+                    }
                     (false, true) => {
                         let unsigned64 = self
                             .expr_type(inner)
@@ -47,20 +52,7 @@ impl Codegen {
                         // a differential run against gcc answered 359 where 341 was
                         // right, because a value that should have wrapped to 28
                         // stayed 540 and turned a `>` the other way.
-                        let size = self.size_of_ty(ty);
-                        let unsigned = matches!(
-                            ty.base.as_str(),
-                            "U8" | "U16" | "U32" | "U64" | "Bool"
-                        );
-                        match (size, unsigned) {
-                            (1, true) => self.out.push_str("  movzx rax, al\n"),
-                            (1, false) => self.out.push_str("  movsx rax, al\n"),
-                            (2, true) => self.out.push_str("  movzx rax, ax\n"),
-                            (2, false) => self.out.push_str("  movsx rax, ax\n"),
-                            (4, true) => self.out.push_str("  mov eax, eax\n"),
-                            (4, false) => self.out.push_str("  movsxd rax, eax\n"),
-                            _ => {}
-                        }
+                        self.narrow_to(ty);
                     }
                 }
             }
