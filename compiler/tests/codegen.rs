@@ -1235,3 +1235,20 @@ fn a_comparison_against_nan_is_false_like_c() {
     assert!(a.contains("sete al\n  setnp cl\n  and al, cl"), "{}", a);
     assert!(a.contains("setb al\n  setnp cl\n  and al, cl"), "{}", a);
 }
+
+#[test]
+fn a_call_inside_a_binary_expression_keeps_the_stack_aligned() {
+    // `t = t + Row(5)` pushes `t` while `Row` runs, and the padding a call computes
+    // did not know that slot was there: it aligned to a stack that had already moved
+    // by eight, and the `printf` inside `Row` died on a `movaps` - a segfault with no
+    // compile-time complaint.
+    let a = asm("I64 Row(I64 c)\n{\n  return c;\n}\nI64 main()\n{\n  I64 t=0;\n  t = t + Row(5);\n  return t;\n}\n");
+    let call = a.find("call Row").expect("no call");
+    let pad = &a[..call];
+    let subs = pad.matches("sub rsp, 8").count();
+    // The destination address and the left side are both on the stack when the call
+    // runs, which leaves the stack where it started: a pad here would move it off
+    // the sixteen-byte boundary the call needs.
+    assert_eq!(subs, 0, "{}", a);
+    assert_eq!(pad.matches("push rax").count(), 3, "{}", a);
+}
