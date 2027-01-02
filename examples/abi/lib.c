@@ -89,3 +89,15 @@ float takef(float x){ return x*3.0f; }
    eight bytes off 16 at a call whose result is assigned, which faults inside
    malloc's aligned move. */
 long *alloclong(long v){ long *p = (long *)malloc(sizeof(long)); *p = v; return p; }
+
+/* A class of more than sixteen bytes has no registers to travel in: the caller
+   passes the address of a copy, and a function that returns one writes through a
+   pointer the caller supplies. These are the shapes that read that path - a value
+   in, a value back, a value between two integer arguments, a value beside a float,
+   and a value returned from one call straight into another. */
+typedef struct { long a, b, c; } Big;
+Big mkbig(long a, long b, long c){ Big x; x.a=a; x.b=b; x.c=c; return x; }
+long sumbig(Big x){ return x.a + x.b + x.c; }
+long bigmid(long p, Big x, long q){ return p + x.a + x.b + x.c + q; }
+Big bigadd(Big x, long d){ Big r; r.a=x.a+d; r.b=x.b+d; r.c=x.c+d; return r; }
+double bigf(Big x, double f){ return (double)(x.a+x.b+x.c) + f; }
