@@ -1692,6 +1692,23 @@ fn an_asm_block_reads_and_writes_memory() {
 }
 
 #[test]
+fn an_asm_block_names_its_own_labels() {
+    // A label inside a block - `TOP::` - becomes a label of that block's own, and a jump
+    // reaches it. The label and the instruction after it share a line up to the next `;`,
+    // which is why the label comes off the front instead of ending the line: dropping the
+    // rest of it silently lost the first instruction of the loop body, and the runtime
+    // probe `probes/l89.HC` is what caught that. It counts to three in an asm loop and
+    // prints `a=3 g=3` twice, exit 0, like its C twin.
+    let a = asm("I64 g;\nI64 loop3()\n{\n  asm {\n    MOV RAX,&g;\n    MOV U64 [RAX],0;\nTOP::\n    MOV RBX,U64 [RAX];\n    ADD RBX,1;\n    MOV U64 [RAX],RBX;\n    CMP RBX,3;\n    JL TOP;\n  }\n  return g;\n}\n");
+    let body = &a[a.find("loop3:").expect("no loop3")..];
+    assert!(body.contains(".Lasm1_TOP:"), "{}", a);
+    assert!(body.contains("jl .Lasm1_TOP"), "{}", a);
+    // The instruction that shared the label's line is still there.
+    assert!(body.contains("mov rbx, qword ptr [rax]"), "{}", a);
+    assert!(body.contains("add rbx, 1"), "{}", a);
+}
+
+#[test]
 fn an_asm_block_writes_its_instructions() {
     // Stage one of the assembler: `asm { MOV RAX,5; ADD RAX,RBX; }` emits the
     // instructions as written, in the Intel syntax the file already uses, so GNU as
