@@ -1076,6 +1076,37 @@ type-checked, 391 compiled) and `holycpp corpus` (507/507, 0 failed) do not move
 There is a test: `tests/prelude.rs` builds the two-file tree and asserts the report's
 failed-file count is zero.
 
+## 2027-01-02 (twelfth step): the same tree, named two ways, must give the same numbers
+
+Two rules in this tree depended on how the path was spelled and both failed
+silently: the kernel-global rule matched only a relative path (tenth step), and the
+sharing of a macro whose body is a `#exe` block survived in the per-directory map
+(eleventh step). Neither showed an error; both showed a *different number* from the
+same tree. A test now says the two spellings agree: `tests/prelude.rs` runs
+`project` on a small tree twice, once with the absolute path and once from inside it
+with `.`, and compares the summary lines. Checked that it can fail: with the old
+`starts_with("Kernel/")` put back, it fails on `0 members` against `1 members`.
+
+The same run classified what is still unresolved in the whole-tree program. 1411
+uses over 92 distinct names, and every one of them is honest:
+
+```
+18  DefinePrint names whose argument is a runtime value
+    TEXT_ROWS/TEXT_COLS are DefinePrint("...", "%d", text.rows) in Adam/Gr/GrGlbls.HC
+68  asm-level names: bare mnemonics (CLI, POPFD, PAUSE, MOV, STC) and labels or
+    data defined in .ASM files this front end does not read (BDVD_*, BHD_*,
+    MEM_PML*, SYS_*)
+ 6  a #define, of which five are the __DATE__ family the eleventh step deliberately
+    leaves unresolved in this pipeline, and TOS_DVD_DBG_CFG, whose body is
+    CFG_DBG_DISTRO, a name the tree defines twice with different meanings
+    (`#define CFG_DBG_DISTRO 9` in Kernel/KCfg.HC and a DefinePrint string in
+    Demo/AcctExample/TOS/TOSCfg.HC), so it is not one value and is rightly not shared
+```
+
+Nothing in that list is a name the front end dropped. That is the useful part: the
+unresolved count in `project` mode is now a measurement of what the *tree* cannot
+answer statically, not of what the compiler missed.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
