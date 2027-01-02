@@ -2658,15 +2658,32 @@ impl Codegen {
                 }
                 if !initialised {
                     if let Some(init) = &d.init {
-                        self.expr(init);
                         // A class of nine to sixteen bytes comes back in rax:rdx, and
                         // this path stored only rax: `S t=Make(40)` left the second
                         // half of `t` at zero, so `t.v[1]` read 0 where 2 was right.
-                        if self.param_words(&ty) == 2 && self.value_is_float(init) != Some(true)
+                        // A class value that already lives somewhere - `F g=f;` - has
+                        // to have both words loaded from it; evaluating it as a value
+                        // loads the first word alone and stored whatever rdx held, so
+                        // `g`'s second half came out as zero or rubbish.
+                        if self.param_words(&ty) == 2
+                            && self.value_is_float(init) != Some(true)
+                            && is_addressable(init)
                         {
+                            if !self.value_addr(init) {
+                                return;
+                            }
+                            let _ = writeln!(self.out, "  mov rdx, [rax+8]");
+                            let _ = writeln!(self.out, "  mov rax, [rax]");
+                            let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
+                            let _ = writeln!(self.out, "  mov [rbp{}], rdx", off + 8);
+                        } else if self.param_words(&ty) == 2
+                            && self.value_is_float(init) != Some(true)
+                        {
+                            self.expr(init);
                             let _ = writeln!(self.out, "  mov [rbp{}], rax", off);
                             let _ = writeln!(self.out, "  mov [rbp{}], rdx", off + 8);
                         } else {
+                            self.expr(init);
                             let from = self.value_is_float(init);
                             let to = Some(
                                 d.ty.pointers == 0
