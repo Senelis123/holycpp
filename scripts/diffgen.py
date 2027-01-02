@@ -355,7 +355,8 @@ class Gen:
                              "argspill", "fprint",
                              "swcall", "loopclass", "tern3", "twoclass",
                              "unionmix", "narrowsigned",
-                             "globalclass", "globalfloat"])
+                             "globalclass", "globalfloat",
+                             "sdivfield", "callmember"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -763,6 +764,23 @@ class Gen:
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "sdivfield" and self.classes:
+                # Signed division and remainder of class fields, with negative operands:
+                # the remainder takes the sign of the dividend, which an unsigned or a
+                # truncating divide gets wrong.
+                name, fields = self.classes[0]
+                self.emit("%s sd%d;" % (name, step))
+                self.emit("sd%d.x = 0 - (I64)(%s & 63);" % (step, r.choice(self.ints)))
+                self.emit("sd%d.y = sd%d.x * 3 - 7;" % (step, step))
+                self.emit("%s = (%s + sd%d.x / 7 + sd%d.x %% 7 + sd%d.y / 5 + sd%d.y %% 5) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, step, step, MASK32))
+            elif kind == "callmember" and self.classes:
+                # A class-returning call whose result is read as a member inside another
+                # call's argument list.
+                self.emit("%s = (%s + narrow((U8)mkC0(%s & 15, %d).x, (I16)mkC0(%s & 15, %d).y)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints),
+                           r.choice(self.ints), r.randrange(0, 20),
+                           r.choice(self.ints), r.randrange(0, 20), MASK32))
             elif kind == "globalclass" and self.classes:
                 # A global class instance and a global array of classes.
                 self.emit("gc.x = %s & 63;" % r.choice(self.ints))
