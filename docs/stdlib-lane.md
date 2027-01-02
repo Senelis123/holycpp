@@ -24,7 +24,7 @@ arithmetic probe.
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
 | `stdlib/map.HC` | a hash map from `I64` to `I64` (`MapInit`, `MapPut`, `MapGet`, `MapHas`, `MapDel`, `MapLen`, `MapCap`, `MapClear`, `MapValueSum`, `MapHash`), and `SMap` with `U8*` keys that are copied into the arena on the way in (`SMapInit`, `SMapPut`, `SMapGet`, `SMapHas`, `SMapDel`, `SMapLen`, `SMapCap`, `SMapClear`, `SMapValueSum`, `SMapKeyBytes`, `SMapHash`), `RMap` for records of a fixed size copied by byte (`RMapInit`, `RMapPut`, `RMapGet`, `RMapHas`, `RMapDel`, `RMapLen`, `RMapCap`, `RMapSize`), and `SMapR`, the two together: string keys, record values (`SMapRInit`, `SMapRPut`, `SMapRGet`, `SMapRHas`, `SMapRDel`, `SMapRLen`, `SMapRCap`, `SMapRSize`) |
-| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x` numbers, string literals with escapes, character literals of up to eight characters (`$$`, `ab`), float literals with fractions and exponents (`1.5`, `1e18`), the multi-character operators, `//` and `/* */` comments, backslash line continuation, a line counter, and `LexUnescape` for the bytes a string token actually means |
+| `stdlib/lex.HC` | a tokenizer over `U8*`: `LexInit`, `LexNext`, `LexLexeme`, `LexCount`, `LexKindName`, and the `Token` and `Lexer` classes. Identifiers, keywords, decimal and `0x`, `0o` and `0b` numbers with `_` digit separators, string literals with escapes, character literals of up to eight characters (`$$`, `ab`), float literals with fractions and exponents (`1.5`, `1e18`), the multi-character operators, `//` and `/* */` comments, backslash line continuation, a line counter, and `LexUnescape` for the bytes a string token actually means |
 | `stdlib/parse.HC` | a parser for a subset of HolyC over the token stream: `ParseInit`, `ParseProgram`, `ParseCount`, `ParseDump`, and the `ParseNode` and `Parser` classes. Functions, blocks, if/else, while, for, return, declarations, calls, indexing, member access and the C precedence ladder |
 | `stdlib/std.HC` | all of the above, in dependency order, behind one include |
 
@@ -239,6 +239,7 @@ ok   test_fmtexp (10 lines)
 ok   test_fmtg (11 lines)
 ok   test_fmtshort (13 lines)
 ok   test_fmtparse (12 lines)
+ok   test_lexnum (16 lines)
 ok   test_lex (171 lines)
 ok   test_list (24 lines)
 ok   test_map (21 lines)
@@ -254,7 +255,7 @@ ok   test_smapr (16 lines)
 ok   test_sort (15 lines)
 ok   test_str (48 lines)
 ok   test_vec (24 lines)
-all 22 stdlib tests passed
+all 23 stdlib tests passed
 ```
 
 `stdlib/verify.sh` is the one that can catch a test that agrees with itself. Every test
@@ -286,6 +287,7 @@ ok   test_fmtexp agrees with gcc (10 lines)
 ok   test_fmtg agrees with gcc (11 lines)
 ok   test_fmtshort: no C twin, checked by fmt_sweep.py --shortest against Python's repr
 ok   test_fmtparse: no C twin, checked by fmt_sweep.py --parse against Python's float()
+ok   test_lexnum: no C twin, checked by lex_fuzz.py against the compiler's own lexer
 ok   test_lex agrees with gcc (171 lines)
 ok   test_list agrees with gcc (24 lines)
 ok   test_map agrees with gcc (21 lines)
@@ -379,6 +381,23 @@ and the suffixes that bind tighter than the stars - an array dimension and a par
 exponent operator, `switch [b]`, hole arguments, a comma list of initialisers without
 braces, a comma list as a `for` step, and bare assembly instructions (`PUSHFD` on its own
 line with no semicolon) whose list is copied from the compiler's own.
+
+A file the corpus does not contain is what `lex_fuzz.py` is for: it writes random HolyC-ish
+files from a fixed seed - identifiers, keywords, every operator, strings with escapes, character
+literals, comments, directives, and numbers in every base with separators - and runs
+`corpus_check.py` over them, so a run says the same thing every time and a disagreement names
+the file and the first token that differs.
+
+```
+$ ./lex_fuzz.py --files 60 --tokens 60
+60 of 60 random files tokenize the same in both lexers
+```
+
+It earned its place on the first run: it found that this lexer split `0o17` into `0` and `o17`
+and `1_000_000` into `1` and `_000_000`, where the compiler's lexer reads each as one number.
+Both are fixed - base eight in either case, and `_` separators in any base and in a float's
+fraction - and `tests/test_lexnum.HC` pins sixteen forms, checking the value as well as the kind
+and that no second token is left over.
 
 The corpus files are the next honest step, and all five of them now parse to exactly the
 compiler's counts:

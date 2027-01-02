@@ -327,8 +327,24 @@ I64 LexNext(Lexer *lx, Token *t)
     is_float = 0;
     if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'b' || lx->src[lx->at + 1] == 'B')) {
       lx->at = lx->at + 2;
-      while (lx->at < lx->len && (lx->src[lx->at] == '0' || lx->src[lx->at] == '1')) {
+      while (lx->at < lx->len && (lx->src[lx->at] == '_' || lx->src[lx->at] == '0' || lx->src[lx->at] == '1')) {
+        if (lx->src[lx->at] == '_') {
+          lx->at = lx->at + 1;
+          continue;
+        }
         value = value * 2 + (lx->src[lx->at] - '0');
+        digits = digits + 1;
+        lx->at = lx->at + 1;
+      }
+    } else if (c == '0' && lx->at + 1 < lx->len && (lx->src[lx->at + 1] == 'o' || lx->src[lx->at + 1] == 'O')) {
+      // `0o17` is base eight, the spelling the compiler's own lexer takes.
+      lx->at = lx->at + 2;
+      while (lx->at < lx->len && (lx->src[lx->at] == '_' || (lx->src[lx->at] >= '0' && lx->src[lx->at] <= '7'))) {
+        if (lx->src[lx->at] == '_') {
+          lx->at = lx->at + 1;
+          continue;
+        }
+        value = value * 8 + (lx->src[lx->at] - '0');
         digits = digits + 1;
         lx->at = lx->at + 1;
       }
@@ -336,6 +352,10 @@ I64 LexNext(Lexer *lx, Token *t)
       lx->at = lx->at + 2;
       while (lx->at < lx->len) {
         c = lx->src[lx->at];
+        if (c == '_') {
+          lx->at = lx->at + 1;
+          continue;
+        }
         if (LexIsDigit(c)) {
           value = value * 16 + (c - '0');
         } else if (c >= 'a' && c <= 'f') {
@@ -349,7 +369,11 @@ I64 LexNext(Lexer *lx, Token *t)
         lx->at = lx->at + 1;
       }
     } else {
-      while (lx->at < lx->len && LexIsDigit(lx->src[lx->at])) {
+      while (lx->at < lx->len && (LexIsDigit(lx->src[lx->at]) || lx->src[lx->at] == '_')) {
+        if (lx->src[lx->at] == '_') {
+          lx->at = lx->at + 1;
+          continue;
+        }
         value = value * 10 + (lx->src[lx->at] - '0');
         digits = digits + 1;
         lx->at = lx->at + 1;
@@ -359,7 +383,7 @@ I64 LexNext(Lexer *lx, Token *t)
       if (lx->at + 1 < lx->len && lx->src[lx->at] == '.' && LexIsDigit(lx->src[lx->at + 1])) {
         is_float = 1;
         lx->at = lx->at + 1;
-        while (lx->at < lx->len && LexIsDigit(lx->src[lx->at]))
+        while (lx->at < lx->len && (LexIsDigit(lx->src[lx->at]) || lx->src[lx->at] == '_'))
           lx->at = lx->at + 1;
       }
       // An exponent makes it a float even without a decimal point: `1e18` is one token.
@@ -370,7 +394,7 @@ I64 LexNext(Lexer *lx, Token *t)
         if (j < lx->len && LexIsDigit(lx->src[j])) {
           is_float = 1;
           lx->at = j;
-          while (lx->at < lx->len && LexIsDigit(lx->src[lx->at]))
+          while (lx->at < lx->len && (LexIsDigit(lx->src[lx->at]) || lx->src[lx->at] == '_'))
             lx->at = lx->at + 1;
         }
       }
