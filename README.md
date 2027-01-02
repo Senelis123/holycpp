@@ -807,6 +807,13 @@ The generator now writes thirty to sixty statements per program instead of twent
 a longer program puts more of the shapes in one frame and that is where an interaction shows; both
 seeds still agree.
 
+A call inside an array index was the same fault a third time. `arr[printf("xy\n") % 2].x` puts the
+array's base address on the stack and then evaluates the index, and the index is a call: the base
+push was not counted, so `printf` was entered eight bytes off sixteen and died on an aligned move.
+No output, exit 139, nothing said at compile time. The base push is counted now, and a `case 1...5:`
+range counts the push of its low bound for the same reason. `probes/l42.HC` holds the shape with
+its C twin, and the sweep is 635 pass, 0 refused, 12 skipped.
+
 `holycpp corpus <dir>` asks the same question with nothing loaded first: each file alone, no
 prelude and no headers. On the full mirror it lexes 507 of 507 files (1,598,881 tokens), parses all
 507 (19,884 items, 207,517 statements), type-checks 495 of them, and compiles 18 to x86-64 with 477
