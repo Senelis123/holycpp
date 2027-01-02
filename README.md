@@ -1063,6 +1063,30 @@ the rest of the program still prints `plain=41`. The corpus count does not move:
 kernel files that use segments also write `USE16` and `DU32`. The probe sweep is 683 pass,
 0 refused, 12 skipped, and the backend tests are 160.
 
+Stage six is the line itself, and it is the stage that matters most, because until it landed no
+corpus-shaped block was ever read. The lexer drops newlines, and the corpus writes one
+instruction per line with no `;` anywhere, so a block arrived as a single statement whose second
+word looked like an operand of the first: `MOV RAX,&g` followed by `MOV U64 [RAX],6` was one
+instruction with five operands. The line now comes from the tokens' own positions, and a line
+ending in a comma carries on, which is how the 23 operand lists the corpus wraps are written.
+Every earlier stage was measured on probes and tests that separated their instructions with `;`,
+which is why none of them caught this. With the lines read, the instruction table grew to what
+`Compiler/OpCodes.DD` holds: TEST, ADC, SBB, the shifts and rotates, LEA, MOVZX/MOVSX, BT/BTS/
+BTR/BTC, XCHG, MUL/IMUL/DIV/IDIV, CDQ/CQO, SHLD/SHRD, CMPXCHG, the SETcc family, LOOP/LOOPE/
+LOOPNE, CLI/STI/CLD/STD/HLT/INT, IRET, RET, RET1, XLATB and LOCK, with `(least, most)` operand
+counts because `IMUL` takes one, two or three and `RET` none or one. Three names are translated
+because the table settles what they encode: `IRET` is 0xCF with REX.W, so it is `iretq`, `RETF` is
+0xCB with no modifier, which long mode reads as `retfq`, and `RET1` is 0xC2 with a 16-bit
+immediate, so it is `ret <imm>`; `SHL1`/`SHR1`/`SAL1` are the shift by one with the count left
+out. `PUSHF`/`POPF`/`PUSHFD`/`POPFD` are refused: the table gives them the 32-bit operand size,
+which in long mode is a 16-bit push, and this backend will not guess which the corpus means and
+move the stack by the wrong number of bytes in silence. `LOCK` stands on its own line and GNU as
+applies it to the instruction after it. The corpus count moves for the first time in six stages:
+**943** refusals, down two, with 392 of 507 files still compiling - the blocks are now read line
+by line and refused at the first construct this backend does not write, which is the honest
+position to be in. `probes/l92.HC` has no `;` in its block at all and prints `work=166 shift1=12`
+like its C twin, and the probe sweep is 684 pass, 0 refused, 12 skipped, with 161 backend tests.
+
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
 running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
