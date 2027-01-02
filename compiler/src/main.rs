@@ -1332,7 +1332,11 @@ fn files_report(dir: &str, includes: &[std::path::PathBuf]) -> ExitCode {
         // emits text the assembler rejects has not compiled anything.
         if let Ok(out) = std::env::var("HOLYC_ASM_DIR") {
             if codegen_errors.is_empty() {
+                // The tree walk names files `./Kernel/KernelA.HH`, and a leading
+                // dot made every output a hidden file: `ls` and a shell glob saw
+                // none of them.
                 let name = path
+                    .trim_start_matches("./")
                     .trim_start_matches('/')
                     .replace(['/', '\\'], "__");
                 let _ = std::fs::create_dir_all(&out);
