@@ -1727,3 +1727,28 @@ fn an_asm_block_writes_its_instructions() {
         errs
     );
 }
+
+#[test]
+fn an_asm_block_names_a_class_field() {
+    // Stage four: a class field in an operand is the field's offset, which is how the
+    // corpus writes a struct access in asm - `MOV RAX,U64 CTask.rip[RSI]` in
+    // `Compiler/CMisc.HC`, `MOV AX,CGDT.ds` in `Kernel/KStart32.HC`. The offset comes
+    // from the layout this backend already computed, so the asm and the C agree about
+    // it. The runtime witness is `probes/l90.HC`, which reads a field through the
+    // offset, prints that offset, the distance between two fields, a nested field and a
+    // global's field through `[&name]`; its C twin prints the same line from `offsetof`.
+    let a = asm("class CFoo\n{\n  I64 a, b, c;\n};\nCFoo gfoo;\nI64 f()\n{\n  asm {\n    MOV RAX,&gfoo;\n    MOV RBX,U64 CFoo.b[RAX];\n    MOV RCX,CFoo.c-CFoo.b;\n    MOV RDX,[&gfoo.b];\n  }\n  return gfoo.a;\n}\n");
+    let body = &a[a.find("f:").expect("no f")..];
+    assert!(body.contains("mov rbx, qword ptr [rax+8]"), "{}", a);
+    // `CMemUsed.size-CMemUsed.start[RBX]` is the distance between two fields, and GNU as
+    // reads the difference as the constant it is.
+    assert!(body.contains("mov rcx, 16-8"), "{}", a);
+    assert!(body.contains("mov rdx, [gfoo+8]"), "{}", a);
+    // A field the class does not have is refused, not guessed at.
+    let (_, errs) = compile(&program("class CFoo\n{\n  I64 a;\n};\nCFoo gfoo;\nI64 f()\n{\n  asm { MOV RAX,CFoo.nope; }\n  return gfoo.a;\n}\n"));
+    assert!(
+        errs.iter().any(|e| e.message.contains("has no field `nope`")),
+        "{:?}",
+        errs
+    );
+}
