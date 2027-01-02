@@ -1310,7 +1310,16 @@ impl Codegen {
                     let words: Vec<usize> = args
                         .iter()
                         .map(|arg| match arg {
-                            Expr::Ident(_) | Expr::Member { .. } | Expr::Index { .. } => {
+                            // `*p` on a class pointer is a class lvalue like a name, a
+                            // field or an element, and it takes the same two registers:
+                            // a call through a pointer passed one word for a class and
+                            // the callee read its second field out of whatever was left.
+                            Expr::Ident(_)
+                            | Expr::Member { .. }
+                            | Expr::Index { .. }
+                            | Expr::Unary {
+                                op: UnOp::Deref, ..
+                            } => {
                                 let ty = self.expr_type(arg);
                                 ty.map(|t| self.param_words(&t)).unwrap_or(1)
                             }
@@ -1711,7 +1720,16 @@ impl Codegen {
                 let words: Vec<usize> = args
                     .iter()
                     .map(|arg| match arg {
-                        Expr::Ident(_) | Expr::Member { .. } | Expr::Index { .. } => {
+                        // `*p` on a class pointer is a class lvalue like a name, a
+                        // field or an element: `sum(*(pv+2))` passed one word where
+                        // the class has two, so the callee read its second field out
+                        // of whatever rsi held.
+                        Expr::Ident(_)
+                        | Expr::Member { .. }
+                        | Expr::Index { .. }
+                        | Expr::Unary {
+                            op: UnOp::Deref, ..
+                        } => {
                             let ty = self.expr_type(arg);
                             ty.map(|t| self.param_words(&t)).unwrap_or(1)
                         }
