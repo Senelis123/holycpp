@@ -176,3 +176,29 @@ fn a_function_in_a_parent_directory_sets_the_arity_a_subdirectory_calls_with() {
     let (_, errors) = check(&merged);
     assert!(errors.is_empty(), "{:?}", errors);
 }
+
+#[test]
+fn a_kernel_global_is_seen_by_a_file_that_includes_nothing() {
+    // `Demo/Games/CharDemo.HC` uses `text.font` and includes nothing at all: the
+    // kernel's `CTextGlbls text` is in every program because TempleOS compiles a
+    // program inside the running system. `Demo/Games/Maze.HC` declares a
+    // `U32 text[TEXT_ROWS][TEXT_COLS]` in the same directory, and the
+    // nearest-directory rule alone picked that one.
+    let mut kernel = program(
+        "union U32\n{\n  U8i u8[4];\n};\nclass CTextGlbls\n{\n  U8 *font;\n};\nCTextGlbls text;\n",
+    );
+    tag(&mut kernel.items, "Kernel/KGlbls.HC");
+    let mut maze = program("U32 text[4][8];\n");
+    tag(&mut maze.items, "Demo/Games/Maze.HC");
+    let mut user = program("U8 *old_font=text.font;\n");
+    tag(&mut user.items, "Demo/Games/CharDemo.HC");
+    let mut merged = Program {
+        items: Vec::new(),
+        fn_sigs: Default::default(),
+    };
+    merged.items.extend(kernel.items);
+    merged.items.extend(maze.items);
+    merged.items.extend(user.items);
+    let (_, errors) = check(&merged);
+    assert!(errors.is_empty(), "{:?}", errors);
+}
