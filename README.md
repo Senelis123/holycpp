@@ -1025,8 +1025,7 @@ instruction of the loop body, and `probes/l89.HC` is what caught it: it counts t
 loop and prints `a=3 g=3` twice with its C twin, which is the kind of fault only a runtime probe
 finds, because the assembly was still valid and the program still ran. What is still refused is what the corpus
 mostly writes: The kernel code with `USE16` and `USE32` segments, data directives, TempleOS macros such as
-`PUSH_C_REGS`, `FS:`/`GS:` segment overrides, the numeric local labels `@@05`, and absolute
-hardware addresses. Each
+`PUSH_C_REGS`, the numeric local labels `@@05`, and absolute hardware addresses. Each
 stage of the assembler is measured the way the rest of this file is: the corpus count, the
 probes, and a refusal that names what it could not write. The syntax itself is documented in the
 corpus's own `Compiler/Asm*.HC`.
@@ -1049,6 +1048,20 @@ refusals and 392 of 507 files compiled, because the kernel files that write thes
 write `USE16`, `DU32`, `LOCK` and `FS:`, and a block is refused at the first construct this
 backend does not write. The probe sweep is 682 pass, 0 refused, 12 skipped, and the backend tests
 are 159.
+
+Stage five is the segment override. `MOV RSI,FS:CTask.addr[RSI]` and
+`MOV RAX,FS:U64 CTask.last_except[RAX]` put the override before the size keyword, and
+`PUSH U64 GS:CCPU.addr[RAX]` puts it after, so both orders are read and the override becomes the
+`fs:`/`gs:` prefix GNU as wants inside the memory operand: `qword ptr gs:[rax+8]`,
+`dword ptr fs:[0]`. A segment on an operand that does not read memory is refused, because the
+prefix would say nothing. This is the one stage whose effect the probes cannot run: with no base
+of our own to set, a `gs:` or `fs:` access faults in a user-space program - `probes/l91.HC` and
+its C twin both segfaulted on it, identically - so that probe keeps the segment operands in
+functions it never calls and proves what can be proved here, that they assemble and link and that
+the rest of the program still prints `plain=41`. The corpus count does not move: 945 refusals and
+392 of 507 files compiled, because a block is refused at its first unwritable construct and the
+kernel files that use segments also write `USE16` and `DU32`. The probe sweep is 683 pass,
+0 refused, 12 skipped, and the backend tests are 160.
 
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
