@@ -1163,6 +1163,33 @@ so a `Cd` inside an included header does not move the parent's includes. TempleO
 would move both, since the compiler has one working directory. Nothing in the corpus
 does that; if one did, the includes after it would resolve as they did before.
 
+## 2027-01-02 (fifteenth step): the compile-time refusals say what they are waiting for
+
+`holycpp files` printed one "first compile-time failure" and a count of files left
+unparsed. That says where the work starts and nothing about the mass: nine files stop
+on a `#exe` block, and the question a reader has is whether they stop on nine
+different things or on the same one.
+
+The summary now tallies them by kind, the way the backend refusals are tallied:
+
+```
+507 files read, 498 parsed, 498 type-checked, 391 compiled to assembly
+  compile-time: compile-time execution of `if` is not supported yet x8
+  compile-time: compile-time execution of `Option` is not supported yet x6
+  compile-time: compile-time expression `kernel_cfg` is not supported yet x3
+  compile-time: compile-time expression `(` is not supported yet x1
+```
+
+Eighteen blocks over nine files, and every one of them needs something only the
+running system has: `if (kernel_cfg->opts[CFG_DONT_PROBE])` and its relatives branch
+on how the kernel was configured, `Option(...)` changes the compiler's own state, and
+`Demo/DolDoc/DefineStr.HC`'s `StreamPrint` prints a value computed from `Now` and a
+date parser. TempleOS compiles inside the running system, so it knows all three; a
+compiler that is not inside it does not, and refusing is the truthful answer. Nothing
+here is a parser gap.
+
+No number moves: 498 type-checked, 391 compiled, before and after.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
