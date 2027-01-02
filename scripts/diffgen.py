@@ -292,7 +292,7 @@ class Gen:
                              "castchain", "fptrtable", "smallclass",
                              "classresultarg", "classwitharray",
                              "classternary", "classchain",
-                             "derefarg", "rowptr"])
+                             "derefarg", "rowptr", "mixclass"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -685,6 +685,21 @@ class Gen:
                 self.emit("%s = ft%d[k%d](%s, %s.5) & %s;" %
                           (r.choice(self.ints), step, step, self.expr_int(),
                            r.randrange(0, 20), MASK32))
+            elif kind == "mixclass" and self.classes and self.floats:
+                # A class with two integers and a double field, passed by value: the
+                # double travels in a vector register and the integers in two integer
+                # ones, so a backend that places the fields by their own type or all of
+                # them in integers reads the wrong register.
+                name, fields = self.classes[0]
+                self.emit("%s mx%d;" % (name, step))
+                self.emit("mx%d.x = %s & 63;" % (step, r.choice(self.ints)))
+                self.emit("mx%d.y = %d;" % (step, r.randrange(0, 40)))
+                self.emit("mx%d.w = %s;" % (step, r.choice(self.floats)))
+                self.emit("%s = (%s + fc0(mx%d)) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, MASK32))
+                self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
+                self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
             elif kind == "derefarg" and self.classes:
                 # `*(p+1)` on a class pointer is a class lvalue, and it takes the same
                 # two registers a name does. Passing one word left the callee reading
