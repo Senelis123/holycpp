@@ -238,6 +238,9 @@ reads and writes a global double array; both seeds agree.
 A twenty-second divides a class field as signed with negative operands, and a twenty-third reads a
 class-returning call's member inside another call's argument list; both seeds agree.
 
+A twenty-fourth walks a pointer to an array of classes, where one step is a row, and a
+twenty-fifth indexes a class array with a value a call returned; both seeds agree.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
