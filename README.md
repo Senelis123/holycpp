@@ -232,6 +232,9 @@ both seeds agree.
 A nineteenth stores negative values in `I8`, `I16` and `I32` class fields and reads them back
 sign-extended; both seeds agree.
 
+A twentieth writes a global class instance and a global array of classes, and a twenty-first
+reads and writes a global double array; both seeds agree.
+
 One line of that probe is not a bug. `I32 q=-5; U32 r=3; q/r;` answers 1431655763 in C,
 because C's usual conversions make both operands unsigned, and 4294967295 here, because HolyC
 promotes both to `I64` first and keeps the sign; `q%r` is the same story. That is why the
