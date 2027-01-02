@@ -947,6 +947,46 @@ moves: 391 compiled, 13118 items, 1406 unresolved names, 949 refusals, 0 semanti
 errors, before and after. This closes a latent gap rather than a measured one, and it is
 written down as such.
 
+## 2027-01-02 (ninth step): a class whose parent class is not in the compilation
+
+Twelve files failed the type check in corpus mode, all with the same shape:
+`MyMass has no field next`, `MySpring has no field end1`. `class MyMass:CMass` is
+`Apps/Span/Span.HH:9`; `CMass` lives in a kernel header that file does not include.
+The field walk followed the inheritance chain, stopped at the parent it could not
+find, and then reported the field as missing. TempleOS compiles with the kernel
+loaded, so `next` is there and the file is right.
+
+The walk now says why it stopped. A parent class that is not in this compilation
+means the inherited field set is unknown, so the miss proves nothing: the field is
+counted as an unresolved name (`MyMass.next`) the way every other name from a
+header that was not included is counted, and the file is not failed.
+`offset(Class.field)` follows the same rule. A field that the class and every one of
+its known parents lack is still an error, and there is a test for each case.
+
+Measured at `07f94fb`, both binaries built from it, corpus mode over the 507-file
+mirror:
+
+```
+holycpp corpus <mirror>       before                    after
+  type-checked                495/507, 12 failed        507/507, 0 failed
+  unresolved names            88445                     89974
+  compiled                    20/507, 475 refused       20/507, 487 refused
+```
+
+The unresolved count rises by 1529 because the misses that used to be errors are now
+counted instead of dropped, and the refusal count rises by 12 because twelve more
+files reach the backend at all. `holycpp project` is unchanged (13118 items, 1406
+unresolved names, 4 semantic errors, 949 refusals, before and after): there the
+kernel headers are included, the parents resolve, and the new branch never runs.
+`holycpp files` is unchanged too (507 read, 496 parsed, 496 type-checked, 391
+compiled), because its eleven unparsed files stop on `#exe` refusals, not on this.
+
+The four semantic errors in project mode are the same four before and after this
+step, all `U32 has no field font`, so they are not from it. They are the next thing
+to name: the span is the class's definition, not the use, and no file in the mirror
+has `class U32`, so the name `U32` is reaching `class_for` from somewhere the
+collector should not have put it.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
