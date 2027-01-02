@@ -82,6 +82,10 @@ pub enum Symbol {
 }
 
 pub struct Sema {
+    /// The parameter lists of the function-pointer types this program declares.
+    /// A call through a pointer needs them for the same reason a direct call does:
+    /// without the arity there is nothing to check and no return type to answer.
+    fn_sigs: crate::ast::FnSigs,
     /// Names whose only definition so far came from the rest of the tree, so the
     /// file's own definition replaces them instead of colliding with them.
     from_prelude: std::collections::HashSet<String>,
@@ -128,6 +132,7 @@ impl Default for Sema {
 impl Sema {
     pub fn new() -> Self {
         Sema {
+            fn_sigs: crate::ast::FnSigs::default(),
             symbols: HashMap::new(),
             class_variants: HashMap::new(),
             global_variants: HashMap::new(),
@@ -176,7 +181,9 @@ impl Sema {
         program: &Program,
         prelude: &[&Program],
     ) -> (Stats, Vec<SemaError>) {
+        self.fn_sigs.absorb(&program.fn_sigs);
         for p in prelude {
+            self.fn_sigs.absorb(&p.fn_sigs);
             for item in &p.items {
                 self.collect(item);
                 if let Item::Function(f) = item {
@@ -320,9 +327,16 @@ impl Sema {
         variants
             .iter()
             .filter_map(|(file, sig)| self.distance_from(file).map(|d| (d, sig)))
-            .min_by_key(|(d, _)| *d)
+            // Two declarations of one function can disagree about its defaults:
+            // `I64 Add(I64 a,I64 b=B,I64 c=2);` and then the body's own
+            // `I64 Add(I64 a,I64 b,I64 c)`. Defaults are a property of the function,
+            // so at the same distance the declaration that carries them answers the
+            // call; taking the last one made `Add(0)` a call with too few arguments.
+            .min_by(|(left_d, left), (right_d, right)| {
+                left_d.cmp(right_d).then(right.optional.cmp(&left.optional))
+            })
             .map(|(_, sig)| sig.clone())
-            .or_else(|| variants.last().map(|(_, sig)| sig.clone()))
+            .or_else(|| variants.iter().map(|(_, sig)| sig).max_by_key(|sig| sig.optional).cloned())
     }
 
     /// `offset(CFoo.bar)`: the byte offset of a field, one of HolyC's builtins.
@@ -715,9 +729,15 @@ impl Sema {
                     let given = args.iter().filter(|a| !matches!(a, Expr::Missing)).count();
                     // The file's own definition first, but a name that is not a
                     // function at all still has to be reported as such.
-                    let target = match self.function_for(name) {
-                        Some(sig) => Some(Symbol::Function(sig)),
-                        None => self.symbols.get(name).cloned(),
+                    // A local function pointer shadows anything outside the body:
+                    // `F64 (*fp)(F64)=Twice;` then `fp(1.5)` calls through the
+                    // pointer even when another file declares a global `fp`.
+                    let target = match self.locals.get(name).cloned() {
+                        Some(ty) => Some(Symbol::Global(ty)),
+                        None => match self.function_for(name) {
+                            Some(sig) => Some(Symbol::Function(sig)),
+                            None => self.symbols.get(name).cloned(),
+                        },
                     };
                     match target {
                         Some(Symbol::Function(sig)) => {
@@ -744,7 +764,41 @@ impl Sema {
                             }
                             Some(sig.ret.clone())
                         }
-                        Some(Symbol::Global(_)) | Some(Symbol::Typedef(_)) => {
+                        Some(Symbol::Global(ty)) => {
+                            // A function pointer called through its own name:
+                            // `F64 (*fp)(F64)=Twice;` then `fp(1.5)`. The parameter
+                            // list is part of the declarator, so the call checks its
+                            // arguments the way a direct call does and answers the
+                            // return type the pointer points at. Without this the
+                            // variable read as "not a function" and ten of the
+                            // project's own examples stopped at the type check.
+                            match self.fn_sigs.get(&ty).cloned() {
+                                Some(sig) => {
+                                    self.stats.calls_checked += 1;
+                                    let required = sig.params.len();
+                                    if !sig.varargs && given != required {
+                                        self.error(
+                                            span_of_expr(callee),
+                                            format!(
+                                                "{} takes {} arguments, {} given",
+                                                name, required, given
+                                            ),
+                                        );
+                                    }
+                                    let mut ret = ty.clone();
+                                    ret.pointers = ret.pointers.saturating_sub(1);
+                                    Some(ret)
+                                }
+                                None => {
+                                    self.error(
+                                        span_of_expr(callee),
+                                        format!("{} is not a function", name),
+                                    );
+                                    None
+                                }
+                            }
+                        }
+                        Some(Symbol::Typedef(_)) => {
                             self.error(span_of_expr(callee), format!("{} is not a function", name));
                             None
                         }
