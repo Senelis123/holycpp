@@ -1190,6 +1190,47 @@ here is a parser gap.
 
 No number moves: 498 type-checked, 391 compiled, before and after.
 
+## 2027-01-02 (sixteenth step): the project's own examples, type-checked
+
+The front end was measured against TempleOS and never against this project's own
+HolyC. `holycpp files examples` said 129 read, 129 parsed, **119 type-checked**: ten
+of the project's examples stopped at the checker, and each one was a real front-end
+gap, not a bad example.
+
+Three shapes, all in the call path:
+
+* `F64 (*fp)(F64)=Twice;` then `fp(1.5)` - a call through a function pointer. The
+  variable resolved as a plain global, so the call was reported as `fp is not a
+  function`. The signature is part of the declarator and the parser already records
+  it (`Program::fn_sig`), so the call now checks its arguments and answers the return
+  type the pointer points at.
+* The same call, when another file declares a global with that name. The call path
+  asked the function table and the global table but never the body's own names, so a
+  local was shadowed by a global from elsewhere. Locals come first now.
+* `I64 Add(I64 a,I64 b=B,I64 c=2);` followed by the body's
+  `I64 Add(I64 a,I64 b,I64 c)`: two declarations of one function that disagree about
+  its defaults. The signature chosen was the last one, which had none, so `Add(0)`
+  was a call with too few arguments. Defaults are a property of the function, so at
+  the same distance the declaration that carries them answers the call.
+
+Measured, same-commit binaries:
+
+```
+holycpp files examples     before              after
+  type-checked             119                 129
+  compiled                 119                 129
+holycpp project <mirror>   before              after
+  calls checked            49995               50001
+  unresolved names         1411                1405
+  backend refusals         951                 949
+holycpp files <mirror>     498                 498   (unchanged)
+```
+
+All 129 examples now type-check *and* compile, which is the first time this lane has
+had a number from the project's own code rather than from TempleOS. The six extra
+calls in project mode are the pointer calls the checker used to skip, and the six
+names that stop being unresolved are the same ones.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
