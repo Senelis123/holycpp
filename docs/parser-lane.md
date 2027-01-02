@@ -1231,6 +1231,41 @@ had a number from the project's own code rather than from TempleOS. The six extr
 calls in project mode are the pointer calls the checker used to skip, and the six
 names that stop being unresolved are the same ones.
 
+## 2027-01-02 (seventeenth step): a union tag named after a builtin is not a class
+
+Chasing a strict argument-type check, the first measurement came back with 2848 hits
+of the shape `I64 arg vs Bool param`, which is nonsense: those are the two most
+convertible types in the language. The probe was wrong, and the reason it was wrong
+is a real bug.
+
+`class_for("I64")` answered `Some`. The classes came from `Kernel/KernelA.HH`, which
+writes `U32i union U32 { ... };` for each width - a global variable of an anonymous
+union whose *tag* reuses the builtin's name. The parser reads that tag as
+`class U32`, so the tree ends up with classes named `I64`, `U32` and their siblings,
+and every member access on a plain value of one of those types was checked against a
+phantom class. That is what turned `text.font` on `Demo/Games/Maze.HC`'s
+`U32 text[...]` into `U32 has no field font` in the tenth step: the wrong global was
+one half of it, and this was the other.
+
+A builtin type name is now never a class name. Measured at `06072cf` plus this
+change, same-commit binaries:
+
+```
+holycpp project <mirror>     before              after
+  members checked            87687               86035
+  backend refusals           951                 945
+  items, calls, unresolved   13120, 50001, 1405  unchanged
+holycpp files <mirror>       391 compiled        392 compiled
+holycpp files examples       130/130             130/130
+```
+
+The 1652 member checks that disappear were all against phantom classes; six backend
+refusals disappear with them, and one file compiles that did not before.
+
+The measurement that started this is still owed: with the phantom classes gone, a
+strict argument-type check has to be measured again before it is worth writing, and
+that is the next step.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
