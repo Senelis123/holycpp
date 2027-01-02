@@ -254,7 +254,7 @@ promotes both to `I64` first and keeps the sign; `q%r` is the same story. That i
 generator in `scripts/diffgen.py` spells every operand type out, and why a mixed signed and
 unsigned division is a difference between the languages rather than a compiler bug.
 
-`examples/abi.sh` checks the calling convention against gcc itself: four programs written
+`examples/abi.sh` checks the calling convention against gcc itself: five programs written
 twice, once in HolyC and once in C, both linked against the same gcc-compiled `examples/abi/lib.c`,
 their output compared line for line. `calls` covers scalar arguments and returns, a class of two
 integer words, three classes whose eightbytes mix floats and integers, a class of one `F64`, nine
@@ -263,8 +263,10 @@ class through memory, a class holding a pointer, a fifteen-byte class, a class w
 is a `U8`, a class argument that arrives after the integer registers are gone, and a varargs print
 of nine doubles; `small` covers the two class sizes no register width matches - exactly eight
 bytes, which travels in one integer slot, and three bytes, which travels packed - and passes the
-eight-byte class through a `...` list, where the value is one word and nothing else. All four
-agree with gcc. A check that compares against a compiler rather than a
+eight-byte class through a `...` list, where the value is one word and nothing else; and `big`
+covers the class of more than sixteen bytes through memory - a value in, a value back, a value
+between two integer arguments, a value beside a double, and a value returned from one call
+straight into the next. All five agree with gcc. A check that compares against a compiler rather than a
 remembered number is the only kind that catches a wrong register.
 
 A randomised differential run against gcc found the next one, and it was the kind this project
