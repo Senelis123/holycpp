@@ -1182,6 +1182,25 @@ while `add2`'s `RET1 16` took sixteen bytes off a frame they were never put on. 
 pointer has no callee at the call site to know the convention from, so the name may not become an
 address at all: `the address of \`add2\` is taken, and that function drops its own arguments`.
 
+Stage twelve is the shape the corpus actually writes its assembly-only files in, which is not a
+function at all. `Adam/Gr/GrAsm.HC` is one `asm { }` at file scope, 398 lines of it, with each
+label a routine of its own - so a top-level block is emitted where it stands, with no frame of
+this backend around it, and its labels keep their names and are exported (`.globl
+_GR_UPDATE_LINE64`). Inside a function a label stays that block's own and is renamed, because two
+functions may write the same one; at file scope the name is the symbol, so a duplicate there is
+what the assembler will say it is. `RET1 N` is allowed in such a block when the label that ends in
+it is one of the argument-dropping routines, which is decided from the signature the file
+declares. `probes/l98.HC` is a top-level block with one exported routine, called with two
+arguments, and it prints `x=9 g=9 keep=111` like its C twin.
+What this does not yet reach is the last step of the corpus's own form: `_extern
+_GR_UPDATE_LINE64 U0 GrUpdateLine64(...)` declares that the function `GrUpdateLine64` lives at the
+label `_GR_UPDATE_LINE64`, and this backend does not read that mapping, so the label has no
+parameter count and its `RET1 32` is still refused, and a call to the declared name would be a
+call to a symbol nothing defines - a link error rather than a wrong program. That mapping is the
+next stage, and until it lands `GrAsm.HC` and `GrTextBase.HC` are refused for the reason rather
+than compiled. The corpus count stays at 942 refusals and 393 of 507 files, the probe sweep is 690
+pass, 0 refused, 12 skipped, and the backend tests are 167.
+
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
 running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
