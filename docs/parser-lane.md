@@ -1359,6 +1359,30 @@ The table is pinned by a test that compares all 256 entries against the code pag
 own values. Checked that it can fail: with one entry changed, it fails and names the
 byte.
 
+## 2027-01-02 (twenty-first step): a typedef this parser cannot read now says so
+
+`typedef F64 (*Fp)(F64);` puts the name inside a declarator, and the typedef path
+only reads `typedef <type> <name>;`. It fell through to the directive fallback and the
+typedef was dropped: no symbol, no signature, and every use of `Fp` below it read as
+an unknown name. Silent, and the kind of silence this lane exists to remove.
+
+Nothing in the corpus or the examples writes one - zero `typedef ... (*` in 507
+TempleOS files - so this is a latent gap, and the honest thing at this size is a
+refusal rather than a half-fix: sharing the declarator path with typedefs is a change
+to the code that parses every declaration in the corpus, and it is not worth doing at
+the end of a session with no test to catch a regression in it.
+
+The refusal names the shape:
+
+```
+typedef F64 (*Fp)(F64);  ->  1:13: a typedef of a parenthesised declarator is not supported yet
+```
+
+Measured at `039c08d` with and without the change, same-commit binaries: `files` 498
+type-checked and 393 compiled, `project` 13120 items with 0 files failed, 942 backend
+refusals, both ways. Nothing moves, because nothing in the tree writes the shape. Two
+tests pin it: one that the refusal is reported, one that a plain typedef still is one.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
