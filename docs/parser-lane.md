@@ -593,6 +593,76 @@ globals by file                 89             1444
 functions by file               63             1110
 ```
 
+## 2027-01-02: a function flag carries its interrupt number
+
+`Kernel/KernelB.HH` declares the routines the compiler calls through an interrupt
+like this:
+
+```
+public _intern IC_BSF I64 Bsf(I64 bit_field_val);
+```
+
+`IC_BSF` is `0x7E` in `Compiler/CompilerA.HH`, so once the preprocessor has run the
+declaration reads `_intern 0x7E I64 Bsf(...)`. The parser knew `_intern` as a flag
+word, but only when a name or a type came right after it. A number sent it back to
+the expression parser, which read `_intern` as a name it could not resolve and the
+interrupt number as a statement of its own. `holycpp build Kernel/KernelB.HH`
+reported the name and emitted the number into `__toplevel`:
+
+```
+  mov rax, 0
+  mov rax, 126
+```
+
+Sixty declarations in that one header carry the shape, and one of them lost its
+function altogether: `public _intern IC_GS CCPU *Gs(...)` read `CCPU *Gs()` as a
+multiplication.
+
+The fix is two small things in `parser.rs`. `is_func_flag` names the five flag
+words once (`interrupt`, `argpop`, `_intern`, `_RET`, `noreg`), and
+`flag_number_then_type` recognises a flag, a number and then a type in both places
+that decide whether a statement is a declaration (`looks_like_decl` and
+`skip_modifiers`). The number itself is not recorded: nothing in the front end reads
+it. It is the interrupt the backend has to emit for a call to that routine, so it is
+the backend lane's to take, and `Function` would need a field for it.
+
+Measured, same commit (`fb057c8`) before and after, one binary built from each:
+
+```
+holycpp build Kernel/KernelB.HH         before      after
+  unknown name _intern (printed)          20           0
+  exit status                              1           0
+  assembler lines                        297         171
+
+holycpp files .                         before      after
+  compiled to assembly                   386         387
+  backend: unknown name _intern x120     120           0
+  backend: concatenated text x18          18          16
+  files that fail to build               110         109
+
+holycpp project .                       before      after
+  items                                13478       13240
+  functions                             8318        8320
+  members                              87549       87678
+  unresolved names                      2225        1976
+  semantic errors                         41          41
+  backend refusals                      1097         975
+```
+
+The printed error count is a cap, not a total: `main.rs` prints
+`errors.iter().take(20)`, so those twenty lines were the visible part of sixty-three
+misparsed declarations. The honest count of what changed is the item count. With the
+per-file item list printed for both binaries, exactly two files move:
+`Kernel/KernelB.HH` 331 → 212 items and `StartOS.HC` (which includes it) 2797 →
+2678, and 212 is what that header parses to with its macros unexpanded, which is the
+shape the file should have had all along. One function comes back, `Gs`. In `files`
+mode exactly one file flips from failing to building, `./Kernel/KernelB.HH`, and no
+file starts failing. No semantic error appears and none goes away.
+
+`cargo test`: 253 before, 255 after. The two new ones
+(`a_function_flag_carries_an_interrupt_number`,
+`a_function_flag_number_and_a_pointer_return_type`) both fail on `fb057c8`.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
