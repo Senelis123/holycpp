@@ -377,7 +377,7 @@ class Gen:
                              "sdivfield", "callmember",
                              "arrayptr", "callidx",
                              "unionnest", "bitops",
-                             "compound"])
+                             "compound", "assignarg"])
             if kind == "assign_int" and self.ints:
                 self.emit("%s = (%s) & %s;" % (r.choice(self.ints),
                                                self.expr_int(), MASK32))
@@ -784,6 +784,17 @@ class Gen:
                           (r.choice(self.ints), r.choice(self.ints), step, MASK32))
                 self.emit("mx%d.w = mx%d.w * 2.0;" % (step, step))
                 self.emit("%s = (%s + fc0(mx%d) + (I64)mx%d.w) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
+            elif kind == "assignarg" and self.classes:
+                # A class assignment used as a call argument: the assigned class is the
+                # value, and it has to reach the callee in the registers a class of that
+                # size travels in.
+                name, fields = self.classes[0]
+                self.emit("%s ag%d;" % (name, step))
+                self.emit("%s = (%s + fc0(ag%d = mk%s(%s & 15, %d))) & %s;" %
+                          (r.choice(self.ints), r.choice(self.ints), step, name,
+                           r.choice(self.ints), r.randrange(0, 20), MASK32))
+                self.emit("%s = (%s + ag%d.x + ag%d.y) & %s;" %
                           (r.choice(self.ints), r.choice(self.ints), step, step, MASK32))
             elif kind == "compound" and self.classes:
                 # Compound assignment and increment on class fields, and a class field
