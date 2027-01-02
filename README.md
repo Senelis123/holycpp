@@ -993,6 +993,12 @@ prints `8 64 512 1 0`, `-8 4 7`, `81 1024` and the float line with its C twin, e
 the project's refusals fall from 949 to 945 while `holycpp files` compiles one more of the
 507 - 392.
 
+The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
+one name: every one of them reads a member of `DocPut`, the doc system's global, which the
+running system supplies and the corpus never declares - `HOLYC_DEBUG_MEMBERS` prints `DocPut`
+for all of them, and nothing else. That is a host name, not a type-resolution gap in the
+backend.
+
 Two small families of refusals left in the backend are TempleOS's own laxity, and both are
 worth naming so nobody "fixes" them into a wrong answer. `Adam/Opt/Utils/Merge.HC` declares
 `CDirEntry *tmpde;` and then writes `tmpde=MGFind(tmpde1,tmpde2);` where `MGFind` returns a
