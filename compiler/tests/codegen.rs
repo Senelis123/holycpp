@@ -1000,6 +1000,21 @@ fn a_conditional_that_yields_a_class_can_be_a_field_or_an_element() {
 }
 
 #[test]
+fn a_float_cast_to_a_narrow_integer_cuts_the_width() {
+    // A cast to a narrow integer truncates, and it does so whether the value came
+    // from an integer or a float: `(U8)(-2.9)` kept the whole -2 where the same
+    // cast of an integer gives 254, and `(U32)(-2.9)` answered -2 where gcc
+    // answers 4294967294.
+    let a = asm("I64 F(F64 d)\n{\n  return (I64)(U8)d;\n}\n");
+    assert!(a.contains("cvttsd2si rax, xmm0"), "{}", a);
+    assert!(a.contains("movzx rax, al"), "{}", a);
+    let b = asm("I64 G(F64 d)\n{\n  return (I64)(U32)d;\n}\n");
+    assert!(b.contains("mov eax, eax"), "{}", b);
+    let c = asm("I64 H(F64 d)\n{\n  return (I64)(I16)d;\n}\n");
+    assert!(c.contains("movsx rax, ax"), "{}", c);
+}
+
+#[test]
 fn a_print_of_a_64_bit_value_widens_the_format() {
     // HolyC's `%d` reads the argument as an I64 (TempleOS Kernel/StrPrint.HC,
     // `case 'd'`: `m=argv[cur_arg++]; if (m(I64)<0)`), and the host's printf reads
