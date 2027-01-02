@@ -32,7 +32,7 @@ U0 Factorial(Big *a, I64 top)
 
 I64 Main()
 {
-  Big a, b, r;
+  Big a, b, r, q;
   I64 c;
   MemInit();
   BigInit(&a);
@@ -79,6 +79,35 @@ I64 Main()
   BigMul(&r, &a, &b);
   BigToStr(buf, &r);
   Check("neg product", "-121932631112635269");
+
+  // Division, which truncates towards zero the way C does and keeps the sign on the remainder.
+  BigFromStr(&a, "1000000000000000000000000000000");
+  BigSetI64(&b, 7);
+  BigDivMod(&r, &q, &a, &b);
+  BigToStr(buf, &r);
+  Check("10^30/7", "142857142857142857142857142857");
+  BigToStr(buf, &q);
+  Check("10^30%7", "1");
+  BigFromStr(&a, "18446744073709551615");
+  BigSetI64(&b, 4294967297);
+  BigDivMod(&r, &q, &a, &b);
+  BigToStr(buf, &r);
+  Check("(2^64-1)/(2^32+1)", "4294967295");
+  BigToStr(buf, &q);
+  Check("(2^64-1)%(2^32+1)", "0");
+  BigSetI64(&a, 0 - 100);
+  BigSetI64(&b, 7);
+  BigDivMod(&r, &q, &a, &b);
+  BigToStr(buf, &r);
+  Check("-100/7", "-14");
+  BigToStr(buf, &q);
+  Check("-100%7", "-2");
+  // Dividing by zero answers zero rather than faulting; the caller can see the divisor is zero.
+  BigSetI64(&a, 42);
+  BigInit(&b);
+  BigDivMod(&r, &q, &a, &b);
+  BigToStr(buf, &r);
+  Check("42/0", "0");
 
   // Comparison, both signs and equal magnitudes.
   BigFromStr(&a, "1000000000000000000000");

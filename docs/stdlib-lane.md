@@ -19,7 +19,7 @@ arithmetic probe.
 | `stdlib/math.HC` | `MathAbs`, `MathMin`, `MathMax`, `MathClamp`, `MathSign`, `MathGcd`, `MathPow`, `MathIsqrt`, `MathSum` |
 | `stdlib/str.HC` | on `U8*`: `StrLen`, `StrCmp`, `StrEq`, `StrCopy`, `StrCat`, `StrFind`, `StrChr`, `StrStartsWith`, `StrToI64`, `I64ToStr`, `StrReverse`, `StrCount`. On `Str` (a string that owns its bytes): `StrInit`, `StrAssign`, `StrAppend`, `StrAppendChar`, `StrText`, `StrSize`, `StrEquals`, `StrIndexOf`, `StrFree` |
 | `stdlib/fmt.HC` | numbers written into a buffer the caller owns: `FmtU64`, `FmtI64`, `FmtI64Pad` (zeros, with the sign in front of them) and `FmtI64Align` (spaces, either side) in any base from 2 to 36, `FmtF64` for a float with a fixed number of places, `FmtF64Exp` for the exponent form and `FmtF64G` for printf's `%g` and `FmtF64Shortest` for the shortest round-trip form, all rounded the way printf rounds, and `FmtDigits`, `FmtMagnitude`, `FmtDigitsIn`, `FmtReverse` underneath them |
-| `stdlib/bigint.HC` | whole numbers wider than a register: `Big` (64 limbs of 32 bits, 2048 bits, a sign and a limb count, one fixed record, nothing allocated), `BigInit`, `BigSetI64`, `BigSetU64`, `BigAdd`, `BigSub`, `BigMul`, `BigCmp`, `BigCmpMag`, `BigToStr`, `BigFromStr`, and `BigTrim`, `BigMagnitude`, `BigAddMag`, `BigSubMag`, `BigDivSmall`, `BigShl`, `BigShr`, `BigSetPow2` underneath |
+| `stdlib/bigint.HC` | whole numbers wider than a register: `Big` (64 limbs of 32 bits, 2048 bits, a sign and a limb count, one fixed record, nothing allocated), `BigInit`, `BigSetI64`, `BigSetU64`, `BigAdd`, `BigSub`, `BigMul`, `BigCmp`, `BigCmpMag`, `BigToStr`, `BigFromStr`, and `BigTrim`, `BigMagnitude`, `BigAddMag`, `BigSubMag`, `BigDivSmall`, `BigDivMod` (whole division, both ways), `BigShl`, `BigShr`, `BigSetPow2`, `BigBits`, `BigBit`, `BigSetBit` underneath |
 | `stdlib/vec.HC` | a growable `I64` array: `VecInit`, `VecReserve`, `VecPush`, `VecGet`, `VecSet`, `VecIn`, `VecPop`, `VecLen`, `VecCap`, `VecData`, `VecClear`, `VecSum`, `VecIndexOf`, `VecFree`, and `PVec`, the same array holding pointers (`PVecInit`, `PVecReserve`, `PVecPush`, `PVecGet`, `PVecSet`, `PVecIn`, `PVecPop`, `PVecLen`, `PVecCap`, `PVecData`, `PVecClear`, `PVecFree`), and `RVec`, the same array holding records inline (`RVecInit`, `RVecReserve`, `RVecPush`, `RVecGet`, `RVecSet`, `RVecIn`, `RVecLen`, `RVecCap`, `RVecSize`, `RVecClear`, `RVecFree`) |
 | `stdlib/list.HC` | a linked list and the queue it makes: `ListInit`, `ListPush`, `ListPushFront`, `ListPopFront`, `ListPopBack`, `ListLen`, `ListAt`, `ListIn`, `ListIndexOf`, `ListSum`, `ListReverse`, `ListClear` |
 | `stdlib/sort.HC` | `SortInsertion`, `SortQuick`, `Sort`, `SortSorted`, `SortSearch`, `SortCount` |
@@ -153,17 +153,24 @@ range of a double; 2048 bits is about 616 decimal digits, which holds the larges
 written out with twenty places after the point. Addition,
 subtraction, multiplication, comparison and decimal text in both directions. The carries are
 where the bugs live, so the check is Python: `bignum_check.py` writes one program that adds,
-subtracts, multiplies and compares a fixed set of random values up to forty digits, plus the
-edges at a limb boundary (2^32-1, 2^32, 2^64-1, 2^64, 10^40 and their negatives), and diffs
-every answer against Python's integers, which have no width and cannot carry wrong.
+subtracts, multiplies, divides and compares a fixed set of random values up to forty digits,
+plus the edges at a limb boundary (2^32-1, 2^32, 2^64-1, 2^64, 10^40 and their negatives), and
+diffs every answer against Python's integers, which have no width and cannot carry wrong. The
+division is the slow kind on purpose - bit by bit long division, 2048 shifts at worst, because
+it is short enough to read and a limb-by-limb version is where a subtle carry bug would hide.
+Its quotient truncates towards zero and its remainder takes the dividend's sign, the way C
+divides, so the expected values are built from the magnitudes rather than taken from Python's
+floor division.
 
 ```
-300 of 300 answers agree with Python
+420 of 420 answers agree with Python
 ```
 
 `tests/test_bigint.HC` is the hand-checked half: 2^64, 2^127+1, (2^64-1)^2, 20!, 80! (119
-digits), subtraction that goes negative both ways, a negative product, and the three
-comparison outcomes. It has no C twin, because a second bignum in C would be a second
+digits), subtraction that goes negative both ways, a negative product, the three comparison
+outcomes, and division with its remainder - 10^30/7, (2^64-1)/(2^32+1), a negative dividend
+where the quotient truncates towards zero and the remainder keeps the dividend's sign, and a
+divisor of zero, which answers zero rather than faulting. It has no C twin, because a second bignum in C would be a second
 implementation rather than a check; `verify.sh` says which script checks it instead.
 
 Two bugs of my own turned up in it, both about signs. `BigMul` cleared `r->neg` before
@@ -201,7 +208,7 @@ expects exit code 42. A test returns 42 when every check inside it passed and 1 
 did not, so the exit code is the answer and nothing has to be read by eye.
 
 ```
-ok   test_bigint (12 lines)
+ok   test_bigint (19 lines)
 ok   test_fmt (19 lines)
 ok   test_fmtfloat (15 lines)
 ok   test_fmtexp (10 lines)

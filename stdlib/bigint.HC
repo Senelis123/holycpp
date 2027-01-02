@@ -438,4 +438,81 @@ U0 BigSetPow2(Big *a, I64 bits)
   a->n = bits / 32 + 1;
 }
 
+// How many significant bits `a` has. Zero has none.
+I64 BigBits(Big *a)
+{
+  U32 w;
+  I64 n;
+  if (a->n == 0)
+    return 0;
+  w = a->w[a->n - 1];
+  n = (a->n - 1) * 32;
+  while (w != 0) {
+    w = w >> 1;
+    n = n + 1;
+  }
+  return n;
+}
+
+I64 BigBit(Big *a, I64 i)
+{
+  if (i < 0 || i >= BIG_LIMBS * 32)
+    return 0;
+  if ((a->w[i / 32] >> (i % 32)) & 1)
+    return 1;
+  return 0;
+}
+
+U0 BigSetBit(Big *a, I64 i)
+{
+  if (i < 0 || i >= BIG_LIMBS * 32)
+    return;
+  a->w[i / 32] = a->w[i / 32] | (U32)((U64)1 << (i % 32));
+  if (i / 32 + 1 > a->n)
+    a->n = i / 32 + 1;
+}
+
+// q = a / b and r = a % b, both magnitudes only, the way C divides: the quotient is truncated
+// towards zero and the remainder takes the sign of the dividend. School long division over
+// bits, which is slower than the limb-by-limb method and much easier to be sure of.
+U0 BigDivMod(Big *q, Big *r, Big *a, Big *b)
+{
+  Big ta;
+  Big tb;
+  Big rem;
+  Big qq;
+  I64 i;
+  I64 bits;
+  I64 negq;
+  BigInit(q);
+  BigInit(r);
+  if (BigIsZero(b))
+    return;
+  ta = *a;
+  tb = *b;
+  ta.neg = 0;
+  tb.neg = 0;
+  negq = a->neg != b->neg;
+  BigInit(&rem);
+  BigInit(&qq);
+  bits = BigBits(&ta);
+  i = bits - 1;
+  while (i >= 0) {
+    BigShl(&rem, 1);
+    if (BigBit(&ta, i))
+      BigSetBit(&rem, 0);
+    if (BigCmpMag(&rem, &tb) >= 0) {
+      BigSubMag(&rem, &rem, &tb);
+      BigSetBit(&qq, i);
+    }
+    i = i - 1;
+  }
+  *q = qq;
+  *r = rem;
+  if (negq && !BigIsZero(q))
+    q->neg = 1;
+  if (a->neg && !BigIsZero(r))
+    r->neg = 1;
+}
+
 #endif

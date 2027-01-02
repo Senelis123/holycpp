@@ -34,7 +34,7 @@ U0 Show(Big *r)
 
 I64 Main()
 {
-  Big a, b, r;
+  Big a, b, r, d;
   MemInit();
 %(body)s  return 0;
 }
@@ -83,6 +83,19 @@ def main(argv):
         body.append('  BigFromStr(&a, "%d");\n  BigFromStr(&b, "%d");\n' % (a, b))
         body.append('  "cmp %d\\n", BigCmp(&a, &b);\n')
         want.append("cmp %d" % ((a > b) - (a < b)))
+        # Division truncates towards zero the way C does, so the expected quotient is built
+        # from the magnitudes and given the sign, not taken from Python's floor division.
+        if b != 0:
+            q = abs(a) // abs(b)
+            if (a < 0) != (b < 0):
+                q = -q
+            rem = a - q * b
+            body.append('  BigFromStr(&a, "%d");\n  BigFromStr(&b, "%d");\n' % (a, b))
+            body.append("  BigDivMod(&r, &d, &a, &b);\n")
+            body.append("  Show(&r);\n")
+            want.append(q)
+            body.append("  Show(&d);\n")
+            want.append(rem)
 
     with tempfile.TemporaryDirectory(prefix="holycpp-bignum-") as work:
         src = os.path.join(work, "check.HC")
