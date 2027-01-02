@@ -316,16 +316,44 @@ check stdlib_text 137
 check stdlib_queue 155
 check stdlib_tokens 245
 check stdlib_lex 193
+check stdlib_fmt 140
 ```
 
 Each expected code is an independent computation of the same answer: the sum of `k*k`
 for `k < 500` modulo 251, the sum of ten numbers parsed out of a line modulo 256, a
 checksum of forty generated values after a sort, the sum of name length times value over
 five `name=value` pairs modulo 251, and a token count times weight over a 92-token HolyC
-function modulo 251. Each was computed by an independent scan in Python before the
-program ran. The programs print their intermediate
-work as well (`keys 500 hits 500 sum 41541750`), so a wrong answer shows where it went
-wrong.
+function modulo 251, and the sum of every byte of a five-row report modulo 251. Each was
+computed by an independent scan in Python before the program ran. The programs print their
+intermediate work as well (`keys 500 hits 500 sum 41541750`), so a wrong answer shows where
+it went wrong.
+
+`stdlib_fmt.HC` is the report: a name left aligned in eight bytes, a count right aligned in
+six and a ratio with three places, built with `FmtI64Align` and `FmtF64`, and answered as the
+sum of every byte printed. Python formats the same five rows with `"%-8s%6d%8.3f"` and sums
+them to 6164, so 6164 % 251 = 140 is the expected code, and the program prints the same five
+lines to show where a disagreement would come from.
+
+Writing it turned up a compiler bug, and the example is written around it. A call whose
+result is added into a local, where the callee itself prints, crashes the compiler's output:
+
+```c
+I64 Row(I64 c)
+{
+  "x %d\n", c;
+  return c;
+}
+I64 Main()
+{
+  I64 t;
+  t = 0;
+  t = t + Row(5);   // segfault here; `t = Row(5);` is fine, and so is Row without the print
+  return 0;
+}
+```
+
+That is reported to the backend lane; the example keeps its sum in a global and calls `Row`
+on its own line, which compiles and runs.
 
 ## What is not here yet
 
