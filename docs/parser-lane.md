@@ -1383,6 +1383,40 @@ type-checked and 393 compiled, `project` 13120 items with 0 files failed, 942 ba
 refusals, both ways. Nothing moves, because nothing in the tree writes the shape. Two
 tests pin it: one that the refusal is reported, one that a plain typedef still is one.
 
+## 2027-01-02 (twenty-second step): the typedef gap closed instead of refused
+
+The twenty-first step refused `typedef F64 (*Fp)(F64);` because the typedef path only
+read `typedef <type> <name>;` and dropping it silently was worse than refusing it. The
+refusal was the honest stop, not the answer; this is the answer.
+
+The shape is the one a declaration already reads: a name inside parens, a star before
+it, the signature after the closing paren. The typedef path now reads it and keeps
+what a later call needs:
+
+* the type is the pointer, with the declarator's span, so a variable of the typedef'd
+  name finds its signature the way a directly declared pointer does;
+* the parameter list goes into the program's function-pointer table;
+* `typedef I64 (*Row)[4];` is read too, and is a pointer to a row, not a function
+  pointer: the brackets after the parens belong to the pointee, so there is no
+  signature to record.
+
+The checker needed one thing as well: a variable declared `Fp fp` has the typedef's
+*name* as its type, so the call path looks the signature up through the typedef before
+giving up with "not a function".
+
+Measured at `35be0f2` plus this change, same-commit binaries:
+
+```
+holycpp files <mirror>     498 type-checked, 393 compiled   (unchanged)
+holycpp files examples     130/130                          (unchanged)
+holycpp project <mirror>   13120 items, 0 failed, 942 refusals (unchanged)
+typedef F64 (*Fp)(F64); Fp fp=Twice; fp(1.5);   1 call checked, 0 errors, 0 unresolved
+```
+
+Nothing in the corpus or the examples writes the shape, so no number moves: this is a
+latent gap closed, and it is written down as one. Tests cover the typedef surviving as
+a typedef, the row-pointer case, a call through it, and its arity.
+
 ## How a number is measured here
 
 Two rules, both learned the hard way:
