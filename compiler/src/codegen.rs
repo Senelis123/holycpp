@@ -3511,15 +3511,29 @@ impl Codegen {
         // every name is read before anything is emitted.
         let mut labels: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         let mut i = 0;
-        while i + 1 < tokens.len() {
-            if tokens[i].kind == Kind::Ident
-                && (tokens[i + 1].kind == Kind::Colon || tokens[i + 1].kind == Kind::ColonColon)
-            {
+        while i < tokens.len() {
+            if let Some((name, used)) = asm_label(tokens, i) {
+                if labels.contains_key(&name) {
+                    // Two definitions of one name would make every jump to it a guess.
+                    self.error(
+                        Span::default(),
+                        format!("the asm block defines the label `{}` twice", name),
+                    );
+                    return;
+                }
                 self.asm_label_seq += 1;
+                // `@@05` is a label name with two characters gas reads as its own, so the
+                // emitted name spells them out.
                 labels.insert(
-                    tokens[i].text.clone(),
-                    format!(".Lasm{}_{}", self.asm_label_seq, tokens[i].text),
+                    name.clone(),
+                    format!(
+                        ".Lasm{}_{}",
+                        self.asm_label_seq,
+                        name.trim_start_matches('@')
+                    ),
                 );
+                i += used;
+                continue;
             }
             i += 1;
         }
@@ -3552,11 +3566,8 @@ impl Codegen {
             }
             // A label: `TOP::` starts the rest of its line, which is the instruction
             // after it, so the label comes off the front and the line carries on.
-            while line.len() >= 2
-                && line[0].kind == Kind::Ident
-                && (line[1].kind == Kind::Colon || line[1].kind == Kind::ColonColon)
-            {
-                match labels.get(&line[0].text) {
+            while let Some((name, used)) = asm_label(line, 0) {
+                match labels.get(&name) {
                     Some(emitted) => {
                         let _ = writeln!(self.out, "{}:", emitted);
                     }
@@ -3565,7 +3576,7 @@ impl Codegen {
                         return;
                     }
                 }
-                line = &line[2..];
+                line = &line[used..];
             }
             if line.is_empty() {
                 continue;
@@ -3590,7 +3601,11 @@ impl Codegen {
                 let mut i = 1;
                 while i <= line.len() {
                     if i == line.len() || line[i].kind == Kind::Comma {
-                        operands.push(&line[current..i]);
+                        // `RET` takes none or one operand, and an instruction with none
+                        // written leaves nothing between the name and the end of the line.
+                        if current < i {
+                            operands.push(&line[current..i]);
+                        }
                         current = i + 1;
                     }
                     i += 1;
@@ -3621,10 +3636,9 @@ impl Codegen {
                 // A jump goes to a label of this block, not to an address this backend
                 // would have to guess.
                 if (name.starts_with('J') || name.starts_with("LOOP")) && n == 0 {
-                    let target = if op.len() == 1 && op[0].kind == Kind::Ident {
-                        labels.get(&op[0].text).cloned()
-                    } else {
-                        None
+                    let target = match asm_name(op, 0) {
+                        Some((written, used)) if used == op.len() => labels.get(&written).cloned(),
+                        _ => None,
                     };
                     match target {
                         Some(emitted) => {
@@ -4546,6 +4560,47 @@ pub fn size_of(ty: &Type) -> i64 {
 /// the same time. `lea rax, [rip+dx]` is not an address the assembler will accept, and
 /// twelve files that "compiled" produced text gcc refused. A name that collides is
 /// prefixed, always the same way, so the file still links against itself.
+/// The label written at `from`: `NAME:` or `NAME::`, and the corpus's numeric local
+/// labels `@@05:` / `@@10:`, which are three tokens before their colon (`@`, `@`, `05`).
+/// Returns the name and how many tokens the name and its colon take, so a label and the
+/// instruction after it on the same line can both be read.
+fn asm_label(tokens: &[Token], from: usize) -> Option<(String, usize)> {
+    let (name, used) = asm_name(tokens, from)?;
+    match tokens.get(from + used) {
+        Some(tok) if tok.kind == Kind::Colon || tok.kind == Kind::ColonColon => {
+            // `FS:[0]` is a segment override on the operand after it, not a label: a
+            // segment name with one colon is never a definition here, and a label written
+            // that way would be `FS::`.
+            let segment = matches!(
+                name.to_ascii_uppercase().as_str(),
+                "FS" | "GS" | "CS" | "DS" | "ES" | "SS"
+            );
+            if segment && tok.kind == Kind::Colon {
+                return None;
+            }
+            Some((name, used + 1))
+        }
+        _ => None,
+    }
+}
+
+/// The name written at `from`, with no colon after it: the same shape a jump writes when it
+/// names its target, which is why the label and the reference read the name one way.
+fn asm_name(tokens: &[Token], from: usize) -> Option<(String, usize)> {
+    match tokens.get(from) {
+        Some(tok) if tok.kind == Kind::Ident => Some((tok.text.clone(), 1)),
+        Some(tok) if tok.kind == Kind::At => {
+            let three = tokens.get(from..from + 3)?;
+            if three[1].kind == Kind::At && three[2].kind == Kind::Int {
+                Some((format!("@@{}", three[2].text), 3))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// How many operands an asm instruction takes, at least and at most, as the corpus's own
 /// table spells them in `Compiler/OpCodes.DD`. The range is wide only where that table has
 /// more than one form: `IMUL` is written with one, two or three operands, and `RET` with
@@ -4557,7 +4612,11 @@ fn asm_arity(name: &str) -> Option<(usize, usize)> {
         "NOP" | "LEAVE" | "CLI" | "STI" | "CLD" | "STD" | "HLT" | "WAIT" | "FWAIT" | "XLATB"
         | "CDQ" | "CQO" | "CBW" | "CWDE" | "CDQE" | "CWD" | "LAHF" | "SAHF" | "IRET" | "RETF"
         | "INT3" | "PAUSE" | "CPUID" | "RDMSR" | "WRMSR" | "RDTSC" | "LOCK" | "PUSHF"
-        | "POPF" | "PUSHFD" | "POPFD" => (0, 0),
+        | "POPF" | "PUSHFD" | "POPFD"
+        // The string instructions take no operands: they work on rsi, rdi and rcx.
+        | "LODSB" | "LODSW" | "LODSD" | "LODSQ" | "STOSB" | "STOSW" | "STOSD" | "STOSQ"
+        | "MOVSB" | "MOVSW" | "MOVSD" | "MOVSQ" | "SCASB" | "SCASW" | "SCASD" | "SCASQ"
+        | "CMPSB" | "CMPSW" | "CMPSD" | "CMPSQ" => (0, 0),
         "RET" => (0, 1),
         "IMUL" => (1, 3),
         "PUSH" | "POP" | "INC" | "DEC" | "NEG" | "NOT" | "MUL" | "DIV" | "IDIV" | "CALL"
