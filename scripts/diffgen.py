@@ -357,7 +357,11 @@ class Gen:
         self.lines.append("")
         self.emit("I64 main()")
         self.emit("{")
-        for step in range(r.randrange(20, 31)):
+        # Thirty to sixty statements, not twenty to thirty: a longer program puts more
+        # of the shapes in one frame, which is where an interaction shows up. Sixty to
+        # ninety was run by hand at seed 500000 with no disagreement, and the longer
+        # default found nothing new either - it is here so a future run searches wider.
+        for step in range(r.randrange(30, 61)):
             kind = r.choice(["assign_int", "assign_float", "if", "loop",
                              "array", "class", "call", "ptr", "while",
                              "dowhile", "switch", "string", "nested",
