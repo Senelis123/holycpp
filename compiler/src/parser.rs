@@ -634,6 +634,14 @@ impl<'a> Parser<'a> {
                 return Item::Typedef { name, ty, span };
             }
         }
+        // `typedef F64 (*Fp)(F64);` puts the name inside a declarator instead of
+        // after the type, and this path only reads `typedef <type> <name>;`. It used
+        // to drop the typedef silently, which left the name unknown to everything
+        // below it; nothing in the corpus or the examples writes one, so the honest
+        // answer is to refuse it until the declarator path is shared with typedefs.
+        if self.at(Kind::LParen) {
+            self.error("a typedef of a parenthesised declarator is not supported yet");
+        }
         self.eat(Kind::Semicolon);
         Item::Directive {
             name: "typedef".to_string(),
