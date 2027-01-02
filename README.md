@@ -993,8 +993,8 @@ prints `8 64 512 1 0`, `-8 4 7`, `81 1024` and the float line with its C twin, e
 the project's refusals fall from 949 to 945 while `holycpp files` compiles one more of the
 507 - 392.
 
-The largest single codegen refusal left is the assembler: 77 constructs, and the first refusal
-of 28 of the 115 files that do not compile. Stage one is in: `asm { MOV RAX,5; ADD RAX,RBX; }`
+The largest single codegen refusal left is the assembler: `USE16` alone is refused 25 times in
+the project count, and each stage below is measured on its own terms. Stage one is in: `asm { MOV RAX,5; ADD RAX,RBX; }`
 emits its instructions as written, in the Intel syntax the file already uses. The subset is
 MOV, ADD, SUB, XOR, AND, OR, CMP with two operands, PUSH, POP, INC, DEC, NEG, NOT, CALL with
 one, and NOP and LEAVE with none; an operand may be a named register, an integer immediate or a
@@ -1025,10 +1025,30 @@ instruction of the loop body, and `probes/l89.HC` is what caught it: it counts t
 loop and prints `a=3 g=3` twice with its C twin, which is the kind of fault only a runtime probe
 finds, because the assembly was still valid and the program still ran. What is still refused is what the corpus
 mostly writes: The kernel code with `USE16` and `USE32` segments, data directives, TempleOS macros such as
-`PUSH_C_REGS`, absolute hardware addresses and `FS:`-relative access to the task struct. Each
+`PUSH_C_REGS`, `FS:`/`GS:` segment overrides, the numeric local labels `@@05`, and absolute
+hardware addresses. Each
 stage of the assembler is measured the way the rest of this file is: the corpus count, the
 probes, and a refusal that names what it could not write. The syntax itself is documented in the
 corpus's own `Compiler/Asm*.HC`.
+
+Stage four is the class field. The corpus writes a struct access in asm as the field's offset:
+`MOV RAX,U64 CTask.rip[RSI]` in `Compiler/CMisc.HC`, `MOV RAX,U64 CDevGlbls.uncached_alias[RAX]`
+in `Kernel/KInts.HC`, `MOV AX,CGDT.ds` in `Kernel/KStart32.HC`. So `Class.field` becomes the
+offset the backend's own layout already computed, `Class.field[REG]` becomes `[reg+offset]`, a
+difference between two fields (`CMemUsed.size-CMemUsed.start[RBX]`) stays the constant it is, and
+`[&global.field]` becomes `[global+offset]`. A field the class does not have is refused by name,
+and a global's field with no brackets is refused too, because from there this backend cannot tell
+an address from the value at it. The offsets are this backend's own, not TempleOS's: the claim is
+that the asm and the C in the same program agree about where a field is, and nothing here claims
+to match the running kernel's layout. A field called `in` also had to be read by its text rather
+than its token kind, since the lexer makes it a keyword and the corpus still writes it as a field.
+`probes/l90.HC` reads a field through its offset, prints that offset, the distance between two
+fields, a nested field and a global's field through `[&name]` - `b=42 off=8 gap=8 via=42 nest=63
+byte=77` - exactly like its C twin built on `offsetof`. The corpus count does not move: 945
+refusals and 392 of 507 files compiled, because the kernel files that write these operands also
+write `USE16`, `DU32`, `LOCK` and `FS:`, and a block is refused at the first construct this
+backend does not write. The probe sweep is 682 pass, 0 refused, 12 skipped, and the backend tests
+are 159.
 
 The seventy-two `this member access needs a type the backend cannot resolve yet` refusals are
 one name: every one of them reads a member of `DocPut`, the doc system's global, which the
