@@ -469,6 +469,129 @@ impl Codegen {
         self.slot_sized(&name, size)
     }
 
+    /// Store the value the last expression left, into a frame slot, by its width.
+    fn store_width(&mut self, at: i32, width: i32) {
+        match width {
+            1 => {
+                let _ = writeln!(self.out, "  mov byte ptr [rbp{}], al", at);
+            }
+            4 => {
+                let _ = writeln!(self.out, "  mov dword ptr [rbp{}], eax", at);
+            }
+            _ => {
+                let _ = writeln!(self.out, "  mov [rbp{}], rax", at);
+            }
+        }
+    }
+
+    /// A local brace initialiser whose values are not constants: `I64 a[4]={f(1),f(2)};`,
+    /// `P q={f(10),f(20)};`, `P g[2]={mk(1),mk(4)};`. C runs these, so each value is
+    /// evaluated in source order and stored into the frame slot the declaration already
+    /// owns - the same thing the comma form `I64 a[3]=1,2,3;` does. A shape this does not
+    /// write answers false, and the caller keeps its refusal: a guess here would be a
+    /// silently wrong value, which is the one outcome worth refusing.
+    fn runtime_init(&mut self, ty: &Type, init: &Expr, off: i32) -> bool {
+        let list = match init {
+            Expr::Init(list) => list,
+            _ => return false,
+        };
+        if list.is_empty() {
+            return false;
+        }
+        let mut element = ty.clone();
+        element.array = None;
+        let count = ty.array.unwrap_or(1);
+        if count == 0 {
+            return false;
+        }
+        let width = self.size_of_ty(&element).max(1) as i32;
+        let is_class = element.pointers == 0 && self.layouts.contains_key(&element.base);
+        if !is_class {
+            if !matches!(width, 1 | 4 | 8) || self.memory_class(&element).is_some() {
+                return false;
+            }
+            if list.len() > count {
+                return false;
+            }
+            for (i, item) in list.iter().enumerate() {
+                self.expr(item);
+                self.store_width(off + i as i32 * width, width);
+            }
+            return true;
+        }
+        let size = width as i64;
+        // A list of class values: each one is copied into its own element, which is what
+        // `P g[2]={mk(1),mk(4)};` means.
+        let items_are_classes = list.iter().all(|i| {
+            self.expr_type(i)
+                .map(|t| t.pointers == 0 && t.array.is_none() && self.layouts.contains_key(&t.base))
+                .unwrap_or(false)
+        });
+        if items_are_classes {
+            if list.len() > count {
+                return false;
+            }
+            for (i, item) in list.iter().enumerate() {
+                let at = off + i as i32 * width;
+                self.lvalue_from = "decl-memory";
+                if !self.value_addr(item) {
+                    return false;
+                }
+                self.copy_mem(("rbp", at as i64), ("rax", 0), size);
+            }
+            return true;
+        }
+        let layout = match self.fields_of(&element.base).cloned() {
+            Some(layout) => layout,
+            None => return false,
+        };
+        let field_widths: Vec<i32> = layout
+            .iter()
+            .map(|(_, _, fty)| self.size_of_ty(fty).max(1) as i32)
+            .collect();
+        // A nested class field, or a partial word, is not a store this writes.
+        if field_widths.iter().any(|w| !matches!(w, 1 | 4 | 8)) {
+            return false;
+        }
+        // One brace per element: `P g[2]={{f(1),f(2)},{f(3),f(4)}};`.
+        let all_braces = list.iter().all(|i| matches!(i, Expr::Init(_)));
+        if all_braces {
+            if list.len() > count {
+                return false;
+            }
+            for (e, item) in list.iter().enumerate() {
+                let Expr::Init(inner) = item else { return false };
+                if inner.len() > layout.len() {
+                    return false;
+                }
+                let at = off + e as i32 * width;
+                for (j, value) in inner.iter().enumerate() {
+                    self.expr(value);
+                    let dst = at + layout[j].1 as i32;
+                    self.store_width(dst, field_widths[j]);
+                }
+            }
+            return true;
+        }
+        if list.iter().any(|i| matches!(i, Expr::Init(_))) {
+            return false;
+        }
+        // Fields in order across the elements: `P q={f(10),f(20)};`, `P g[2]={1,2,3,4};`.
+        let mut k = 0;
+        for e in 0..count {
+            let at = off + e as i32 * width;
+            for (j, (_, foff, _)) in layout.iter().enumerate() {
+                if k >= list.len() {
+                    return true;
+                }
+                self.expr(&list[k]);
+                k += 1;
+                self.store_width(at + *foff as i32, field_widths[j]);
+            }
+        }
+        k == list.len()
+    }
+
     /// Copy `size` bytes from one memory operand to another, a word at a time and
     /// then a byte tail, with rdx as the scratch register.
     fn copy_mem(&mut self, dst: (&str, i64), src: (&str, i64), size: i64) {
@@ -2725,54 +2848,13 @@ impl Codegen {
                                 initialised = true;
                             }
                             Err(why) => {
-                                // `I64 a[4]={f(1),f(2),f(3),f(4)};` is not data the backend
-                                // can write as a table, because the elements are not
-                                // constants - but it is still an initialiser, and C runs it.
-                                // Evaluate each element and store it into the frame the way
-                                // the comma form `I64 a[3]=1,2,3;` already does. Only a flat
-                                // array of scalars or pointers is handled; anything else
-                                // keeps the refusal below, because a guess here would be a
-                                // silently wrong value.
-                                let mut element = ty.clone();
-                                element.array = None;
-                                let width = self.size_of_ty(&element).max(1) as i32;
-                                let mut stored = false;
-                                if matches!(width, 1 | 4 | 8) && self.memory_class(&element).is_none()
-                                {
-                                    if let (Expr::Init(list), Some(count)) = (init, ty.array) {
-                                        if count > 0 && list.len() <= count {
-                                            for (i, item) in list.iter().enumerate() {
-                                                self.expr(item);
-                                                let at = off + i as i32 * width;
-                                                match width {
-                                                    1 => {
-                                                        let _ = writeln!(
-                                                            self.out,
-                                                            "  mov byte ptr [rbp{}], al",
-                                                            at
-                                                        );
-                                                    }
-                                                    4 => {
-                                                        let _ = writeln!(
-                                                            self.out,
-                                                            "  mov dword ptr [rbp{}], eax",
-                                                            at
-                                                        );
-                                                    }
-                                                    _ => {
-                                                        let _ = writeln!(
-                                                            self.out,
-                                                            "  mov [rbp{}], rax",
-                                                            at
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                            stored = true;
-                                        }
-                                    }
-                                }
-                                if !stored {
+                                // `I64 a[4]={f(1),f(2)};` and `P q={f(10),f(20)};` are not data
+                                // the backend can write as a table, because the values are not
+                                // constants - but they are initialisers, and C runs them.
+                                // `runtime_init` evaluates each value and stores it into the
+                                // frame; it answers false for a shape it does not write, so
+                                // anything else keeps the refusal below rather than a guess.
+                                if !self.runtime_init(&ty, init, off) {
                                     self.error(
                                         Span::default(),
                                         format!(
