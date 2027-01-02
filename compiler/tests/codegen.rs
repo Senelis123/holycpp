@@ -1752,3 +1752,24 @@ fn an_asm_block_names_a_class_field() {
         errs
     );
 }
+
+#[test]
+fn an_asm_block_overrides_the_segment() {
+    // Stage five: `MOV RSI,FS:CTask.addr[RSI]` in `Compiler/CMisc.HC` and
+    // `PUSH U64 GS:CCPU.addr[RAX]` in `Kernel/KInts.HC` - the corpus writes the override
+    // before the size keyword and after it - become the `fs:`/`gs:` prefix GNU as wants
+    // inside the memory operand. A segment on an operand that does not read memory is
+    // refused: the prefix would say nothing, and this backend does not write an
+    // instruction whose parts do nothing. `probes/l91.HC` has the same operands in a
+    // program that assembles, links and prints `plain=41` like its C twin; the two
+    // segment functions are not called, because with no base of our own to set a `gs:`
+    // or `fs:` access faults in a user-space program, so what that probe proves is the
+    // operand text, not the access.
+    let a = asm("class CBox\n{\n  I64 a, b;\n};\nCBox gbox;\nI64 f()\n{\n  asm {\n    MOV RDI,U64 GS:CBox.b[RAX];\n    PUSH U64 FS:CBox.a[RAX];\n    MOV U32 FS:[0],7;\n  }\n  return gbox.a;\n}\n");
+    let body = &a[a.find("f:").expect("no f")..];
+    assert!(body.contains("mov rdi, qword ptr gs:[rax+8]"), "{}", a);
+    assert!(body.contains("push qword ptr fs:[rax+0]"), "{}", a);
+    assert!(body.contains("mov dword ptr fs:[0], 7"), "{}", a);
+    let (_, errs) = compile(&program("I64 f()\n{\n  asm { MOV RAX,FS:RDX; }\n  return 0;\n}\n"));
+    assert!(!errs.is_empty(), "a segment on a register was not refused: {:?}", errs);
+}
